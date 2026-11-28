@@ -274,7 +274,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
   - **Address:** a street, by any of its names and allowing close spellings, between house numbers.
   - **Article status** and how certain the dates are.
   - **Sort** by best match, name, oldest, gone first or recently edited. Results come 50 a page, each with a link to it on the map in that year. On a phone the filters fold away once there are results.
-- **Search** matches historic names too: "Genesis Towers" finds Hotel Gary. It also finds street addresses: "577 Washington St" lists the buildings at that address, links to their pages and jumps to them on the map. Addresses the wiki doesn't know yet are geocoded from OpenStreetMap, with a *Create a page here* shortcut that carries the address and map point onto the new page.
+- **Search** matches historic names too: "Genesis Towers" finds Hotel Gary. It also finds street addresses: "577 Washington St" lists the buildings at that address, links to their pages and jumps to them on the map. Addresses the wiki doesn't know yet are geocoded from OpenStreetMap, with a *Create a page here* shortcut that carries the address and map point onto the new page. The map's *Find* box does the same under *Where it is today*. Highway addresses work however they're written (*326 E US Highway 20* is looked up as OSM names it, *US 20*), places near the site come first, and where OpenStreetMap has the road but not the number, as along most highways, you get the road, marked *the number isn't mapped*.
 
 ### Adding and editing pages
 
@@ -307,7 +307,11 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
 4. **Give conditions context.** A condition (vacant, closed, abandoned…) can have an optional **description**, shown under it on the page timeline and the city *Timeline*: "Closed after the 1953 fire; the owners moved to Chicago." The *internal note* on every fact stays for editors.
 5. **Cite it.** Pick a source on any fact, with a page or frame number, or choose *+ New source…* to create one right there for that page. In an article, the **Cite** button inserts a numbered footnote the same way. Sources used across many pages (a city directory, a Sanborn atlas) belong in the shared library on the **Sources** page; a page's own source can be shared later with *Add to library*. Mark uncertain facts *approximate*, *speculative* or *disputed*.
 6. **Write the article** with **Edit article** (Markdown). Link pages with `[[slug]]` or `[[slug|label]]`; links to pages that don't exist yet show red. Set the article status (stub → draft → needs sources → needs review → good) and add an edit summary. Headings (`## Early years`) make the page's **Contents** box: the article's headings and the page's own sections (spaces, timeline, connections, media, sources), numbered, with the one you're reading marked; each heading can be linked to (`/e/hotel-gary#early-years`). A banner can go where it's written: `{{stub}}` on a line of its own (see [Banners](#banners-stubs-warnings-and-notices)).
-7. **Add media** with **+ Media**. A photo has three dates: when it was taken, the period it shows, and when it was added. You can also mark where the camera stood.
+7. **Add media** with **+ Media**. A photo has three dates: when it was taken, the period it shows, and when it was added.
+   - **Several at once:** drop or choose many files. Each gets its own title (from the file name) and date; *Same date for all* fills them in one go. If a JPEG carries a date, it's offered (*The file says 1987-06-02: use it*) but never filled in by itself, since a scan's date is when it was scanned.
+   - **The rest is shared:** type, creator, rights, caption, tags, what it shows and the period it shows. Tags start empty: tick the ones you want, or type to filter the list.
+   - **Where the camera stood** can be marked when you add one file.
+   - **Fix it later:** on a media page, *Edit details* changes its type, creator, rights or link, and can replace the file. For many at once, use [Records](#records-many-pages-at-once-as-of-a-year) with *kind: media*.
 
 ### Two things in one page, or the wrong kind? Duplicate
 
@@ -523,6 +527,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 - **Confirm** cites what each row shows as seen in the year, and joins it up with the same value either side. This makes a directory pass one click per row.
 - **Banner…** puts a banner from the library up on the ticked rows (or the whole page of them), with a note, or takes one down; like every edit here it's in the change set, and Ctrl+Z takes it back.
 - **Tools** holds *Tags from names*, *Fill series* and *Their records*; **Export** gives the table as shown (CSV), or the same pages as a page bundle (JSON) or facts CSV, every year of them, to edit elsewhere and import back.
+- **Media:** filter by *kind: media* to get a thumbnail of each, with what it depicts, its tags, and its type, creator and rights, which can be edited like any cell (tick several to set them all). *Views* has *Media, newest first*, *Media with no tags* and *Media that shows nothing yet*. A tag put on by mistake: open the tags cell, choose *Correction* and press ×. That removes it outright, where the other modes only end it as of the year.
 - **Delete…** asks you to type the count, and can take the spaces inside too.
 - **Ctrl+Z** undoes your last edit.
 
@@ -774,7 +779,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import)
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

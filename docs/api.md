@@ -16,6 +16,7 @@ start with [agents.md](agents.md).
 | [`GET /api/moments`](#get-apimoments) | events and dated media near a date | no |
 | [`GET /api/search`](#get-apisearch) | pages by any name they've had | no |
 | [`GET /api/search/at`](#get-apisearchat) | what was there in a year, by the names and addresses of then | no |
+| [`GET /api/geocode`](#get-apigeocode) | where an address is today (OpenStreetMap) | no |
 | [`GET /api/crossing`](#get-apicrossing) | where two streets meet | yes |
 | `GET /api/openapi.json` · `GET /api/schema/bundle.json` | these descriptions | no |
 | `GET /healthz` | health check: `{ok, db, schema}` (503 if the database is down) | no |
@@ -175,6 +176,15 @@ matched, maybe a former one), `exists_from`, `exists_to`, `score`.
 
 What the map's search box finds: what was there in `year` and the few years before, by the names and
 addresses it had then. `q` (2+ characters), `year`.
+
+### `GET /api/geocode`
+
+Where an address is today, from OpenStreetMap (the map's *Find* box and search use it): `q`, which
+has to look like an address, or the answer is `[]`. Highway spellings are tried the way OSM names
+them (*US Highway 20* → *US 20*, *State Road 2* → *SR 2*, *Interstate 94* → *I 94*), hits near the
+site come first, and where OSM has the road but not the house number (common along highways) the road
+comes back with `exact: false`. Each hit has `label`, `display_name`, `lat`, `lon`, `house_number`,
+`street`, `known` (the wiki already has it) and `exact`. One lookup a second, cached.
 
 ### `GET /api/crossing`
 

@@ -8,6 +8,7 @@
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
 	import { NEW_SOURCE } from '$lib/sources';
 	import { SEARCH_PROPS } from '$lib/advancedSearch';
+	import { mediaSrc } from '$lib/media';
 	import { toFuzzyInput } from '$lib/time';
 	import { CONFIDENCES, type Vocabulary } from '$lib/types';
 	import {
@@ -618,6 +619,10 @@
 		if (c.id === 'spaces') return r.spaces ? String(r.spaces) : '';
 		if (c.id === 'shape') return r.shape ? 'yes' : '';
 		if (c.id === 'summary') return r.summary ?? '';
+		if (c.id === 'image') return r.media ? (r.media.path || r.media.url ? 'yes' : '') : '';
+		if (c.id === 'media_type') return r.media?.type ?? '';
+		if (c.id === 'creator') return r.media?.creator ?? '';
+		if (c.id === 'rights') return r.media?.rights ?? '';
 		if (c.id === 'banners') return (r.banners ?? []).map((b) => (b.note ? `${b.label} (${b.note})` : b.label)).join('; ');
 		return (r.cells[c.id] ?? []).map((f) => f.label).join('; ');
 	}
@@ -966,7 +971,11 @@
 								{/each}
 							{:else}
 								{@const t = cellText(r, c)}
-								{#if c.id === 'banners' && r.banners?.length}
+								{#if c.id === 'image' && r.media}
+									{@const src = mediaSrc(r.media.path, r.media.url)}
+									{#if src && (r.media.mime ?? 'image/').startsWith('image/')}<a href="/e/{r.slug}" target="_blank" rel="noopener" class="thumb"><img {src} alt="" loading="lazy" /></a>
+									{:else if src}<a href={src} target="_blank" rel="noopener">{r.media.type} ↗</a>{/if}
+								{:else if c.id === 'banners' && r.banners?.length}
 									{#each r.banners as b (b.id)}<span class="bn tone-{b.tone}" title={b.note ?? ''}>{b.icon ?? ''} {b.label}{b.note ? ' …' : ''}</span>{/each}
 								{:else if c.id === 'parent' && r.parent}<a href="/e/{r.parent.slug}" target="_blank" rel="noopener">{r.parent.name}</a>
 								{:else if c.id === 'spaces' && r.spaces}<a href="?inside={r.id}&sort=tree&cols={encodeURIComponent(grid.cols.join(','))}">{r.spaces}</a>
@@ -1451,6 +1460,13 @@
 		font-size: 0.75rem;
 		color: var(--muted);
 		font-weight: 400;
+	}
+	.thumb img {
+		display: block;
+		width: 72px;
+		height: 54px;
+		object-fit: cover;
+		border-radius: 3px;
 	}
 	.bn {
 		display: inline-block;

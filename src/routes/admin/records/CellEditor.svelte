@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
-	import { MODES, type CellFact, type Column, type GridRow, type RecordsContext, type WriteMode } from '$lib/records';
+	import { MEDIA_TYPES } from '$lib/media';
+	import { MEDIA_FIELDS, MODES, type CellFact, type Column, type GridRow, type RecordsContext, type WriteMode } from '$lib/records';
 	import { parseFuzzyDate, toFuzzyInput } from '$lib/time';
 	import type { LifecycleStatus, TagRow } from '$lib/types';
 
@@ -34,6 +35,8 @@
 	} = $props();
 
 	const facts: CellFact[] = $derived(row.cells[col.id] ?? []);
+	/** a media page's own field (media_type, creator, rights) */
+	const isMedia = $derived((MEDIA_FIELDS as readonly string[]).includes(col.id));
 	const first = $derived(facts[0]);
 	const year = $derived(context.at ? context.at.slice(0, 4) : '');
 
@@ -44,7 +47,9 @@
 	// svelte-ignore state_referenced_locally
 	let text = $state(
 		initial ||
-			(col.id === 'summary'
+			(isMedia
+				? ((col.id === 'media_type' ? row.media?.type : col.id === 'creator' ? row.media?.creator : row.media?.rights) ?? (col.id === 'media_type' ? 'photo' : ''))
+				: col.id === 'summary'
 				? (row.summary ?? '')
 				: col.id === 'name'
 					? (facts[0]?.label ?? row.name_then)
@@ -98,6 +103,7 @@
 		problem = '';
 		if (col.type === 'page') {
 			if (col.id === 'summary') return onsubmit({ kind: 'page', patch: { summary: text } });
+			if (isMedia) return onsubmit({ kind: 'page', patch: { [col.id]: text.trim() } });
 			const f = fromText.trim() ? parseFuzzyDate(fromText) : null;
 			const u = untilText.trim() ? parseFuzzyDate(untilText) : null;
 			if ((fromText.trim() && !f) || (untilText.trim() && !u)) {
@@ -154,7 +160,10 @@
 	</div>
 
 	{#if col.input === 'text' || col.input === 'number'}
-		{#if col.id === 'summary'}
+		{#if col.id === 'media_type'}
+			<select bind:value={text}>{#each MEDIA_TYPES as t (t)}<option value={t}>{t}</option>{/each}</select>
+			{#if !row.media}<p class="muted small">Only media pages have one.</p>{/if}
+		{:else if col.id === 'summary'}
 			<textarea rows="3" bind:value={text}></textarea>
 		{:else}
 			<div class="row nowrap">
@@ -181,10 +190,17 @@
 				{#each facts as f (f.id)}
 					<li>
 						<span>{f.label} <span class="muted small">{f.span}</span></span>
-						<button type="button" class="x" title="Not {mode === 'starting' ? `after ${year}` : `in ${year}`}" onclick={() => fact('remove', f.v)}>×</button>
+						<button type="button" class="x" title={mode === 'correct' ? 'Remove: it was a mistake' : `Not ${mode === 'starting' ? `after ${year}` : `in ${year}`}`} aria-label="{mode === 'correct' ? 'Remove' : 'End'} {f.label}" onclick={() => fact('remove', f.v)}>×</button>
 					</li>
 				{/each}
 			</ul>
+			{#if mode !== 'correct'}
+				<p class="muted small hint">
+					× ends it {mode === 'starting' ? `after ${year}` : `in ${year}`}.
+					{col.input === 'tag' ? 'Tagged by mistake?' : 'Never true?'}
+					<button type="button" class="link" onclick={() => (mode = 'correct')}>Switch to Correction</button>, then × removes it outright.
+				</p>
+			{/if}
 		{/if}
 		{#if col.input === 'tag'}
 			<div class="row nowrap">
@@ -228,6 +244,18 @@
 </div>
 
 <style>
+	.hint {
+		margin: 0;
+	}
+	button.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		color: var(--accent);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+	}
 	.editor {
 		position: absolute;
 		z-index: 30;

@@ -537,6 +537,35 @@ export const OPENAPI: Schema = {
 				responses: { 200: jsonBody({ type: 'array', items: { type: 'object' } }, 'Matches.') }
 			}
 		},
+		'/api/geocode': {
+			get: {
+				tags: ['search'],
+				summary: "Where an address is today (OpenStreetMap)",
+				description: 'Spellings like "US Highway 20" are tried as OSM names them ("US 20"), hits near the site come first, and where OSM has the road but not the number, the road comes back with exact: false. Throttled to one lookup a second and cached.',
+				parameters: [q('q', 'Something that looks like an address ("326 E US Highway 20, Michigan City"); anything else returns [].', { type: 'string', minLength: 4 }, true)],
+				responses: {
+					200: jsonBody(
+						{
+							type: 'array',
+							items: {
+								type: 'object',
+								properties: {
+									label: { type: 'string' },
+									display_name: { type: 'string' },
+									lat: { type: 'number' },
+									lon: { type: 'number' },
+									house_number: { type: ['string', 'null'] },
+									street: { type: ['string', 'null'] },
+									known: { type: 'boolean', description: 'The wiki already has this address.' },
+									exact: { type: 'boolean', description: 'false: only the street was found, not the number.' }
+								}
+							}
+						},
+						'Matches, best first.'
+					)
+				}
+			}
+		},
 		'/api/crossing': {
 			get: {
 				tags: ['search'],

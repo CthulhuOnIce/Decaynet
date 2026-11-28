@@ -84,8 +84,16 @@ export const PAGE_COLUMNS: Column[] = [
 	{ id: 'spaces', label: 'Spaces', type: 'info', input: 'none' },
 	{ id: 'shape', label: 'Shape then', type: 'info', input: 'none', short: 'Shape' },
 	{ id: 'summary', label: 'Summary', type: 'page', input: 'text' },
-	{ id: 'banners', label: 'Banners', type: 'info', input: 'none' }
+	{ id: 'banners', label: 'Banners', type: 'info', input: 'none' },
+	// media pages
+	{ id: 'image', label: 'Image', type: 'info', input: 'none' },
+	{ id: 'media_type', label: 'Media type', short: 'Type', type: 'page', input: 'text' },
+	{ id: 'creator', label: 'Creator', type: 'page', input: 'text' },
+	{ id: 'rights', label: 'Rights', type: 'page', input: 'text' }
 ];
+
+/** Columns that are a media page's own fields (media_items), not facts. */
+export const MEDIA_FIELDS = ['media_type', 'creator', 'rights'] as const;
 
 /** Every column the vocabulary allows: the page's own, each fact, each link both ways. */
 export function allColumns(v: Vocabulary): Column[] {
@@ -118,6 +126,7 @@ export function defaultColumns(kinds: string[]): string[] {
 	if (only('space')) return ['name', 'parent', 'rel:occupies:in', 'address', 'tag'];
 	if (only('organization') || only('person')) return ['name', 'rel:occupies:out', 'tag', 'lifespan'];
 	if (only('street')) return ['name', 'lifespan'];
+	if (only('media')) return ['image', 'rel:depicts:out', 'tag', 'media_type', 'creator', 'rights', 'lifespan'];
 	return ['name', 'status', 'address', 'rel:occupies:in', 'tag', 'spaces'];
 }
 
@@ -180,7 +189,7 @@ export function gridQuery(g: GridParams, at: string) {
 		// conditions filter on the year you're working in
 		status_year: g.search.statusYear ? Number(g.search.statusYear) : Number(at.slice(0, 4)),
 		at,
-		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners'].includes(c)),
+		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),
 		sort: g.sort,
 		limit: g.per,
 		offset: (g.page - 1) * g.per
@@ -224,6 +233,8 @@ export interface GridRow {
 	shape: boolean;
 	/** the banners on the page (none before migration 0058) */
 	banners?: { id: string; template: string | null; label: string; icon: string | null; tone: string; note: string | null }[];
+	/** a media page's file and details (none before migration 0059) */
+	media?: { type: string; path: string | null; url: string | null; mime: string | null; creator: string | null; rights: string | null } | null;
 	cells: Record<string, CellFact[]>;
 }
 
@@ -372,6 +383,9 @@ export const PRESET_VIEWS = [
 	{ name: 'Pages that need sources', href: '/admin/records?banner=unsourced&cols=name,status,address,banners' },
 	{ name: 'Drafted by automated research, to check', href: '/admin/records?banner=researched-by-agent&sort=updated&cols=name,status,address,tag,banners' },
 	{ name: 'Every page with a banner', href: '/admin/records?has_banners=set&cols=name,status,banners' },
+	{ name: 'Media, newest first', href: '/admin/records?kind=media&sort=updated' },
+	{ name: 'Media with no tags', href: '/admin/records?kind=media&has_tags=unset' },
+	{ name: 'Media that shows nothing yet', href: '/admin/records?kind=media&has_links=unset' },
 	{ name: 'Buildings with no condition', href: '/admin/records?kind=building&has_condition=unset' },
 	{ name: 'Spaces, building by building', href: '/admin/records?kind=space&sort=tree&cols=name,parent,rel:occupies:in,address,tag' },
 	{ name: 'Conditions nobody cited', href: '/admin/records/facts?table=entity_states&uncited=1' },
