@@ -1,4 +1,5 @@
 import { createServerClient } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
 import { env } from '$env/dynamic/public';
 import { env as priv } from '$env/dynamic/private';
 import { AUTH_COOKIE } from '$lib/supabaseConfig';
@@ -20,6 +21,26 @@ export const handle: Handle = async ({ event, resolve }) => {
 		throw new Error(
 			'PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_ANON_KEY must be set (copy .env.example to .env).'
 		);
+	}
+
+	// Programs (a research agent, a script) call the API with "Authorization: Bearer <access token>"
+	// (a Supabase session token: see docs/bundles.md) instead of the browser's session cookie.
+	// Only on /api: pages and form actions always use the cookie.
+	const bearer = event.url.pathname.startsWith('/api/') ? /^Bearer\s+(\S+)$/i.exec(event.request.headers.get('authorization') ?? '')?.[1] : undefined;
+	if (bearer) {
+		event.locals.supabase = createClient(url, key, {
+			global: { headers: { Authorization: `Bearer ${bearer}` } },
+			auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+		});
+		event.locals.safeGetSession = async () => {
+			const {
+				data: { user },
+				error
+			} = await event.locals.supabase.auth.getUser(bearer);
+			if (error || !user) return { session: null, user: null };
+			return { session: { access_token: bearer, token_type: 'bearer', user } as unknown as import('@supabase/supabase-js').Session, user };
+		};
+		return resolve(event);
 	}
 
 	event.locals.supabase = createServerClient(url, key, {

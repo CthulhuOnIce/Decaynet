@@ -1,0 +1,320 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
+	import { can } from '$lib/perms';
+	import { CONFIDENCES } from '$lib/types';
+	import SourcePicker from '$lib/components/SourcePicker.svelte';
+
+	let { data, form } = $props();
+
+	let text = $state('');
+	let busy = $state<string | null>(null);
+	let fileNote = $state<string | null>(null);
+	const report = $derived(form && 'report' in form ? form.report : null);
+
+	async function readFile(e: Event) {
+		const f = (e.currentTarget as HTMLInputElement).files?.[0];
+		if (!f) return;
+		text = await f.text();
+		fileNote = `${f.name}, ${(f.size / 1024).toFixed(0)} KB`;
+	}
+	async function loadExample() {
+		const r = await fetch('/api/vocabulary');
+		text = JSON.stringify((await r.json()).example, null, 2);
+		fileNote = 'The example bundle';
+	}
+	const running = ({ action }: { action: URL }) => {
+		busy = action.search.includes('apply') ? 'apply' : 'preview';
+		return async ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) => {
+			await update({ reset: false });
+			busy = null;
+		};
+	};
+	const COUNT_LABELS: Record<string, string> = {
+		identity: 'page',
+		names: 'names',
+		conditions: 'conditions',
+		facts: 'facts',
+		addresses: 'addresses',
+		links: 'links',
+		shapes: 'shapes',
+		tags: 'tags',
+		banners: 'banners',
+		external_ids: 'external ids',
+		article: 'article'
+	};
+	const countText = (c: Record<string, Record<string, number>>) =>
+		Object.entries(c)
+			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (what === 'written' || what === 'appended' || what === 'filled' || what === 'replaced' || what === 'kept' ? what : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
+			.join(' · ');
+	const ACTION: Record<string, { label: string; cls: string }> = {
+		created: { label: 'new page', cls: 'new' },
+		matched: { label: 'existing page', cls: 'match' },
+		ambiguous: { label: 'which page?', cls: 'warn' },
+		similar: { label: 'a page like it exists', cls: 'warn' },
+		not_found: { label: 'not found', cls: 'warn' },
+		error: { label: 'error', cls: 'err' }
+	};
+	const origin = $derived(page.url.origin);
+</script>
+
+<svelte:head><title>Import pages · {data.settings.site_name}</title></svelte:head>
+
+<div class="page">
+	<div class="eyebrow"><a href="/import">Import</a> · Pages (JSON)</div>
+	<h1>Import whole pages</h1>
+	<p class="lede">
+		A <strong>page bundle</strong> is JSON with pages in it: each page's article and everything known about it (names, conditions, facts, addresses,
+		links to other pages, shapes, tags, banners), every fact dated and cited. It's the same format as <a href="/export">Export</a>, and it's made to be
+		written by a script or a research agent with very little to go on.
+	</p>
+	<ul class="hint points">
+		<li><strong>Write things by name.</strong> A link's other end is <code>"Broadway"</code>, a condition <code>"Abandoned"</code>, a tag <code>"Restaurant"</code>, a source its title. Dates as people write them: <code>1926</code>, <code>1920s</code>, <code>May 1926</code>, <code>c. 1926</code>.</li>
+		<li><strong>Pages aren't duplicated.</strong> Each is matched first, by id, slug, Wikidata or another external id, then by any name it's had (and a compatible kind), spelled loosely (<em>The Palace Theatre</em> is <em>Palace Theater</em>, <em>Fifth Ave.</em> is <em>5th Avenue</em>). Two equally good matches, or only a very similar name: it's left out and the candidates are listed.</li>
+		<li><strong>Facts aren't either.</strong> One already on the page (same value and dates) is skipped, so importing the same file again changes nothing.</li>
+		<li><strong>Preview first.</strong> It works it all out and changes nothing. An import can be undone as a whole.</li>
+	</ul>
+	<p class="hint">
+		The field reference and examples are in <code>docs/bundles.md</code>; <a href="/api/vocabulary" target="_blank" rel="noopener">/api/vocabulary</a> lists this site's kinds,
+		conditions, link types, facts, tags and banners, with an example. A program can <a href="#api">post bundles to the API</a>.
+	</p>
+
+	<div aria-live="polite">
+		{#if form && 'error' in form && form.error}<p class="notice error">{form.error}</p>{/if}
+		{#if form && 'undone' in form}<p class="notice ok">Undone: {form.undone} page{form.undone === 1 ? '' : 's'} it made removed, and everything it changed put back.</p>{/if}
+	</div>
+
+	<form method="post" action="?/preview" class="card stack" use:enhance={running}>
+		<div class="spread">
+			<label for="bundle"><strong>The bundle</strong> (JSON, JSON lines, or the facts CSV from an export)</label>
+			<span class="row">
+				<label class="btn ghost filebtn">Choose a file…<input type="file" accept=".json,.jsonl,.ndjson,.csv,application/json,text/csv" onchange={readFile} /></label>
+				<button type="button" class="ghost" onclick={loadExample}>Load the example</button>
+			</span>
+		</div>
+		{#if fileNote}<p class="hint">{fileNote}</p>{/if}
+		<textarea id="bundle" name="bundle" rows="14" bind:value={text} spellcheck="false" placeholder={'{\n  "pages": [\n    { "name": "Palace Theater", "kind": "building", "from": "1925",\n      "conditions": [{ "status": "abandoned", "from": "1980s" }],\n      "links": [{ "predicate": "located_on", "target": "Broadway" }] }\n  ]\n}'}></textarea>
+		<div class="fields">
+			<div>
+				<label for="confidence">Confidence, where a fact doesn't say</label>
+				<select id="confidence" name="confidence">{#each CONFIDENCES as c (c)}<option selected={c === 'probable'}>{c}</option>{/each}</select>
+			</div>
+			<div>
+				<label for="default_kind">Kind for new pages that don't say</label>
+				<select id="default_kind" name="default_kind">
+					<option value="">(they must say)</option>
+					{#each data.vocab.kinds as k (k.id)}<option value={k.id}>{k.label}</option>{/each}
+				</select>
+			</div>
+			<div style="grid-column: span 2">
+				<label for="source_id">Cite, where a fact doesn't say</label>
+				<SourcePicker id="source_id" name="source_id" sources={data.sources} allowNew={false} noneLabel="(nothing)" />
+			</div>
+			<div><label for="label">Label for this import</label><input id="label" name="label" placeholder="Research run 12 · Broadway theaters" /></div>
+		</div>
+		<div class="row checks">
+			<label class="check"><input type="checkbox" name="create" checked /> Make pages that aren't found</label>
+			<label class="check"><input type="checkbox" name="match_names" checked /> Find pages by name</label>
+			<label class="check"><input type="checkbox" name="private" checked={data.privateDefault} /> New pages are private</label>
+		</div>
+		<div class="row">
+			<button class="primary" disabled={!!busy || !text.trim()}>{busy === 'preview' ? 'Working it out…' : 'Preview'}</button>
+			{#if report?.preview}
+				<button formaction="?/apply" disabled={!!busy || !text.trim()}>{busy === 'apply' ? 'Importing…' : 'Import it'}</button>
+				<span class="muted small">Imports what you previewed: the bundle as it is in the box now.</span>
+			{/if}
+		</div>
+	</form>
+
+	{#if report}
+		<section class="card" aria-labelledby="report-h">
+			<h2 id="report-h">{report.preview ? 'Preview: nothing has changed yet' : 'Imported'}</h2>
+			<p>
+				<strong>{report.totals.created}</strong> new page{report.totals.created === 1 ? '' : 's'}{report.totals.linked_new_pages ? ` (and ${report.totals.linked_new_pages} made to link to)` : ''},
+				<strong>{report.totals.matched}</strong> existing page{report.totals.matched === 1 ? '' : 's'} added to;
+				<strong>{report.totals.facts_added}</strong> facts added, {report.totals.facts_already} already there.
+				{#if report.totals.ambiguous}<strong class="warn-text">{report.totals.ambiguous} left out: more than one page could be it.</strong>{/if}
+				{#if report.totals.similar}<strong class="warn-text">{report.totals.similar} left out: a page with a very similar name exists.</strong>{/if}
+				{#if report.totals.errors}<strong class="warn-text">{report.totals.errors} with errors.</strong>{/if}
+			</p>
+			{#if report.new_sources.length}
+				<p class="small">New in the source library: {report.new_sources.map((s) => s.title).join('; ')}.</p>
+			{/if}
+			{#if report.problems.length}
+				<details open>
+					<summary>{report.problems.length} thing{report.problems.length === 1 ? '' : 's'} in the bundle couldn't be read</summary>
+					<ul class="small problems">{#each report.problems as p, i (i)}<li>{p}</li>{/each}</ul>
+				</details>
+			{/if}
+			<div class="table-wrap">
+				<table class="report">
+					<thead><tr><th scope="col">Page</th><th scope="col">Is</th><th scope="col">What it adds</th></tr></thead>
+					<tbody>
+						{#each report.pages as p (p.key)}
+							<tr>
+								<td>
+									{#if p.slug && !report.preview}<a href="/e/{p.slug}">{p.page ?? p.name}</a>{:else}{p.page ?? p.name}{/if}
+									{#if p.page && p.page !== p.name}<div class="muted small">as “{p.name}”</div>{/if}
+								</td>
+								<td>
+									<span class="act {ACTION[p.action]?.cls}">{ACTION[p.action]?.label ?? p.action}</span>
+									{#if p.matched_by}<div class="muted small">by {p.matched_by}{#if p.slug}: <a href="/e/{p.slug}" target="_blank" rel="noopener">{p.slug}</a>{/if}</div>{/if}
+								</td>
+								<td class="small">
+									{#if p.error}<span class="warn-text">{p.error}</span>{/if}
+									{#if p.candidates}
+										{p.action === 'similar' ? 'Left out: it may be' : 'Could be'}
+										{#each p.candidates as c, i (c.id)}{i ? ', ' : ''}<a href="/e/{c.slug}" target="_blank" rel="noopener">{c.name}</a> ({c.kind}, <code>{c.slug}</code>){/each}.
+										Give it the slug of the right one{p.action === 'similar' ? ', or "new": true if it is a different one' : ''}.
+									{/if}
+									{countText(p.counts)}
+									{#if p.warnings.length}<ul class="warnings">{#each p.warnings as w, i (i)}<li>{w}</li>{/each}</ul>{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	{/if}
+
+	{#if data.batches.length}
+		<section class="card">
+			<h2>Recent page imports</h2>
+			<ul class="plain-list">
+				{#each data.batches as b (b.id)}
+					{@const s = (b.summary ?? {}) as { label?: string; pages?: { created: number; matched: number } }}
+					<li class="spread">
+						<span>
+							{s.label || 'Import'} · {new Date(b.created_at).toLocaleString()} · {b.by?.display_name ?? 'someone'}
+							<span class="muted small">· {s.pages?.created ?? 0} new, {s.pages?.matched ?? 0} added to</span>
+							{#if b.undone_at}<span class="muted small">· undone</span>{/if}
+						</span>
+						{#if !b.undone_at && can('moderate')}
+							<form method="post" action="?/undo" use:enhance={({ cancel }) => { if (!confirm('Undo this import? Pages it made are deleted, and what it added or changed on other pages goes back.')) cancel(); }}>
+								<input type="hidden" name="batch" value={b.id} />
+								<button class="ghost">Undo</button>
+							</form>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	<section class="card" id="api">
+		<h2>From a program</h2>
+		<p class="small">
+			Sign in as a user with the <em>bulk edit</em> and <em>edit content</em> permissions to get a token, then post the bundle (add <code>?dry_run=1</code> to
+			preview):
+		</p>
+		<pre class="code"><code
+				>{`# a token (it lasts an hour): the site's Supabase URL and its public anon key
+curl -s -X POST "${data.supabaseUrl}/auth/v1/token?grant_type=password" \\
+  -H "apikey: $ANON_KEY" -H "content-type: application/json" \\
+  -d '{"email": "you@example.org", "password": "…"}'   # → access_token
+
+# what this site calls things (kinds, conditions, link types, facts, tags, banners) and an example
+curl -s ${origin}/api/vocabulary
+
+# preview, then import
+curl -s -X POST "${origin}/api/import?dry_run=1" \\
+  -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" --data @bundle.json
+curl -s -X POST "${origin}/api/import" \\
+  -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" --data @bundle.json
+
+# export pages as a bundle (or ?format=facts.csv / pages.csv)
+curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization: Bearer $TOKEN"`}</code
+			></pre>
+		<p class="hint">The report says, for each page, what it matched (and how) or made, and what it added; an import made this way is listed above and can be undone.</p>
+	</section>
+</div>
+
+<style>
+	.points {
+		font-size: 0.85rem;
+		line-height: 1.5;
+		padding-left: 1.2em;
+	}
+	.points li {
+		margin-bottom: 4px;
+	}
+	textarea#bundle {
+		font-family: var(--mono);
+		font-size: 0.8rem;
+		min-height: 16em;
+	}
+	.filebtn {
+		position: relative;
+		overflow: hidden;
+	}
+	.filebtn input {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.filebtn:focus-within {
+		outline: 2px solid var(--amber);
+		outline-offset: 2px;
+	}
+	.checks {
+		gap: 18px;
+		flex-wrap: wrap;
+	}
+	.check {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+		margin: 0;
+		color: var(--ink);
+	}
+	section.card {
+		margin-top: 18px;
+	}
+	table.report td {
+		vertical-align: top;
+	}
+	.act {
+		display: inline-block;
+		padding: 1px 8px;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		border: 1px solid var(--line-2);
+		white-space: nowrap;
+	}
+	.act.new {
+		border-color: var(--moss);
+		color: #b6c9a1;
+	}
+	.act.match {
+		border-color: var(--sky);
+		color: #b9cfdd;
+	}
+	.act.warn {
+		border-color: var(--amber);
+		color: #e6c389;
+	}
+	.act.err {
+		border-color: var(--danger);
+		color: #f2a48a;
+	}
+	.warn-text {
+		color: #e6c389;
+	}
+	.warnings,
+	.problems {
+		margin: 4px 0 0;
+		padding-left: 1.1em;
+		color: var(--ink-2);
+	}
+	pre.code {
+		overflow-x: auto;
+		padding: 10px 12px;
+		background: var(--bg);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		font-size: 0.78rem;
+		line-height: 1.45;
+	}
+</style>

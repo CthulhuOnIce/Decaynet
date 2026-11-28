@@ -193,11 +193,15 @@
 					<summary class="btn ghost" aria-label="Export this page">Export ▾</summary>
 					<div class="more-menu export-menu" role="menu">
 						{#each exportFormats as x (x.id)}
-							<a role="menuitem" href="{x.href(e.slug)}{exportQuery}" target={x.newTab ? '_blank' : undefined} rel={x.newTab ? 'noopener' : undefined}>
+							<a role="menuitem" href="{x.href(e.slug)}{x.timeless ? '' : exportQuery}" target={x.newTab ? '_blank' : undefined} rel={x.newTab ? 'noopener' : undefined} download={x.download ? '' : undefined}>
 								<span>{x.label}</span>
 								<span class="item-desc">{x.description}</span>
 							</a>
 						{/each}
+							<a role="menuitem" href="/export">
+								<span>More pages…</span>
+								<span class="item-desc">Export a set of pages: by kind, tag or name</span>
+							</a>
 					</div>
 				</details>
 			{/if}

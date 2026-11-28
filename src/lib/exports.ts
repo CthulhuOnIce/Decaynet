@@ -12,6 +12,10 @@ export interface ExportFormat {
 	newTab?: boolean;
 	/** only for these kinds of page (default: all) */
 	kinds?: string[];
+	/** the page's year doesn't matter to it (a data file has every year) */
+	timeless?: boolean;
+	/** a file to save, not a page to open */
+	download?: boolean;
 }
 
 export const EXPORTS: ExportFormat[] = [
@@ -21,6 +25,22 @@ export const EXPORTS: ExportFormat[] = [
 		description: 'Article, facts, timeline, shapes and sources on paper, or saved as a PDF',
 		href: (slug) => `/e/${slug}/print`,
 		newTab: true
+	},
+	{
+		id: 'bundle',
+		label: 'Page bundle (JSON)',
+		description: 'Everything on the page, every year, as JSON that imports back in (Import › Pages)',
+		href: (slug) => `/api/bundle?slug=${encodeURIComponent(slug)}`,
+		timeless: true,
+		download: true
+	},
+	{
+		id: 'facts-csv',
+		label: 'Facts (CSV)',
+		description: 'One row a fact (names, conditions, links, shapes…) with its dates and source, for a spreadsheet',
+		href: (slug) => `/api/bundle?slug=${encodeURIComponent(slug)}&format=facts.csv`,
+		timeless: true,
+		download: true
 	}
 ];
 

@@ -29,6 +29,7 @@
 <div class="page">
 	<div class="spread">
 		<h1>Browse</h1>
+		<a class="btn ghost" href="/export">Export…</a>
 		<span class="muted">{data.count.toLocaleString()} pages</span>
 	</div>
 
