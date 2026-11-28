@@ -44,6 +44,8 @@ Pick any address in Gary and any year since 1906, and see:
 - [x] Private pages: hidden from the public until published (RLS-enforced), default-private setting, import as private
 - [ ] Private media files (signed URLs from a private bucket for media on private pages)
 - [ ] Scheduled publishing and a review step ("ready for review" → moderator publishes)
+- [x] Banners: wiki-style message boxes from a reusable library (moderators) or written for one page; `{{template|note}}` in articles
+- [x] Table of contents on pages (article headings + the page's sections)
 - [ ] Watchlists ("tell me when this building's page changes")
 - [ ] Talk / discussion threads per page and per fact
 - [ ] Privacy notice + tip data retention job (auto-purge raw IPs after N days)
@@ -64,10 +66,10 @@ Pick any address in Gary and any year since 1906, and see:
 - [ ] Faster handling of very large scans in the browser (tiling in a web worker)
 - [ ] Split / merge / reshape existing geometries; "end this shape and start a new one" in one step
 - [ ] Snap to overlay edges (edge detection) and to OSM building footprints
-- [ ] Bulk occupancy import from city directories (CSV: year, name, address → occupancy relations via address matching)
+- [x] Bulk occupancy import from city directories (CSV: year, name, address → occupancy relations via address matching): Import › Spreadsheet
 - [ ] Shapefile / KML / CSV-with-WKT import (in-browser conversion)
-- [ ] Export: GeoJSON / CSV per year or per area; full data dump for researchers
-- [ ] Undo for bulk operations (change-log based revert)
+- [~] Export: any set of pages (by kind, tag, name) or everything, as page bundles (JSON), a facts CSV or a pages CSV. Still to do: GeoJSON per year, and per drawn area
+- [x] Undo for bulk operations (change-log based revert): Records change sets; imports undo as a batch
 
 ## Phase 2b: External sources
 
@@ -75,6 +77,9 @@ Pick any address in Gary and any year since 1906, and see:
 - [x] Pairing OHM features with Wikidata items (wikidata tag, point-in-footprint, name + distance)
 - [x] Matching against existing pages (external ids, Wikidata id, footprint overlap, compatible-kind name match)
 - [x] Full preview with per-row actions; gap-filling merges that never overwrite; citations per import; undo
+- [x] Page bundles: whole pages (article, every kind of fact, banners, sources) as JSON, imported by preview + undoable batch from the UI or `POST /api/import` with a bearer token; matched by id / slug / external id / loose name so scripts and research agents don't duplicate pages; idempotent re-import; `/api/vocabulary` for context. See docs/bundles.md
+- [ ] Bundle import of media (images by URL, with rights) and of spaces inside buildings
+- [ ] Personal API tokens (instead of a session token that lasts an hour) for long-running agents
 - [ ] Re-sync: re-preview previously imported areas and show what changed upstream
 - [ ] OpenStreetMap (present-day) import for current footprints and addresses
 - [ ] Wikidata: people and organizations connected to imported places (architects, occupants, owners) as linked pages
@@ -126,8 +131,8 @@ The street grid, shoreline and river were not always where they are today. What 
 - [ ] Guided tours / story maps ("The rise and fall of Broadway")
 - [ ] Per-building decay timeline chart (condition over time)
 - [ ] Embeddable map widget for other sites
-- [ ] Mobile layout pass, offline-friendly field mode for photographers
-- [ ] Accessibility audit (keyboard map navigation, screen-reader summaries of map state)
+- [~] Mobile layout pass (header menu, wide tables, workbench panels, banners); offline-friendly field mode for photographers still to do
+- [~] Accessibility audit: axe-clean main pages (contrast, labels, roles), focus rings, skip link, reduced motion, keyboard swipe handle. Still to do: keyboard map navigation, screen-reader summaries of map state
 - [ ] i18n scaffolding for the UI itself (content language is already a setting)
 - [ ] Locale-aware date formatting (month names, day/month order)
 - [ ] BCE / pre-1000 CE dates for global sites
@@ -140,6 +145,7 @@ The street grid, shoreline and river were not always where they are today. What 
 - [ ] Production tile provider; CDN caching for `/api/snapshot`
 - [ ] Backups + point-in-time restore runbook
 - [ ] CI: svelte-check, migration replay against PostGIS, Playwright smoke tests
+- [x] Workbench split into a component per panel and plain modules (alignment, book export, canvas, selection geometry)
 - [ ] Generated Supabase types (`npm run db:types`) wired into server code
 - [ ] Rate limiting on public API endpoints
 - [x] Region-agnostic configuration (any city, country or the whole world)
@@ -174,3 +180,5 @@ The street grid, shoreline and river were not always where they are today. What 
 | 2026-11-01 | Private pages are enforced in the database (RLS on entities and every per-entity table), not in the UI; personalised API responses are never publicly cacheable. |
 | 2026-11-01 | Compose stack is Portainer-ready: no bind mounts or build steps; images published to GHCR by CI; health checks probe 127.0.0.1 with start periods. |
 | 2026-11-01 | `docker compose up` bundles a self-hosted Supabase (db, auth, rest, storage, kong); an external-Supabase compose file remains for Supabase Cloud. |
+| 2026-11-28 | Banners are a library of reusable templates plus per-page banners (template + note, or custom); article text can place a template with `{{id|note}}`. Any contributor may add or remove them; moderators keep the library. |
+| 2026-11-28 | Page bundles (JSON) are the import/export format for whole pages. Import is one SQL function (`import_pages`) in one transaction: dry run by rollback, RLS as the caller, one import_batches row for undo. Matching prefers leaving a page out (with candidates) over making a possible duplicate. |

@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ locals, setHeaders }) => {
 	setHeaders({ 'cache-control': 'public, max-age=300' });
 	return json({
 		bundle_version: BUNDLE_VERSION,
-		docs: '/docs/bundles (in the repository: docs/bundles.md)',
+		docs: 'docs/bundles.md in the source code (linked as Source code in the site footer)',
 		kinds: kinds.data ?? [],
 		conditions: statuses.data ?? [],
 		link_types: rels.data ?? [],

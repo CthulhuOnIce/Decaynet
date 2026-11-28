@@ -25,6 +25,9 @@ You need the *Bulk map tools* and *Edit content* permissions. Undo needs
 
 ---
 
+
+> **Whole pages instead of rows?** For articles and every kind of fact (conditions over time, links of any type, shapes, banners), written by a script or a research agent, use a [page bundle](docs/bundles.md) (Import › Pages) instead.
+
 ## Ground rules for accurate imports
 
 1. **One row is one thing, seen in one source, at one time.** "Kresge's, 512

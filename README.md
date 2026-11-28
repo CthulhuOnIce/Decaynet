@@ -23,7 +23,9 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
   - [Tracing from a scanned map (workbench)](#tracing-from-a-scanned-map-workbench)
   - [When a whole area's layout changed](#when-a-whole-areas-layout-changed)
   - [Importing GIS data](#importing-gis-data)
+  - [Banners: stubs, warnings and notices](#banners-stubs-warnings-and-notices)
   - [Spreadsheets: a block's businesses at once](#spreadsheets-a-blocks-businesses-at-once)
+  - [Whole pages as JSON: export, import, research agents](#whole-pages-as-json-export-import-research-agents)
   - [Records: many pages at once, as of a year](#records-many-pages-at-once-as-of-a-year)
   - [Starter pages from OpenHistoricalMap & Wikidata](#starter-pages-from-openhistoricalmap--wikidata)
   - [Anonymous tips](#anonymous-tips)
@@ -56,6 +58,9 @@ Also included:
 - a roles × permissions matrix
 - site settings editable in the browser
 - maintenance queues computed from the data
+- wiki-style banners (*This page is a stub*, *Needs sources*…), reusable or one-off
+- a table of contents on every long page
+- export of any set of pages as JSON or CSV, and import of whole pages (articles and facts) that won't duplicate what's there: made for scripts and research agents
 
 ---
 
@@ -301,7 +306,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
    Leave **Until** blank if something is still true.
 4. **Give conditions context.** A condition (vacant, closed, abandoned…) can have an optional **description**, shown under it on the page timeline and the city *Timeline*: "Closed after the 1953 fire; the owners moved to Chicago." The *internal note* on every fact stays for editors.
 5. **Cite it.** Pick a source on any fact, with a page or frame number, or choose *+ New source…* to create one right there for that page. In an article, the **Cite** button inserts a numbered footnote the same way. Sources used across many pages (a city directory, a Sanborn atlas) belong in the shared library on the **Sources** page; a page's own source can be shared later with *Add to library*. Mark uncertain facts *approximate*, *speculative* or *disputed*.
-6. **Write the article** with **Edit article** (Markdown). Link pages with `[[slug]]` or `[[slug|label]]`; links to pages that don't exist yet show red. Set the article status (stub → draft → needs sources → needs review → good) and add an edit summary.
+6. **Write the article** with **Edit article** (Markdown). Link pages with `[[slug]]` or `[[slug|label]]`; links to pages that don't exist yet show red. Set the article status (stub → draft → needs sources → needs review → good) and add an edit summary. Headings (`## Early years`) make the page's **Contents** box: the article's headings and the page's own sections (spaces, timeline, connections, media, sources), numbered, with the one you're reading marked; each heading can be linked to (`/e/hotel-gary#early-years`). A banner can go where it's written: `{{stub}}` on a line of its own (see [Banners](#banners-stubs-warnings-and-notices)).
 7. **Add media** with **+ Media**. A photo has three dates: when it was taken, the period it shows, and when it was added. You can also mark where the camera stood.
 
 ### Two things in one page, or the wrong kind? Duplicate
@@ -431,6 +436,15 @@ The modern grid is a poor guide to the past. The lakefront was filled for the mi
 
 Bulk imports need the *Bulk map tools* permission.
 
+### Banners: stubs, warnings and notices
+
+A banner is a message box at the top of a page, like a wiki's: an icon, a bold title, a few lines, and optionally a box of links beside them, with a coloured stripe for its tone (notice, content, style, warning, good, info, history).
+
+- **Reusable banners** live in the library (**Admin › Banners**, moderators): a starter set of *Stub*, *Needs sources*, *Being written*, *Disputed*, *Speculative*, *Needs photos*, *Needs cleanup* and *Drafted by automated research*, and any you add. In their text, `{{page}}` becomes the page's name, `{{since}}` when the banner went up, and `{{note}}` the page's note.
+- **On a page:** **Edit facts › Banners**. Pick one from the library with a note for that page ("needs its 1960s history"), or write one just for that page. Reorder them, or take one down; any contributor can, and the change log keeps who.
+- **In an article:** `{{stub}}`, or `{{unsourced|the 1950s}}` with a note, on a line of its own, shows that banner there.
+- Imports set them too: `"banners": ["stub", {"template": "unsourced", "note": "the 1950s"}]`.
+
 ### Spreadsheets: a block's businesses at once
 
 **Import → Spreadsheet** (`/import/spreadsheet`, needs *Bulk map tools* and *Edit content*) turns a list into pages, each linked to the building it was in. For example, every business on Broadway from the 1925 city directory, typed into a spreadsheet:
@@ -456,6 +470,19 @@ Bulk imports need the *Bulk map tools* permission.
 Rows with the same name in one sheet are one page, so a business followed through several directories (one row per year) gets one page with each year's facts and address. **[CSVs.md](CSVs.md)** is the full guide to writing sheets: every column, date forms, timed facts, links, recipes and troubleshooting.
 
 Everything goes in as one import, listed under *Recent spreadsheet imports*, and a moderator can **undo** it: that deletes the pages it created and the links, names, tags, facts and addresses it added to existing pages.
+
+### Whole pages as JSON: export, import, research agents
+
+**Export** any page from its **Export** menu, or any set of pages from **/export** (by kind, tag or name; *Browse › Export…*): a **page bundle** (JSON: everything on each page, every year, with the sources it cites), a **facts CSV** (the same, one row a fact) or a **pages CSV** (one row a page, for a spreadsheet or a GIS). Private pages come along only for those who may see them.
+
+**Import › Pages (JSON)** (`/import/pages`, *Bulk map tools* and *Edit content*) takes a bundle back: whole pages, each with its article, names, conditions, facts, addresses, links to other pages, shapes, tags, banners and external ids, every fact dated and cited. It's made for scripts and **research agents** that know little about the site:
+
+- **Everything by name:** a link's other end is `"Broadway"`, a condition `"Abandoned"`, a tag `"Restaurant"`, a source its title; dates as people write them (`1920s`, `May 1926`, `c. 1926`). `/api/vocabulary` lists what the site calls things, with an example bundle.
+- **No duplicates:** pages are matched first, by id, slug, Wikidata or another external id, then by any name they've had, spelled loosely (*The Palace Theatre* is *Palace Theater*, *Fifth Ave.* is *5th Avenue*). Two matches, or only a very similar name, and the page is left out with the candidates listed rather than made twice. A fact already on the page is skipped, so importing the same file again changes nothing, and an export imports back in without adding anything.
+- **Preview first, undo after:** the preview reports, page by page, what it matched (and how) or would make, and what it would add. An import is one batch a moderator can undo whole (pages made, facts added or replaced, articles changed).
+- **From a program:** `POST /api/import` (with `?dry_run=1` first) and `GET /api/bundle`, with `Authorization: Bearer <access token>`.
+
+**[docs/bundles.md](docs/bundles.md)** is the full reference: every field, how matching works, replacing sections, the API, a brief for research agents, and the CSV layout.
 
 ### Records: many pages at once, as of a year
 
@@ -744,17 +771,22 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  … 0041 cleanup reaches interior spaces · 0042 move / name / redraw
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
-                                 spaces fit any footprint · 0048 advanced search
+                                 spaces fit any footprint · 0048 advanced search · 0049 records
+                                 … 0055 banners · 0056 page bundles (JSON import)
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments
 src/lib/components/              TimeMachineMap, YearSlider, EntityPanel, Timeline, MiniMap,
                                  GeometryPicker, EntityPicker, TemporalFields, TagSelect, TagChips…
-src/lib/server/                  db helpers, forms, markdown, service client, tips (captcha/IP)
+src/lib/server/                  db helpers, forms, markdown, banners, page bundles (export/import),
+                                 service client, tips (captcha/IP)
+src/lib/workbench/               the workbench's alignment files, book export, canvas, selection geometry
+src/routes/workbench/            the workbench page and a component per panel
 src/lib/server/importers/        OpenHistoricalMap (Overpass) + Wikidata (SPARQL) fetch, combine, match, plan
 src/routes/                      pages, /api endpoints, /workbench, /import, /tip(s), /admin
 docs/images/                     screenshots used in this README
 CSVs.md                          writing and importing spreadsheets
+docs/bundles.md                  page bundles: whole pages as JSON, for export, import and research agents
 ROADMAP.md                       long-horizon tracker
 ```
 
