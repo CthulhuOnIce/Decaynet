@@ -87,6 +87,13 @@
 	const spaceTitle = (r: SpaceRow, i: number) => r.name.trim() || r.first_name.trim() || r.address.trim() || `${spaceName.trim() || 'Space'} ${i + 1}`;
 	const tagById = $derived(Object.fromEntries(data.tags.map((t) => [t.id, t])));
 	const tagFacets = $derived(data.vocab.tagFacets.filter((f) => applies(f.applies_to)).map((f) => f.id));
+	const NAME_TYPES = ['official', 'common', 'historic', 'alternate', 'nickname', 'misspelling'];
+	/** what a fact's Edit opens: its value too, where it has one you'd fix in place */
+	const editLabel: Record<string, string> = {
+		entity_states: 'Edit condition, dates, description & citation',
+		entity_names: 'Edit name, dates & citation',
+		entity_attributes: 'Edit value, dates & citation'
+	};
 	const msg = (section: string) => (form?.section === section ? form : null);
 	const range = (f: Partial<TemporalFact>) =>
 		formatRange(f.valid_from, f.valid_from_precision ?? 'year', f.valid_to, f.valid_to_precision ?? 'year') || 'always / undated';
@@ -147,11 +154,34 @@
 			</div>
 		</div>
 		<details>
-			<summary class="muted small">{table === 'entity_states' ? 'Edit dates, description & citation' : 'Edit dates & citation'}</summary>
+			<summary class="muted small">{editLabel[table] ?? 'Edit dates & citation'}</summary>
 			<form method="post" action="?/updateFact" use:enhance={() => async ({ update }) => update({ reset: false })}>
 				<input type="hidden" name="section" value={table} />
 				<input type="hidden" name="table" value={table} />
 				<input type="hidden" name="id" value={f.id} />
+				{#if table === 'entity_states'}
+					<div class="field">
+						<label for="u-{f.id}-status">Condition</label>
+						<select id="u-{f.id}-status" name="status" required>
+							{#each data.vocab.statuses as st (st.id)}<option value={st.id} selected={st.id === f.status}>{st.label}</option>{/each}
+						</select>
+					</div>
+				{:else if table === 'entity_names'}
+					<div class="fields">
+						<div style="grid-column: span 2"><label for="u-{f.id}-name">Name</label><input id="u-{f.id}-name" name="name" value={f.name as string} required /></div>
+						<div>
+							<label for="u-{f.id}-ntype">Type</label>
+							<select id="u-{f.id}-ntype" name="name_type">
+								{#each NAME_TYPES as t (t)}<option selected={t === f.name_type}>{t}</option>{/each}
+							</select>
+						</div>
+					</div>
+				{:else if table === 'entity_attributes'}
+					<div class="field">
+						<label for="u-{f.id}-value">Value</label>
+						<input id="u-{f.id}-value" name="value" value={typeof f.value === 'string' ? f.value : JSON.stringify(f.value)} required />
+					</div>
+				{/if}
 				{#if table === 'entity_states'}
 					<div class="field">
 						<label for="u-{f.id}-desc">Description <span class="muted">(shown on the timeline)</span></label>
@@ -435,7 +465,7 @@
 				<div>
 					<label for="n-type">Type</label>
 					<select id="n-type" name="name_type">
-						{#each ['official', 'common', 'historic', 'alternate', 'nickname', 'misspelling'] as t (t)}<option>{t}</option>{/each}
+						{#each NAME_TYPES as t (t)}<option>{t}</option>{/each}
 					</select>
 				</div>
 			</div>

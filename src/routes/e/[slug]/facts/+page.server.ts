@@ -132,6 +132,18 @@ function bannerFields(fd: FormData, custom: boolean) {
 	return fields;
 }
 
+/** An attribute's value as its key stores it: a number for number and year keys, yes/no for booleans. */
+async function attributeValue(sb: App.Locals['supabase'], key: string, raw: string): Promise<unknown> {
+	const { data: ak } = await sb.from('attribute_keys').select('value_type').eq('id', key).single();
+	if (ak?.value_type === 'number' || ak?.value_type === 'year') {
+		const n = Number(raw.replace(/[$,\s]/g, ''));
+		if (!Number.isFinite(n)) throw new FormError(`“${raw}” is not a number.`);
+		return n;
+	}
+	if (ak?.value_type === 'boolean') return /^(y|yes|true|1)$/i.test(raw);
+	return raw;
+}
+
 export const actions: Actions = {
 	/** A media page's file and details: its type, who made it, rights, link, which way the camera faced, or a new file. */
 	updateMedia: action(async ({ fd, entityId, event }) => {
@@ -254,14 +266,7 @@ export const actions: Actions = {
 
 	addAttribute: action(async ({ fd, entityId, event }) => {
 		const key = required(fd, 'key', 'Attribute');
-		const raw = required(fd, 'value', 'Value');
-		const { data: ak } = await event.locals.supabase.from('attribute_keys').select('value_type').eq('id', key).single();
-		let value: unknown = raw;
-		if (ak?.value_type === 'number' || ak?.value_type === 'year') {
-			const n = Number(raw.replace(/[$,\s]/g, ''));
-			if (!Number.isFinite(n)) throw new FormError(`“${raw}” is not a number.`);
-			value = n;
-		} else if (ak?.value_type === 'boolean') value = /^(y|yes|true|1)$/i.test(raw);
+		const value = await attributeValue(event.locals.supabase, key, required(fd, 'value', 'Value'));
 		check(
 			await event.locals.supabase.from('entity_attributes').insert({ entity_id: entityId, key, value, ...temporalFromForm(fd) })
 		);
@@ -406,12 +411,31 @@ export const actions: Actions = {
 	}),
 
 	/** Every component shares the temporal header, so one action edits them all. */
-	updateFact: action(async ({ fd, event }) => {
+	updateFact: action(async ({ fd, entityId, event }) => {
+		const sb = event.locals.supabase;
 		const table = str(fd, 'table');
 		if (!isComponent(table)) throw new FormError('Unknown fact type.');
-		// conditions also carry a public description (an empty box clears it)
-		const extra = table === 'entity_states' && fd.has('description') ? { description: conditionDescription(fd) } : {};
-		check(await event.locals.supabase.from(table).update({ ...temporalFromForm(fd), ...extra }).eq('id', required(fd, 'id')));
+		const id = required(fd, 'id');
+		// the value itself, where it's edited in place: a condition, a name, an attribute's value
+		const extra: Record<string, unknown> = {};
+		if (table === 'entity_states') {
+			if (fd.has('status')) extra.status = required(fd, 'status', 'Condition');
+			// conditions also carry a public description (an empty box clears it)
+			if (fd.has('description')) extra.description = conditionDescription(fd);
+		} else if (table === 'entity_names' && fd.has('name')) {
+			extra.name = required(fd, 'name', 'Name');
+			extra.name_type = str(fd, 'name_type') ?? 'official';
+		} else if (table === 'entity_attributes' && fd.has('value')) {
+			const { data: row } = await sb.from('entity_attributes').select('key').eq('id', id).single();
+			if (!row) throw new FormError('That fact is gone; reload the page.');
+			extra.value = await attributeValue(sb, row.key as string, required(fd, 'value', 'Value'));
+		}
+		// only this page's facts (a relation belongs to it from either end)
+		let q = sb.from(table).update({ ...temporalFromForm(fd), ...extra }).eq('id', id);
+		q = table === 'relations' ? q.or(`subject_id.eq.${entityId},object_id.eq.${entityId}`) : q.eq('entity_id', entityId);
+		const res = await q.select('id');
+		check(res);
+		if (!res.data?.length) throw new FormError('Not saved: you can’t edit that fact (or it’s gone; reload the page).');
 	}),
 
 	deleteFact: action(async ({ fd, event }) => {
