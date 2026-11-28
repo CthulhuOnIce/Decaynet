@@ -2047,7 +2047,7 @@
             "string",
             "integer"
           ],
-          "description": "When it began (built, founded, born). Filled in where unknown.",
+          "description": "When it began (built, founded, born). On an existing page it replaces the page's start (a correction); left out, the page's is kept.",
           "examples": [
             "1926",
             "1920s",
@@ -2061,7 +2061,7 @@
             "string",
             "integer"
           ],
-          "description": "When it ended (demolished, dissolved, died).",
+          "description": "When it ended (demolished, dissolved, died). On an existing page it replaces the page's end; left out, the page's is kept.",
           "examples": [
             "1926",
             "1920s",
@@ -2079,7 +2079,7 @@
             "speculative",
             "disputed"
           ],
-          "description": "Of its lifespan."
+          "description": "Of its lifespan. Given, it replaces the page’s."
         },
         "built": {
           "type": [

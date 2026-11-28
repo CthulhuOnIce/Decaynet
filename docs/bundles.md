@@ -79,7 +79,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 | `kind` | `type` | `building`, `organization`, `person`, `street`, `space`, `event`… (see `/api/vocabulary`) |
 | `slug`, `id` | | an existing page exactly |
 | `summary` | `description`, `lede` | one line; filled in on a page that has none |
-| `from`, `until` | `start`/`end`, `built`/`demolished`, `founded`/`dissolved`, `born`/`died` | its lifespan; filled in where unknown |
+| `from`, `until` | `start`/`end`, `built`/`demolished`, `founded`/`dissolved`, `born`/`died` | its lifespan. On a page that exists, each end you give replaces the page's (a correction: `"built": "1909"` where it said 1910); an end you leave out is kept. The preview says *lifespan updated*, and undoing the import puts the old dates back |
 | `confidence` | | of the lifespan |
 | `aka` | `also_known_as`, `other_names`, `formerly` | other names: used to find the page, and kept as names |
 | `private` | | `true`: hidden from the public until published |

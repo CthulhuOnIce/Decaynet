@@ -186,8 +186,8 @@ To change a page rather than add to it:
 1. `GET /api/bundle?slugs=palace-theater` (the same format as an import).
 2. Edit it.
 3. Import it with `"replace": ["conditions", "links"]` on the page for the sections it should make
-   exactly so (otherwise they're added to). `replace: ["identity"]` overwrites the name, summary and
-   lifespan. The article is replaced by default (`"mode": "append"` or `"if_empty"` to change that);
+   exactly so (otherwise they're added to). A `from` or `until` you give corrects the page's
+   lifespan by itself; `replace: ["identity"]` also overwrites the name and summary. The article is replaced by default (`"mode": "append"` or `"if_empty"` to change that);
    the old text stays in the page's history.
 
 ## Marking agent work
