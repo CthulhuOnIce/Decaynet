@@ -2,6 +2,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import './workbench.css';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { page } from '$app/state';
 	import type { GeoJSONSource, ImageSource, LineLayerSpecification, Map as MLMap, Marker } from 'maplibre-gl';
 	import YearSlider from '$lib/components/YearSlider.svelte';
 	import { JPEG2000_ACCEPT, decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
@@ -86,7 +87,8 @@
 
 	type Tool = 'overlay' | 'trace' | 'import';
 
-	let tool = $state<Tool>('overlay');
+	// ?tool=trace or ?tool=import opens on that tool (Import's "GIS file" links here)
+	let tool = $state<Tool>(untrack(() => (['trace', 'import'].includes(page.url.searchParams.get('tool') ?? '') ? (page.url.searchParams.get('tool') as Tool) : 'overlay')));
 	let year = $state(untrack(() => loadYear() ?? data.settings.default_year));
 	let ready = $state(false);
 	let mapEl: HTMLDivElement;

@@ -7,6 +7,7 @@
 	import { loadView, saveView } from '$lib/mapMemory';
 	import { can } from '$lib/perms';
 	import { yearToDate } from '$lib/time';
+	import ImportTabs from '$lib/components/ImportTabs.svelte';
 	import { WIKIDATA_FIELDS, type ImportOptions, type PlanAction, type PlanItem, type PreviewResult } from '$lib/importTypes';
 
 	let { data, form } = $props();
@@ -252,13 +253,13 @@
 
 <div class="imp">
 	<aside class="panel">
-		<h1>Import starter pages</h1>
+		<ImportTabs current="open" />
+		<h1>Import from open data</h1>
 		<p class="hint">
 			Pull features from <a href="https://www.openhistoricalmap.org" target="_blank" rel="noopener">OpenHistoricalMap</a> and
 			<a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a>, OpenStreetMap, Wikipedia, Wikimedia Commons and GeoNames for an area, live. You'll see a preview of
 			every page that would be created or updated; <strong>nothing is written until you apply it.</strong>
 		</p>
-		<p class="hint">Have a list instead, like a city directory? Use the <a href="/import/spreadsheet">spreadsheet import</a>. Whole pages, articles and all (from a script or a research agent)? <a href="/import/pages">Import pages (JSON)</a>.</p>
 
 		{#if form && 'applied' in form && form.applied}
 			<p class="notice ok">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ImportTabs from '$lib/components/ImportTabs.svelte';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { can } from '$lib/perms';
@@ -61,23 +62,25 @@
 <svelte:head><title>Import pages · {data.settings.site_name}</title></svelte:head>
 
 <div class="page">
-	<div class="eyebrow"><a href="/import">Import</a> · Pages (JSON)</div>
+	<ImportTabs current="pages" />
 	<h1>Import whole pages</h1>
 	<p class="lede">
-		A <strong>page bundle</strong> is JSON with pages in it: each page's article and everything known about it (names, conditions, facts, addresses,
-		links to other pages, shapes, tags, banners), every fact dated and cited. It's the same format as <a href="/export">Export</a>, and it's made to be
-		written by a script or a research agent with very little to go on.
+		Paste or upload a <strong>page bundle</strong>: JSON with whole pages in it, articles and every dated, cited fact. It's what
+		<a href="/export">Export</a> writes, and what a script or a research agent can write knowing very little about the site.
 	</p>
-	<ul class="hint points">
-		<li><strong>Write things by name.</strong> A link's other end is <code>"Broadway"</code>, a condition <code>"Abandoned"</code>, a tag <code>"Restaurant"</code>, a source its title. Dates as people write them: <code>1926</code>, <code>1920s</code>, <code>May 1926</code>, <code>c. 1926</code>.</li>
-		<li><strong>Pages aren't duplicated.</strong> Each is matched first, by id, slug, Wikidata or another external id, then by any name it's had (and a compatible kind), spelled loosely (<em>The Palace Theatre</em> is <em>Palace Theater</em>, <em>Fifth Ave.</em> is <em>5th Avenue</em>). Two equally good matches, or only a very similar name: it's left out and the candidates are listed.</li>
-		<li><strong>Facts aren't either.</strong> One already on the page (same value and dates) is skipped, so importing the same file again changes nothing.</li>
-		<li><strong>Preview first.</strong> It works it all out and changes nothing. An import can be undone as a whole.</li>
-	</ul>
-	<p class="hint">
-		The field reference and examples are in <code>docs/bundles.md</code>; <a href="/api/vocabulary" target="_blank" rel="noopener">/api/vocabulary</a> lists this site's kinds,
-		conditions, link types, facts, tags and banners, with an example. A program can <a href="#api">post bundles to the API</a>.
-	</p>
+	<details class="how">
+		<summary>How it works</summary>
+		<ul class="hint points">
+			<li><strong>Write things by name.</strong> A link's other end is <code>"Broadway"</code>, a condition <code>"Abandoned"</code>, a tag <code>"Restaurant"</code>, a source its title. Dates as people write them: <code>1926</code>, <code>1920s</code>, <code>May 1926</code>, <code>c. 1926</code>.</li>
+			<li><strong>Pages aren't duplicated.</strong> Each is matched first, by id, slug, Wikidata or another external id, then by any name it's had (and a compatible kind), spelled loosely (<em>The Palace Theatre</em> is <em>Palace Theater</em>, <em>Fifth Ave.</em> is <em>5th Avenue</em>). Two equally good matches, or only a very similar name: it's left out and the candidates are listed.</li>
+			<li><strong>Facts aren't either.</strong> One already on the page (same value and dates) is skipped, so importing the same file again changes nothing.</li>
+			<li><strong>Preview first.</strong> It works it all out and changes nothing. An import can be undone as a whole.</li>
+		</ul>
+		<p class="hint">
+			Every field is in <code>docs/bundles.md</code>; <a href="/api/vocabulary" target="_blank" rel="noopener">/api/vocabulary</a> lists this site's kinds,
+			conditions, link types, facts, tags and banners, with an example. Programs: <a href="#api">the API</a>.
+		</p>
+	</details>
 
 	<div aria-live="polite">
 		{#if form && 'error' in form && form.error}<p class="notice error">{form.error}</p>{/if}
@@ -235,6 +238,18 @@ curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization
 </div>
 
 <style>
+	.how {
+		margin: -4px 0 16px;
+	}
+	.how summary {
+		cursor: pointer;
+		color: var(--ink-2);
+		font-weight: 600;
+		font-size: 0.9rem;
+	}
+	.how[open] summary {
+		margin-bottom: 6px;
+	}
 	.points {
 		font-size: 0.85rem;
 		line-height: 1.5;

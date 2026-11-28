@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ImportTabs from '$lib/components/ImportTabs.svelte';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
@@ -152,11 +153,11 @@
 	}
 </script>
 
-<svelte:head><title>Spreadsheet import</title></svelte:head>
+<svelte:head><title>Import a spreadsheet · {page.data.settings.site_name}</title></svelte:head>
 
 <div class="page sheet">
-	<div class="eyebrow"><a href="/import">Import</a> · Spreadsheet</div>
-	<h1>Spreadsheet import</h1>
+	<ImportTabs current="sheet" />
+	<h1>Import a spreadsheet</h1>
 	<p class="muted intro">
 		A spreadsheet of every business on a block from a city directory, say, becomes pages in one go, each linked to the building (or
 		storefront) it was in that year, so they show on the map. Rows are matched to pages that already exist; nothing is written until

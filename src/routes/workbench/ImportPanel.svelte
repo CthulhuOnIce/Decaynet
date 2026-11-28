@@ -2,6 +2,7 @@
 	// Import: a GeoJSON FeatureCollection, previewed on the map, then each feature made a page.
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import ImportTabs from '$lib/components/ImportTabs.svelte';
 	import type { PageData } from './$types';
 
 	let {
@@ -48,10 +49,10 @@
 	$effect(() => () => onpreview(null));
 </script>
 
+<ImportTabs current="gis" />
 <p class="hint">
-	Bring in GIS data: building footprints, parcels, digitized street grids. Upload a GeoJSON FeatureCollection in lon/lat (EPSG:4326). Each feature becomes a
-	page with a dated shape. For a list of businesses or people with addresses, use the
-	<a href="/import/spreadsheet">spreadsheet import</a>.
+	Footprints, parcels, digitized street grids: a GeoJSON FeatureCollection in lon/lat (EPSG:4326). Each feature becomes a page with a dated shape,
+	previewed on the map first.
 </p>
 <label class="sr-only" for="import-file">GeoJSON file</label>
 <input id="import-file" type="file" accept=".geojson,.json,application/geo+json,application/json" onchange={readImport} />
