@@ -1,12 +1,9 @@
 <script lang="ts">
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	import './workbench.css';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { enhance } from '$app/forms';
 	import type { GeoJSONSource, ImageSource, LineLayerSpecification, Map as MLMap, Marker } from 'maplibre-gl';
 	import YearSlider from '$lib/components/YearSlider.svelte';
-	import EntityPicker from '$lib/components/EntityPicker.svelte';
-	import TemporalFields from '$lib/components/TemporalFields.svelte';
-	import SourcePicker from '$lib/components/SourcePicker.svelte';
 	import { JPEG2000_ACCEPT, decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
 	import {
 		CRS_PRESETS,
@@ -23,10 +20,8 @@
 		type Crs,
 		type Georef
 	} from '$lib/georaster';
-	import { CONFIDENCES } from '$lib/types';
 	import ScanPinView from '$lib/components/ScanPinView.svelte';
 	import {
-		WEB_MERCATOR_PRJ,
 		apply,
 		cornersFor,
 		fit,
@@ -39,21 +34,57 @@
 		poseOf,
 		rigidFit,
 		toMerc,
-		worldFile,
 		type Affine,
 		type FitKind,
 		type XY
 	} from '$lib/map/georef';
-	import type { CrossingHit, CrossingLookup, CrossingSide } from '$lib/map/crossings';
+	import type { CrossingHit, CrossingLookup } from '$lib/map/crossings';
 	import { baseStyle, colorFeatures, mapView, snapshotLayers, type ColorBy } from '$lib/map/style';
 	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
 	import { can } from '$lib/perms';
 	import { yearToDate } from '$lib/time';
+	import { saveBlob } from '$lib/files';
+	import {
+		SCALE_UNITS,
+		bookName,
+		boxAround,
+		centroid,
+		cropFields,
+		isOutline,
+		readAlignment,
+		rectOutline,
+		stemOf,
+		type Alignment,
+		type Corners,
+		type Outline,
+		type Pin,
+		type Rect,
+		type ScaleBar,
+		type ScanGeo,
+		type ScanSize,
+		type Sheet
+	} from '$lib/workbench/alignment';
+	import { blankOut, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
+	import { packBook } from '$lib/workbench/bookExport';
+	import { BulkForm } from '$lib/workbench/bulk.svelte';
+	import { addToolLayers, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
+	import { avg, featureVertices, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
+	import AlignBar from './AlignBar.svelte';
+	import BookPanel from './BookPanel.svelte';
+	import CrossingForm from './CrossingForm.svelte';
+	import Eye from './Eye.svelte';
+	import GeoPlace from './GeoPlace.svelte';
+	import ImportPanel from './ImportPanel.svelte';
+	import type { LayerRow } from './LayerList.svelte';
+	import PinAlign from './PinAlign.svelte';
+	import SelectionPanel from './SelectionPanel.svelte';
+	import SubMaps from './SubMaps.svelte';
+	import TracePanel from './TracePanel.svelte';
+	import ViewMenu from './ViewMenu.svelte';
 
 	let { data, form } = $props();
 
 	type Tool = 'overlay' | 'trace' | 'import';
-	type Corners = [[number, number], [number, number], [number, number], [number, number]];
 
 	let tool = $state<Tool>('overlay');
 	let year = $state(untrack(() => loadYear() ?? data.settings.default_year));
@@ -109,15 +140,12 @@
 	/** set when a big JPEG 2000 sheet was decoded at a reduced resolution to fit the browser */
 	let scanNote = $state<string | null>(null);
 	// a georeferenced scan (GeoTIFF, or a world file): where it says it is, and in which coordinate system
-	type ScanSize = { width: number; height: number; fullWidth: number; fullHeight: number };
-	let scanGeo = $state<{ geo: Georef; size: ScanSize; crs: Crs | null; guessed: boolean; problem: string | null } | null>(null);
+	let scanGeo = $state<ScanGeo | null>(null);
 	let crsText = $state('');
 	let crsPaste = $state(false);
 
 	// Two ways to align a scan: drag its four corners, or match pins (control
 	// points) on the scan to the same spots on the map and fit the sheet to them.
-	/** label: the street corner it was looked up as */
-	type Pin = { id: number; img: XY | null; map: XY | null; label?: string };
 	let alignMode = $state<'corners' | 'pins'>('corners');
 	let pins = $state<Pin[]>([]);
 	let pinSeq = $state(0);
@@ -222,7 +250,6 @@
 		});
 		markers.push(centre);
 	}
-	const centroid = (c: Corners): [number, number] => [c.reduce((a, p) => a + p[0], 0) / 4, c.reduce((a, p) => a + p[1], 0) / 4];
 
 	/** Rotate / scale the sheet about its centre (fine adjustments). */
 	function transform(rotateDeg: number, scale: number) {
@@ -245,47 +272,6 @@
 	// stay on the map, small, to line the next one up against. Export writes them all out as world
 	// files (Web Mercator), alignment files and an index of the sheets: for QGIS, or for picking the
 	// book up here again. Like a single scan, nothing leaves the browser.
-	/** [x, y, width, height] in an image's pixels */
-	type Rect = [number, number, number, number];
-	/** an outline (a box's four corners, or a lasso's), in an image's pixels */
-	type Outline = XY[];
-	type Alignment = {
-		decaynet_alignment: 1;
-		file: string;
-		width: number;
-		height: number;
-		full_width: number;
-		full_height: number;
-		depicts: string | null;
-		corners: Corners;
-		pins: { image: XY; map: XY; label?: string }[];
-		scale_bar: { image: [XY, XY]; length: number | null; unit: ScaleUnit } | null;
-		north_arrow: [XY, XY] | null;
-		aligned: boolean;
-		/** parts blanked out of the sheet (cut out as sub-maps): outlines, in its pixels */
-		masks?: Outline[];
-		/** a sub-map: the sheet it was cut from, and where (the box round it, and its outline), in that sheet's full-size pixels */
-		crop_of?: string;
-		crop?: Rect;
-		crop_outline?: Outline;
-	};
-	type Sheet = {
-		id: number;
-		name: string;
-		file: File;
-		world: number[] | null;
-		prj: string | null;
-		/** an alignment file it came with, or where it was left when another sheet was opened */
-		alignment: Alignment | null;
-		geo: typeof scanGeo;
-		/** a small copy for the map while another sheet is being aligned */
-		thumb: string | null;
-		aligned: boolean;
-		/** a sub-map (an inset cut out of another sheet): that sheet, and where on it (full-size pixels) */
-		parent: number | null;
-		crop: Rect | null;
-		cropOutline: Outline | null;
-	};
 	let book = $state<Sheet[]>([]);
 	let sheetSeq = 0;
 	/** the sheet that's `scan` */
@@ -476,24 +462,6 @@
 		closeScan();
 	}
 
-	/**
-	 * A copy at most 1600 px across, for the map: a whole book at full size would run out of graphics
-	 * memory. Parts cut out as sub-maps (masks, in pixels of an image `ofWidth` wide) are blanked.
-	 */
-	async function thumbnail(src: string | Blob, cut: Outline[] = [], ofWidth = 0): Promise<string> {
-		const bmp = await createImageBitmap(typeof src === 'string' ? await (await fetch(src)).blob() : src);
-		const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-		const c = document.createElement('canvas');
-		c.width = Math.max(1, Math.round(bmp.width * k));
-		c.height = Math.max(1, Math.round(bmp.height * k));
-		const g = c.getContext('2d')!;
-		g.drawImage(bmp, 0, 0, c.width, c.height);
-		blankOut(g, cut, ofWidth ? c.width / ofWidth : 1);
-		bmp.close();
-		const out = (await new Promise<Blob | null>((r) => c.toBlob(r, 'image/webp', 0.8))) ?? (await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png')));
-		if (!out) throw new Error('no thumbnail');
-		return URL.createObjectURL(out);
-	}
 
 	/** The next sheet still to align (after this one, round to the start), else simply the next. */
 	function nextSheet() {
@@ -561,85 +529,8 @@
 			scale_bar: scaleBar.pts.length === 2 ? { image: $state.snapshot(scaleBar.pts) as [XY, XY], length: scaleBar.length, unit: scaleBar.unit } : null,
 			north_arrow: north.length === 2 ? ($state.snapshot(north) as [XY, XY]) : null,
 			aligned: scanAligned,
-			...cropFields(book.find((s) => s.id === current)),
+			...cropFields(book.find((s) => s.id === current), book),
 			...(masks.length ? { masks: $state.snapshot(masks) as Outline[] } : {})
-		};
-	}
-	/** a sub-map's record of where it was cut from, for its alignment file */
-	function cropFields(s: Sheet | undefined): Pick<Alignment, 'crop_of' | 'crop' | 'crop_outline'> {
-		const of = s?.parent != null ? book.find((x) => x.id === s.parent)?.name : undefined;
-		if (!s?.crop || !of) return {};
-		return { crop_of: of, crop: [...s.crop] as Rect, ...(s.cropOutline ? { crop_outline: s.cropOutline.map((q) => [...q] as XY) } : {}) };
-	}
-
-	const isRect = (v: unknown): v is Rect => Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n)) && v[2] > 0 && v[3] > 0;
-	const isXY = (v: unknown): v is XY => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
-	const isOutline = (v: unknown): v is Outline => Array.isArray(v) && v.length >= 3 && v.every(isXY);
-	/** a box's four corners, clockwise from the top left */
-	const rectOutline = ([x, y, w, h]: Rect): Outline => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-	/** the box round an outline, to whole pixels, inside an image w × h */
-	function boxAround(o: Outline, w: number, h: number): Rect {
-		const x0 = Math.max(0, Math.floor(Math.min(...o.map((q) => q[0]))));
-		const y0 = Math.max(0, Math.floor(Math.min(...o.map((q) => q[1]))));
-		const x1 = Math.min(w, Math.ceil(Math.max(...o.map((q) => q[0]))));
-		const y1 = Math.min(h, Math.ceil(Math.max(...o.map((q) => q[1]))));
-		return [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)];
-	}
-	/** the outline as a canvas path (scaled by k, then moved by dx, dy) */
-	function tracePath(g: CanvasRenderingContext2D, o: Outline, k = 1, dx = 0, dy = 0) {
-		g.beginPath();
-		o.forEach((q, i) => (i ? g.lineTo(q[0] * k + dx, q[1] * k + dy) : g.moveTo(q[0] * k + dx, q[1] * k + dy)));
-		g.closePath();
-	}
-	/** make the outlined parts see-through */
-	function blankOut(g: CanvasRenderingContext2D, cut: Outline[], k = 1) {
-		if (!cut.length) return;
-		g.save();
-		g.globalCompositeOperation = 'destination-out';
-		for (const o of cut) {
-			tracePath(g, o, k);
-			g.fill();
-		}
-		g.restore();
-	}
-	/** An alignment file's contents, checked; null if it isn't one. */
-	function readAlignment(j: Record<string, unknown> | null): Alignment | null {
-		if (!j) return null;
-		const ok = (v: unknown): v is XY => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
-		if (!Array.isArray(j.corners) || j.corners.length !== 4 || !j.corners.every(ok)) return null;
-		const num = (v: unknown) => (typeof v === 'number' && v > 0 ? v : null);
-		const sb = j.scale_bar as { image?: unknown[]; length?: unknown; unit?: unknown } | null | undefined;
-		const na = j.north_arrow as unknown[] | null | undefined;
-		const width = num(j.width) ?? 0;
-		const height = num(j.height) ?? 0;
-		return {
-			decaynet_alignment: 1,
-			file: typeof j.file === 'string' ? j.file : '',
-			width,
-			height,
-			full_width: num(j.full_width) ?? width,
-			full_height: num(j.full_height) ?? height,
-			depicts: j.depicts != null ? String(j.depicts) : null,
-			corners: j.corners as Corners,
-			pins: Array.isArray(j.pins)
-				? (j.pins as { image?: unknown; map?: unknown; label?: unknown }[])
-						.filter((p) => ok(p?.image) && ok(p?.map))
-						.map((p) => ({ image: p.image as XY, map: p.map as XY, ...(typeof p.label === 'string' ? { label: p.label } : {}) }))
-				: [],
-			scale_bar:
-				sb && Array.isArray(sb.image) && sb.image.length === 2 && sb.image.every(ok)
-					? { image: sb.image as [XY, XY], length: num(sb.length), unit: (sb.unit as ScaleUnit) in SCALE_UNITS ? (sb.unit as ScaleUnit) : 'ft' }
-					: null,
-			north_arrow: Array.isArray(na) && na.length === 2 && na.every(ok) ? (na as [XY, XY]) : null,
-			// alignment files from before books were all of aligned sheets
-			aligned: j.aligned !== false,
-			// masks: outlines (and boxes, as the first sub-maps saved them)
-			...(Array.isArray(j.masks)
-				? { masks: (j.masks as unknown[]).flatMap((m) => (isOutline(m) ? [m] : isRect(m) ? [rectOutline(m)] : [])) }
-				: {}),
-			...(typeof j.crop_of === 'string' && isRect(j.crop)
-				? { crop_of: j.crop_of, crop: j.crop, ...(isOutline(j.crop_outline) ? { crop_outline: j.crop_outline } : {}) }
-				: {})
 		};
 	}
 
@@ -674,95 +565,32 @@
 		}
 	}
 
-	const WORLD_EXT: Record<string, string> = { jp2: 'j2w', j2k: 'j2w', jpg: 'jgw', jpeg: 'jgw', png: 'pgw', tif: 'tfw', tiff: 'tfw', gif: 'gfw' };
-	const stemOf = (name: string) => name.replace(/\.[^.]+$/, '');
-
-	/**
-	 * The whole book as a zip: for each sheet placed, a world file for the scan at its full
-	 * resolution in Web Mercator (EPSG:3857) with a .prj, so GIS opens the scan in place; each
-	 * sheet's alignment file; book.json (the sheets in order) and index.geojson (their outlines);
-	 * and, if asked, the scans themselves.
-	 */
+	/** The whole book as a zip (see packBook): world files, alignment files, an index and, if asked, the scans. */
 	async function exportBook() {
 		if (!book.length || bookBusy) return;
 		bookBusy = 'Packing…';
 		try {
-			const { Zip, ZipDeflate, ZipPassThrough } = await import('fflate');
-			const chunks: Uint8Array[] = [];
-			const zip = new Zip();
-			const finished = new Promise<Blob>((resolve, reject) => {
-				zip.ondata = (err, data, final) => {
-					if (err) return reject(err);
-					chunks.push(data);
-					if (final) resolve(new Blob(chunks as BlobPart[], { type: 'application/zip' }));
-				};
-			});
-			const enc = new TextEncoder();
-			const put = (name: string, data: Uint8Array, deflate = true) => {
-				const f = deflate ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
-				zip.add(f);
-				f.push(data, true);
-			};
-			const features: GeoJSON.Feature[] = [];
-			const listed: Record<string, unknown>[] = [];
-			for (const [i, s] of book.entries()) {
-				const a = s.id === current ? alignmentNow() : s.alignment;
-				const aligned = s.id === current ? scanAligned : s.aligned;
-				const st = stemOf(s.name);
-				const ext = (s.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
-				if (a) {
-					put(`${st}.alignment.json`, enc.encode(JSON.stringify({ ...a, file: s.name }, null, 2)));
-					const box: XY[] = [[0, 0], [a.width, 0], [a.width, a.height], [0, a.height]];
-					const f = aligned ? fit(box, a.corners.map((c) => toMerc(c)), 'affine') : null;
-					if (f) {
-						const w = worldFile(f.m, a.width, a.height, a.full_width, a.full_height);
-						put(`${st}.${WORLD_EXT[ext] ?? 'wld'}`, enc.encode(w.map((v) => v.toFixed(10)).join('\n') + '\n'));
-						put(`${st}.prj`, enc.encode(WEB_MERCATOR_PRJ));
-						features.push({
-							type: 'Feature',
-							properties: { sheet: i + 1, file: s.name, depicts: a.depicts, pins: a.pins.length },
-							geometry: { type: 'Polygon', coordinates: [[...a.corners, a.corners[0]]] }
-						});
-					}
-					listed.push({ ...a, file: s.name, aligned, ...cropFields(s) });
-				} else {
-					// never opened: its own georeferencing, as it came
-					if (s.world) {
-						put(`${st}.${WORLD_EXT[ext] ?? 'wld'}`, enc.encode(s.world.join('\n') + '\n'));
-						if (s.prj) put(`${st}.prj`, enc.encode(s.prj));
-					}
-					listed.push({ file: s.name, aligned: false, ...cropFields(s) });
-				}
-				// a sub-map's image only exists here: always in the zip
-				if (bookImages || s.parent != null || s.crop) {
-					bookBusy = `Packing ${s.name} (${i + 1} of ${book.length})…`;
-					// JPEG 2000, JPEG and PNG are compressed already
-					put(s.name, new Uint8Array(await s.file.arrayBuffer()), !/^(jp2|j2k|jpe?g|png|webp|gif)$/.test(ext));
-				}
-			}
-			put('book.json', enc.encode(JSON.stringify({ decaynet_book: 1, made: new Date().toISOString().slice(0, 10), crs: 'EPSG:3857', sheets: listed }, null, 2)));
-			put('index.geojson', enc.encode(JSON.stringify({ type: 'FeatureCollection', features })));
-			zip.end();
-			const blob = await finished;
-			const a = document.createElement('a');
-			a.href = URL.createObjectURL(blob);
-			a.download = `${bookName()}.zip`;
-			a.click();
-			setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+			const blob = await packBook(
+				book.map((s) => ({
+					name: s.name,
+					file: s.file,
+					alignment: s.id === current ? alignmentNow() : s.alignment,
+					aligned: s.id === current ? scanAligned : s.aligned,
+					world: s.world,
+					prj: s.prj,
+					crop: cropFields(s, book),
+					isSub: s.parent != null || !!s.crop
+				})),
+				bookImages,
+				(msg) => (bookBusy = msg)
+			);
+			saveBlob(blob, `${bookName(book.map((s) => s.name))}.zip`, 10_000);
 			bookNote = `Exported ${book.length} sheet${book.length === 1 ? '' : 's'} (${alignedCount} placed).`;
 		} catch (err) {
 			scanError = `Couldn't export the book: ${(err as Error).message}`;
 		} finally {
 			bookBusy = null;
 		}
-	}
-	/** What the sheets' names have in common ("gary-1925-vol1-"), else "book". */
-	function bookName() {
-		const names = book.map((s) => stemOf(s.name));
-		let p = names[0] ?? '';
-		for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
-		p = p.replace(/[\s._-]+$/, '').replace(/[^\w.-]+/g, '-');
-		return book.length > 1 && p.length >= 3 ? `${p}-book` : book.length === 1 && p ? p : 'decaynet-book';
 	}
 
 	// ---------------------------------------------------------------- sub-maps
@@ -780,14 +608,6 @@
 	let lastSub = $state<number | null>(null);
 	let maskSeq = 0;
 
-	const loadImage = async (url: string) => {
-		const img = new Image();
-		img.src = url;
-		await img.decode();
-		return img;
-	};
-	const pngOf = (c: HTMLCanvasElement) =>
-		new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('The image could not be drawn.'))), 'image/png'));
 
 	/** Show the open sheet with its cut-out parts blanked (see-through). */
 	async function renderMasks() {
@@ -904,9 +724,7 @@
 	// (tracing, imports) always on top.
 	let layerOrder = $state<string[]>(['shapes']);
 	let hiddenSheets = $state<number[]>([]);
-	let dragKey = $state<string | null>(null);
 	const sheetKey = (id: number) => `sheet-${id}`;
-	type LayerRow = { key: string; label: string; kind: 'shapes' | 'open' | 'sheet' | 'tiles'; id?: number };
 	const layerRows = $derived.by((): LayerRow[] => {
 		const rows = new Map<string, LayerRow>([['shapes', { key: 'shapes', label: 'Existing shapes', kind: 'shapes' }]]);
 		if (tileUrl) rows.set('tiles', { key: 'tiles', label: 'Tile layer', kind: 'tiles' });
@@ -926,22 +744,6 @@
 	/** Put the shown rows in a new order (keeping keys for sheets not shown now at the end). */
 	function setRows(keys: string[]) {
 		layerOrder = [...keys, ...layerOrder.filter((k) => !keys.includes(k))];
-	}
-	function moveLayerRow(key: string, by: number) {
-		const keys = layerRows.map((r) => r.key);
-		const i = keys.indexOf(key);
-		const j = i + by;
-		if (i < 0 || j < 0 || j >= keys.length) return;
-		[keys[i], keys[j]] = [keys[j], keys[i]];
-		setRows(keys);
-	}
-	function dropLayerRow(onto: string) {
-		const from = dragKey;
-		dragKey = null;
-		if (!from || from === onto) return;
-		const keys = layerRows.map((r) => r.key).filter((k) => k !== from);
-		keys.splice(keys.indexOf(onto), 0, from);
-		setRows(keys);
 	}
 	const layerShown = (r: LayerRow) =>
 		r.kind === 'shapes' ? showShapes : r.kind === 'open' || r.kind === 'tiles' ? !scanOff : !hiddenSheets.includes(r.id!);
@@ -1075,9 +877,6 @@
 
 	// The sheet's scale bar and north arrow, drawn on the scan: with them one pin is enough (a street
 	// corner you can name), and two pins are fitted at the bar's scale.
-	const SCALE_UNITS = { ft: 0.3048, m: 1, yd: 0.9144, ch: 20.1168, rd: 5.0292, mi: 1609.344 } as const;
-	type ScaleUnit = keyof typeof SCALE_UNITS;
-	type ScaleBar = { pts: XY[]; length: number | null; unit: ScaleUnit };
 	let scaleBar = $state<ScaleBar>({ pts: [], length: null, unit: 'ft' });
 	let north = $state<XY[]>([]);
 	/** what a click on the scan does */
@@ -1291,8 +1090,7 @@
 	let crossLines = $state<GeoJSON.FeatureCollection | null>(null);
 	/** the pin the lookup placed (choosing another of the hits moves it) */
 	let crossPin = $state<number | null>(null);
-	async function findCrossing(e?: SubmitEvent, osm = false) {
-		e?.preventDefault();
+	async function findCrossing(osm = false) {
 		const q = crossQ.trim();
 		if (!q || !map || crossBusy) return;
 		crossBusy = true;
@@ -1375,20 +1173,6 @@
 			map.addLayer({ id: 'cross-lines-osm', type: 'line', source: 'cross-lines', filter: ['==', ['get', 'from'], 'osm'], paint: { ...paint, 'line-dasharray': [2, 1] } });
 		}
 	}
-	const crossFrom = (h: CrossingHit) =>
-		h.from === 'osm'
-			? "today's map"
-			: h.from === 'mixed'
-				? "the wiki's street and today's map"
-				: `the wiki's streets${h.then ? (depictsYear ? ` in ${depictsYear}` : '') : ' (another year)'}`;
-	/** what was found for one street, in a few words */
-	const sideSays = (x: CrossingSide) => {
-		const shaped = x.pages.filter((p) => p.shapes > 0);
-		if (shaped.length) return `the wiki's ${shaped.map((p) => p.name).join(', ')}${x.osm ? `, and ${x.osm} on today's map` : ''}`;
-		if (x.osm) return `${x.osm}, on today's map${x.pages.length ? ` (${x.pages[0].name} has a page, but no shape on the map)` : ''}`;
-		if (x.pages.length) return `${x.pages[0].name} has a page, but no shape on the map${x.osmTried ? ", and isn't on today's map" : ''}`;
-		return x.osmTried ? "not in the wiki's streets or on today's map" : "not in the wiki's streets";
-	};
 
 	function placePins() {
 		pinMarkers.forEach((m) => m.remove());
@@ -1492,7 +1276,6 @@
 		if (effectiveMode === 'line') return pts.length >= 2 ? { type: 'LineString', coordinates: pts } : null;
 		return pts.length >= 3 ? { type: 'Polygon', coordinates: [[...pts, pts[0]]] } : null;
 	});
-	const geojsonText = $derived(geometry ? JSON.stringify(geometry) : '');
 
 	// ---------------------------------------------------------------- export (no page needed)
 	// Drawn shapes can be downloaded or copied as GeoJSON instead of being saved to a page.
@@ -1500,69 +1283,9 @@
 	let traceKind = $state('building');
 	let traceRole = $state('footprint');
 	let kept = $state<GeoJSON.Feature[]>([]);
-	let exportNote = $state<string | null>(null);
-	let noteTimer: ReturnType<typeof setTimeout> | undefined;
-
-	function currentFeature(): GeoJSON.Feature | null {
-		if (!geometry) return null;
-		const props: Record<string, string | number> = { kind: traceKind, role: traceRole };
-		if (traceName.trim()) props.name = traceName.trim();
-		const y = /^\d{4}$/.test(depictsYear) ? Number(depictsYear) : year;
-		props.year = y;
-		if (scan) props.traced_from = scan.name;
-		return { type: 'Feature', geometry: $state.snapshot(geometry) as GeoJSON.Geometry, properties: props };
-	}
-	const fc = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features });
-	const exportText = (features: GeoJSON.Feature[]) => JSON.stringify(fc(features), null, 2);
-
-	function note(msg: string) {
-		exportNote = msg;
-		clearTimeout(noteTimer);
-		noteTimer = setTimeout(() => (exportNote = null), 2500);
-	}
-
-	function download(features: GeoJSON.Feature[]) {
-		if (!features.length) return;
-		const base = (features.length === 1 && (features[0].properties?.name as string | undefined)) || `traced-${features.length === 1 ? 'shape' : 'shapes'}`;
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(new Blob([exportText(features)], { type: 'application/geo+json' }));
-		a.download = `${base.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'shape'}.geojson`;
-		a.click();
-		URL.revokeObjectURL(a.href);
-		note(`Downloaded ${a.download}`);
-	}
-
-	async function copy(features: GeoJSON.Feature[]) {
-		if (!features.length) return;
-		const text = exportText(features);
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			// Clipboard API needs a secure context; fall back to the old way
-			const ta = document.createElement('textarea');
-			ta.value = text;
-			ta.style.position = 'fixed';
-			ta.style.opacity = '0';
-			document.body.appendChild(ta);
-			ta.select();
-			const ok = document.execCommand('copy');
-			ta.remove();
-			if (!ok) return note("Couldn't reach the clipboard; use Download instead.");
-		}
-		note(`Copied ${features.length} shape${features.length === 1 ? '' : 's'} as GeoJSON`);
-	}
-
-	/** Set the current shape aside for a multi-shape export and start a new one. */
-	function keepShape() {
-		const f = currentFeature();
-		if (!f) return;
-		kept.push(f);
-		pts = [];
-		traceName = '';
-	}
 	function drawKept() {
 		if (!map || !ready) return;
-		(map.getSource('kept') as GeoJSONSource | undefined)?.setData(fc($state.snapshot(kept) as GeoJSON.Feature[]));
+		(map.getSource('kept') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: $state.snapshot(kept) as GeoJSON.Feature[] });
 	}
 
 	function snapshotVertices(): [number, number][] {
@@ -1658,14 +1381,6 @@
 	// Shift-click a building to select it (Shift-drag selects a box); on a phone, the map's
 	// Select button turns taps into selection. The selected pages can then be marked gone by a
 	// year, or still standing in one, in one go.
-	interface Picked {
-		id: string;
-		name: string;
-		slug: string;
-		kind: string;
-		status: string | null;
-		ghost: boolean;
-	}
 	let selected = $state<Picked[]>([]);
 	let selecting = $state(false);
 	let boxMode = $state(false);
@@ -1673,116 +1388,35 @@
 	// a freehand area: everything whose middle is inside it (a highway corridor, a cleared block)
 	let lassoMode = $state(false);
 	let lasso = $state<{ x: number; y: number }[] | null>(null);
-	/** the source the selection's changes are cited to (kept for the next batch from the same aerial) */
-	let bulkSource = $state('');
-	let bulkDetail = $state('');
-	let bulkResult = $state<{
-		action: 'gone' | 'condition' | 'standing' | 'name' | 'notyet';
-		at: string;
-		status?: string;
-		name?: string;
-		starts?: string;
-		done: number;
-		skipped: { id: string; name: string; slug: string; reason: string }[];
-		cited?: number;
-	} | null>(null);
-	/** what the selection gets: gone by a year, a condition from a year, still standing in a year, or a name from a year */
-	let bulkMode = $state<'gone' | 'condition' | 'standing' | 'name'>('gone');
-	let bulkName = $state('');
-	/** "Gone by": demolished (it was there, now gone), or not there yet (built after this map) */
-	let goneKind = $state<'demolished' | 'notyet'>('demolished');
-	const notYet = $derived(bulkMode === 'gone' && goneKind === 'notyet');
-	let bulkCondition = $state('abandoned');
-	let bulkBusy = $state(false);
-	let bulkYearInput = $state<string | null>(null);
-	let bulkNoteInput = $state<string | null>(null);
-	const bulkYear = $derived(bulkYearInput ?? (/^\d{4}$/.test(depictsYear) ? depictsYear : String(year)));
-	const goneStatuses = $derived(data.vocab.statuses.filter((st) => !st.is_extant && st.decay_level >= 5));
-	// conditions of something still standing (Abandoned, Vacant, Ruin, Active again…)
-	const standingStatuses = $derived(data.vocab.statuses.filter((st) => st.is_extant));
-	const statusLabel = (id: string | undefined) => data.vocab.statuses.find((st) => st.id === id)?.label ?? id ?? '';
-	const bulkNote = $derived(
-		bulkNoteInput ??
-			(bulkMode === 'condition'
-				? `${statusLabel(bulkCondition)} in the ${bulkYear} aerial`
-				: bulkMode === 'name'
-					? `Named on the ${bulkYear} map`
-					: `Not seen in the ${bulkYear} aerial`)
-	);
+	/** the bulk form: what the selection gets, the year, the source it's cited to */
+	const bulk = new BulkForm();
+	const bulkYear = $derived(bulk.yearInput ?? (/^\d{4}$/.test(depictsYear) ? depictsYear : String(year)));
 
-	const pickedOf = (f: { properties: Record<string, unknown> | null }): Picked | null => {
-		const p = f.properties ?? {};
-		if (!p.id) return null;
-		return { id: String(p.id), name: String(p.name ?? 'Unnamed'), slug: String(p.slug ?? ''), kind: String(p.kind ?? ''), status: (p.status_label as string) ?? null, ghost: !!p.ghost };
-	};
-	function snapshotHits(a: [number, number], b: [number, number]): Picked[] {
-		if (!map) return [];
-		const layers = snapshotLayers('snapshot').map((l) => l.id).filter((id) => map!.getLayer(id));
-		const seen = new Set<string>();
-		const out: Picked[] = [];
-		for (const f of map.queryRenderedFeatures([a, b], { layers })) {
-			const p = pickedOf(f as unknown as { properties: Record<string, unknown> });
-			if (p && !seen.has(p.id)) {
-				seen.add(p.id);
-				out.push(p);
-			}
-		}
-		return out;
-	}
 	/** Click/tap: toggle the building under the pointer. */
 	function pickAt(x: number, y: number) {
-		if (moving) return;
+		if (moving || !map) return;
 		// hidden shapes can't be picked: the first pick shows them again
 		if (!showShapes) return void (showShapes = true);
-		const hit = snapshotHits([x - 5, y - 5], [x + 5, y + 5])[0];
+		const hit = hitsIn(map, [x - 5, y - 5], [x + 5, y + 5])[0];
 		if (!hit) return;
-		bulkResult = null;
+		bulk.result = null;
 		selected = selected.some((s) => s.id === hit.id) ? selected.filter((s) => s.id !== hit.id) : [...selected, hit];
+	}
+	/** Add what's found (a box's or a lasso's worth) to the selection. */
+	function addPicked(hits: Picked[]) {
+		const have = new Set(selected.map((s) => s.id));
+		bulk.result = null;
+		selected = [...selected, ...hits.filter((h) => !have.has(h.id))];
 	}
 	/** Box: add everything inside it. */
 	function pickBox(b: { x0: number; y0: number; x1: number; y1: number }) {
-		if (moving) return;
-		const hits = snapshotHits([Math.min(b.x0, b.x1), Math.min(b.y0, b.y1)], [Math.max(b.x0, b.x1), Math.max(b.y0, b.y1)]);
-		const have = new Set(selected.map((s) => s.id));
-		bulkResult = null;
-		selected = [...selected, ...hits.filter((h) => !have.has(h.id))];
+		if (moving || !map) return;
+		addPicked(hitsIn(map, [Math.min(b.x0, b.x1), Math.min(b.y0, b.y1)], [Math.max(b.x0, b.x1), Math.max(b.y0, b.y1)]));
 	}
 	/** Lasso: add everything whose middle (as drawn now) is inside the outline. */
 	function pickLasso(poly: { x: number; y: number }[]) {
 		if (moving || !map || poly.length < 3) return;
-		const xs = poly.map((p) => p.x);
-		const ys = poly.map((p) => p.y);
-		const inside = (x: number, y: number) => {
-			let c = false;
-			for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-				const a = poly[i];
-				const b = poly[j];
-				if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) c = !c;
-			}
-			return c;
-		};
-		const layers = snapshotLayers('snapshot').map((l) => l.id).filter((id) => map!.getLayer(id));
-		// a page drawn across several tiles comes back in pieces: gather them before finding its middle
-		const found = new Map<string, { p: Picked; sx: number; sy: number; n: number }>();
-		const walk = (c: unknown, add: (xy: [number, number]) => void) => {
-			if (Array.isArray(c) && typeof c[0] === 'number') add(c as [number, number]);
-			else if (Array.isArray(c)) c.forEach((x) => walk(x, add));
-		};
-		for (const f of map.queryRenderedFeatures([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { layers })) {
-			const p = pickedOf(f as unknown as { properties: Record<string, unknown> });
-			if (!p) continue;
-			const acc = found.get(p.id) ?? { p, sx: 0, sy: 0, n: 0 };
-			walk((f.geometry as { coordinates?: unknown }).coordinates, (xy) => {
-				const q = map!.project(xy);
-				acc.sx += q.x;
-				acc.sy += q.y;
-				acc.n++;
-			});
-			found.set(p.id, acc);
-		}
-		const have = new Set(selected.map((s) => s.id));
-		bulkResult = null;
-		selected = [...selected, ...[...found.values()].filter((a) => a.n && !have.has(a.p.id) && inside(a.sx / a.n, a.sy / a.n)).map((a) => a.p)];
+		addPicked(hitsInLasso(map, poly));
 	}
 	function stopSelecting() {
 		selecting = false;
@@ -1791,13 +1425,13 @@
 	}
 	/** After a bulk action: show what happened, reload the map, start a fresh selection. */
 	function afterBulk() {
-		bulkBusy = true;
+		bulk.busy = true;
 		return async ({ result, update }: { result: { type: string; data?: Record<string, unknown> }; update: (o?: { reset?: boolean }) => Promise<void> }) => {
 			await update({ reset: false });
-			bulkBusy = false;
+			bulk.busy = false;
 			if (result.type === 'success' && result.data?.bulk) {
-				bulkResult = result.data.bulk as typeof bulkResult;
-				const skippedIds = new Set(bulkResult!.skipped.map((x) => x.id));
+				bulk.result = result.data.bulk as typeof bulk.result;
+				const skippedIds = new Set(bulk.result!.skipped.map((x) => x.id));
 				// keep the ones that were skipped selected, so they can be looked at
 				selected = selected.filter((x) => skippedIds.has(x.id));
 				// the year and note stay: the next buildings missing from the same aerial get the same
@@ -1817,47 +1451,10 @@
 	// For a sheet that was aligned a little off: the selected shapes (as shown in this year), and
 	// the storefronts and suites inside them, shift and turn to where they belong. They're changed
 	// in place, not given a new version: they were always there. (Redraw makes a new version.)
-	type LL = [number, number];
-	let moving = $state<{ from: LL; to: LL; angle: number } | null>(null);
+	let moving = $state<Move | null>(null);
 	let moveSpaces = $state(true);
 	let moveBusy = $state(false);
 	let moveResult = $state<{ shapes: number; pages: number; spaces: number } | null>(null);
-	// web mercator in degree units: angles there are angles on the map (and in EPSG:3857, as saved)
-	const mercY = (lat: number) => (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-	const unmercY = (y: number) => (360 / Math.PI) * Math.atan(Math.exp((y * Math.PI) / 180)) - 90;
-	function moveFn(m: { from: LL; to: LL; angle: number }) {
-		const a = (m.angle * Math.PI) / 180;
-		const [c, sn] = [Math.cos(a), Math.sin(a)];
-		const [ox, oy, tx, ty] = [m.from[0], mercY(m.from[1]), m.to[0], mercY(m.to[1])];
-		return ([lon, lat]: LL): LL => {
-			const x = lon - ox;
-			const y = mercY(lat) - oy;
-			return [+(tx + x * c - y * sn).toFixed(7), +unmercY(ty + x * sn + y * c).toFixed(7)];
-		};
-	}
-	const mapCoords = (c: unknown, f: (p: LL) => LL): unknown =>
-		Array.isArray(c) && typeof c[0] === 'number' ? f(c as LL) : Array.isArray(c) ? c.map((x) => mapCoords(x, f)) : c;
-	const vertices = (g: GeoJSON.Geometry | null): LL[] => {
-		const out: LL[] = [];
-		const walk = (c: unknown): void => {
-			if (Array.isArray(c) && typeof c[0] === 'number') out.push([c[0] as number, c[1] as number]);
-			else if (Array.isArray(c)) c.forEach(walk);
-		};
-		if (g && 'coordinates' in g) walk(g.coordinates);
-		return out;
-	};
-	const outerRings = (g: GeoJSON.Geometry): LL[][] =>
-		g.type === 'Polygon' ? [g.coordinates[0] as LL[]] : g.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0] as LL[]) : [];
-	const inRing = ([x, y]: LL, ring: LL[]) => {
-		let inside = false;
-		for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-			const [xi, yi] = ring[i];
-			const [xj, yj] = ring[j];
-			if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-		}
-		return inside;
-	};
-	const avg = (v: LL[]): LL => [v.reduce((a, p) => a + p[0], 0) / v.length, v.reduce((a, p) => a + p[1], 0) / v.length];
 	/** The selected shapes on the map, and (to preview what the server moves with them) the spaces inside them. */
 	function movingFeatures(): GeoJSON.Feature[] {
 		const ids = new Set(selected.map((x) => x.id));
@@ -1872,28 +1469,16 @@
 		return [...own, ...spaces];
 	}
 	function startMove() {
-		const v = movingFeatures().flatMap((f) => vertices(f.geometry));
+		const v = featureVertices(movingFeatures());
 		if (!v.length) return;
 		const c = avg(v);
 		moveResult = null;
-		bulkResult = null;
+		bulk.result = null;
 		moving = { from: c, to: c, angle: 0 };
 	}
-	const metresPerDeg = 111320;
-	const moveSummary = $derived.by(() => {
-		if (!moving) return '';
-		const dx = (moving.to[0] - moving.from[0]) * metresPerDeg * Math.cos((moving.from[1] * Math.PI) / 180);
-		const dy = (moving.to[1] - moving.from[1]) * metresPerDeg;
-		const d = Math.hypot(dx, dy);
-		const parts = [d < 0.05 ? 'not moved' : `moved ${d < 10 ? d.toFixed(1) : Math.round(d)} m`];
-		if (moving.angle) parts.push(`turned ${Math.abs(moving.angle).toFixed(1)}° ${moving.angle > 0 ? 'left' : 'right'}`);
-		return parts.join(' · ');
-	});
 	/** Nudge by metres (arrow keys) or turn by degrees (counter-clockwise positive). */
 	function nudge(east: number, north: number) {
-		if (!moving) return;
-		const lat = moving.to[1];
-		moving.to = [moving.to[0] + east / (metresPerDeg * Math.cos((lat * Math.PI) / 180)), lat + north / metresPerDeg];
+		if (moving) moving.to = nudged(moving, east, north);
 	}
 	function turn(deg: number) {
 		if (moving) moving.angle = Math.round((moving.angle + deg) * 100) / 100;
@@ -1979,7 +1564,7 @@
 		redrawAt = bulkYear;
 		pickedCorner = null;
 		selected = [];
-		bulkResult = null;
+		bulk.result = null;
 		stopSelecting();
 		tool = 'trace';
 		pts = start.map(([a, b]) => [a, b]);
@@ -2063,44 +1648,18 @@
 	}
 
 	// ---------------------------------------------------------------- import
-	let importFc = $state<GeoJSON.FeatureCollection | null>(null);
-	let importText = $state('');
-	let importError = $state<string | null>(null);
-	const importProps = $derived(
-		importFc ? [...new Set(importFc.features.flatMap((f) => Object.keys(f.properties ?? {})))].sort() : []
-	);
-	async function readImport(e: Event) {
-		importError = null;
-		const file = (e.currentTarget as HTMLInputElement).files?.[0];
-		if (!file) return;
-		try {
-			const text = await file.text();
-			const json = JSON.parse(text);
-			if (json.type !== 'FeatureCollection') throw new Error('Expected a GeoJSON FeatureCollection (EPSG:4326 lon/lat).');
-			importFc = json;
-			importText = text;
-			const src = map?.getSource('import') as GeoJSONSource | undefined;
-			src?.setData(json);
-			const xs: number[] = [];
-			const ys: number[] = [];
-			const walk = (c: unknown): void => {
-				if (Array.isArray(c) && typeof c[0] === 'number') {
-					xs.push(c[0] as number);
-					ys.push(c[1] as number);
-				} else if (Array.isArray(c)) c.forEach(walk);
-			};
-			json.features.forEach((f: GeoJSON.Feature) => f.geometry && 'coordinates' in f.geometry && walk(f.geometry.coordinates));
-			if (xs.length && map) map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 40, maxZoom: 17 });
-		} catch (err) {
-			importFc = null;
-			importText = '';
-			importError = (err as Error).message;
+	/** A GeoJSON file to import, previewed on the map (null: take the preview off). */
+	function previewImport(json: GeoJSON.FeatureCollection | null) {
+		const src = map?.getSource('import') as GeoJSONSource | undefined;
+		src?.setData(json ?? { type: 'FeatureCollection', features: [] });
+		if (!json || !map) return;
+		const xs: number[] = [];
+		const ys: number[] = [];
+		for (const [x, y] of featureVertices(json.features)) {
+			xs.push(x);
+			ys.push(y);
 		}
-	}
-	function clearImport() {
-		importFc = null;
-		importText = '';
-		(map?.getSource('import') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+		if (xs.length) map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 40, maxZoom: 17 });
 	}
 
 	// ---------------------------------------------------------------- map lifecycle
@@ -2213,24 +1772,7 @@
 			m.setPaintProperty('basemap', 'raster-opacity', 0.45);
 			m.addSource('snapshot', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
 			for (const l of snapshotLayers('snapshot')) m.addLayer(l);
-			m.addSource('import', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-			m.addLayer({ id: 'import-fill', type: 'fill', source: 'import', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#8fb3c9', 'fill-opacity': 0.3 } });
-			m.addLayer({ id: 'import-line', type: 'line', source: 'import', paint: { 'line-color': '#8fb3c9', 'line-width': 1.5 } });
-			m.addLayer({ id: 'import-pt', type: 'circle', source: 'import', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 4, 'circle-color': '#8fb3c9' } });
-			m.addSource('kept', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-			m.addLayer({ id: 'kept-fill', type: 'fill', source: 'kept', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#e08a4a', 'fill-opacity': 0.15 } });
-			m.addLayer({ id: 'kept-line', type: 'line', source: 'kept', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#e08a4a', 'line-width': 2, 'line-dasharray': [2, 1.5] } });
-			m.addLayer({ id: 'kept-pt', type: 'circle', source: 'kept', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#e08a4a', 'circle-stroke-color': '#17130f', 'circle-stroke-width': 1.5 } });
-			m.addSource('draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-			m.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#f2c14e', 'fill-opacity': 0.25 } });
-			m.addLayer({ id: 'draft-line', type: 'line', source: 'draft', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#f2c14e', 'line-width': 2.5 } });
-			m.addLayer({ id: 'draft-pt', type: 'circle', source: 'draft', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 4.5, 'circle-color': '#f2c14e', 'circle-stroke-color': '#17130f', 'circle-stroke-width': 1.5 } });
-
-			// the selection being moved: where it will go
-			m.addSource('moving', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-			m.addLayer({ id: 'moving-fill', type: 'fill', source: 'moving', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#5fd0c4', 'fill-opacity': 0.25 } });
-			m.addLayer({ id: 'moving-line', type: 'line', source: 'moving', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': '#5fd0c4', 'line-width': 2, 'line-dasharray': [2, 1] } });
-			m.addLayer({ id: 'moving-pt', type: 'circle', source: 'moving', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#5fd0c4', 'circle-stroke-color': '#17130f', 'circle-stroke-width': 1.5 } });
+			addToolLayers(m);
 
 			m.on('click', (e) => {
 				// Shift-click (or a tap in Select mode) picks buildings for bulk edits
@@ -2267,7 +1809,6 @@
 
 	onDestroy(() => {
 		clearTimeout(fetchTimer);
-		clearTimeout(noteTimer);
 		markers.forEach((m) => m.remove());
 		pinMarkers.forEach((m) => m.remove());
 		resizeObs?.disconnect();
@@ -2438,6 +1979,17 @@
 		const r = mapEl.getBoundingClientRect();
 		swipe = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
 	}
+	/** the swipe handle from the keyboard: ← → (Shift for bigger steps), Home, End */
+	function swipeKey(e: KeyboardEvent) {
+		const step = e.shiftKey ? 0.1 : 0.02;
+		if (e.key === 'ArrowLeft') swipe = Math.max(0, swipe - step);
+		else if (e.key === 'ArrowRight') swipe = Math.min(1, swipe + step);
+		else if (e.key === 'Home') swipe = 0;
+		else if (e.key === 'End') swipe = 1;
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 
 	function after(clearDraw = true) {
 		return async ({ result, update }: { result: { type: string }; update: (o?: { reset?: boolean }) => Promise<void> }) => {
@@ -2465,11 +2017,12 @@
 <svelte:head><title>Workbench · {data.settings.site_name}</title></svelte:head>
 
 <div class="wb" class:focus={focus || selectFocus} class:collapsed={narrow && panelHidden && !(focus || selectFocus)}>
-	<aside class="panel">
-		<div class="tabs">
+	<aside class="panel" aria-label="Workbench tools">
+		<div class="tabs" role="group" aria-label="Tool">
 			{#each TOOLS.filter((t) => t.ok) as t (t.id)}
 				<button
 					class:on={tool === t.id}
+					aria-pressed={tool === t.id}
 					onclick={() => {
 						// a different tool starts a fresh drawing; the same tab (e.g. reopening the folded panel) keeps it
 						if (tool !== t.id) ((tool = t.id), (pts = []));
@@ -2484,14 +2037,16 @@
 			{/if}
 		</div>
 
-		{#if !narrow && (selected.length || selecting || bulkResult)}
-			<section class="selection card">{@render selectionUI()}</section>
+		{#if !narrow && (selected.length || selecting || bulk.result)}
+			<section class="selection card" aria-label="Selection">{@render selectionUI()}</section>
 		{/if}
 
-		{#if msg && 'error' in msg && msg.error}<p class="notice error small">{msg.error}</p>{/if}
-		{#if msg && 'ok' in msg && msg.ok}
-			<p class="notice ok small">{msg.ok} {#if 'slug' in msg && msg.slug}<a href="/e/{msg.slug}">Open page →</a>{/if}</p>
-		{/if}
+		<div aria-live="polite">
+			{#if msg && 'error' in msg && msg.error}<p class="notice error small">{msg.error}</p>{/if}
+			{#if msg && 'ok' in msg && msg.ok}
+				<p class="notice ok small">{msg.ok} {#if 'slug' in msg && msg.slug}<a href="/e/{msg.slug}">Open page →</a>{/if}</p>
+			{/if}
+		</div>
 
 		<!-- ======================= SCAN (session only) ======================= -->
 		{#if tool === 'overlay'}
@@ -2501,12 +2056,12 @@
 					<strong>Scans stay in your browser for this session only</strong>: nothing is uploaded or published.
 				</p>
 			{/if}
-			{#if scanError}<p class="notice error small">{scanError}</p>{/if}
+			{#if scanError}<p class="notice error small" role="alert">{scanError}</p>{/if}
 
 			{#if !scan && !tileUrl}
-				<h3>Open a scan</h3>
-				<input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
-				{#if scanBusy}<p class="notice small">{scanBusy} Big sheets take a few seconds.</p>{/if}
+				<h3><label for="scan-file">Open a scan</label></h3>
+				<input id="scan-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
+				{#if scanBusy}<p class="notice small" role="status">{scanBusy} Big sheets take a few seconds.</p>{/if}
 				<p class="hint">
 					It appears with four corner handles. Drag each corner onto the matching intersection, or pin street corners. PNG, JPEG, WebP, GIF, or JPEG 2000
 					(<code>.jp2</code>, as the Library of Congress serves its Sanborn sheets).
@@ -2521,10 +2076,10 @@
 					GeoTIFF first.
 				</p>
 				{#if book.length}{@render bookUI()}{/if}
-				<h3>…or a tile layer</h3>
+				<h3><label for="tile-url">…or a tile layer</label></h3>
 				<p class="hint">Already georeferenced in Map Warper, Allmaps or similar? Paste its XYZ URL.</p>
 				<div class="row">
-					<input bind:value={tileInput} placeholder={'https://…/{z}/{x}/{y}.png'} style="flex: 1" />
+					<input id="tile-url" bind:value={tileInput} placeholder={'https://…/{z}/{x}/{y}.png'} style="flex: 1" />
 					<button onclick={useTiles}>Use</button>
 				</div>
 			{:else}
@@ -2535,26 +2090,7 @@
 					</div>
 					{#if scan && scanNote}<p class="hint scan-note">{scanNote}</p>{/if}
 					{#if scan && scanGeo}
-						<div class="geo">
-							{#if scanGeo.crs && !scanGeo.problem}
-								<p class="hint">
-									Placed from its {scanGeo.geo.from}{scanGeo.guessed ? ' (the coordinate system is a guess: the one that puts it nearest here)' : ''}. Check it
-									against the streets; <em>Align scan</em> to adjust.
-								</p>
-							{/if}
-							{#if scanGeo.problem}<p class="notice small">{scanGeo.problem}</p>{/if}
-							<label for="crs">Coordinate system</label>
-							<select id="crs" value={crsPaste ? '' : (scanGeo.crs?.id ?? '')} onchange={(e) => chooseCrs((e.currentTarget as HTMLSelectElement).value)}>
-								{#if !scanGeo.crs}<option value="" disabled>Pick one…</option>{/if}
-								{#each CRS_PRESETS as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
-								{#if scanGeo.crs && !CRS_PRESETS.some((c) => c.id === scanGeo?.crs?.id)}<option value={scanGeo.crs.id}>{scanGeo.crs.label}</option>{/if}
-								<option value="">Another: paste it…</option>
-							</select>
-							{#if crsPaste || (scanGeo.problem && !scanGeo.crs)}
-								<textarea rows="3" bind:value={crsText} placeholder="An EPSG code, a PROJ.4 string (+proj=tmerc …) or a .prj file's WKT" aria-label="Coordinate system definition"></textarea>
-								<button onclick={pasteCrs} disabled={!crsText.trim()}>Place it</button>
-							{/if}
-						</div>
+						<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />
 					{/if}
 					<div class="row scan-actions">
 						{#if scan}
@@ -2575,162 +2111,64 @@
 				{#if scan}{@render bookUI()}{/if}
 				<div class="field">
 					<label for="dy">Scan shows the year</label>
-					<input id="dy" bind:value={depictsYear} placeholder="1925" oninput={() => /^\d{4}$/.test(depictsYear) && (year = Number(depictsYear))} />
+					<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && (year = Number(depictsYear))} />
 					<p class="hint">Moves the time slider and pre-fills dates on traced shapes.</p>
 				</div>
 
 				{#if scan && aligning}
-					<section class="aligning">
-						<h3>Aligning</h3>
+					<section class="aligning" aria-labelledby="aligning-h">
+						<h3 id="aligning-h">Aligning</h3>
 						<div class="field">
 							<label for="op">Scan opacity {Math.round(opacity * 100)}%</label>
 							<input id="op" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe'} />
 						</div>
-						<div class="seg">
-							<button class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
-							<button class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
+						<div class="seg" role="radiogroup" aria-label="Align by">
+							<button role="radio" aria-checked={alignMode === 'corners'} class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
+							<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
 						</div>
 						{#if alignMode === 'corners'}
 							<p class="hint">Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet. Lower the opacity to see streets beneath.</p>
 							<div class="row nudges">
-								<button title="Rotate left" onclick={() => transform(-1, 1)}>⟲ 1°</button>
-								<button title="Rotate right" onclick={() => transform(1, 1)}>⟳ 1°</button>
-								<button title="Rotate left a little" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
-								<button title="Rotate right a little" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
-								<button title="Shrink" onclick={() => transform(0, 0.98)}>− 2%</button>
-								<button title="Grow" onclick={() => transform(0, 1.02)}>+ 2%</button>
+								<button title="Rotate left" aria-label="Rotate left 1°" onclick={() => transform(-1, 1)}>⟲ 1°</button>
+								<button title="Rotate right" aria-label="Rotate right 1°" onclick={() => transform(1, 1)}>⟳ 1°</button>
+								<button title="Rotate left a little" aria-label="Rotate left 0.2°" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
+								<button title="Rotate right a little" aria-label="Rotate right 0.2°" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
+								<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
+								<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
 							</div>
 							{@render subMapUI()}
 						{:else}
-							<p class="hint">
-								Click a recognisable spot on the scan (a street corner, a church, a bridge), then the same spot on the map, or
-								<strong>type the street corner</strong> and it's found for you. <strong>One pin</strong> places the sheet there: set its size with the scale
-								bar and turn it with the north arrow or ⟲ ⟳. <strong>2 pins</strong> move, turn and scale it into place; <strong>3 or more</strong> also correct
-								stretch and skew. Spread them out toward the edges of the sheet. Drag any pin to fine-tune.
-							</p>
-							<p class="next">
-								{#if scanTarget === 'scale'}
-									<span class="sw scale"></span> Scale bar: click {scaleBar.pts.length === 1 ? 'its other end' : 'one end of it'} on the <strong>scan</strong>.
-								{:else if scanTarget === 'north'}
-									<span class="sw north"></span> North arrow: click its {north.length === 1 ? 'head' : 'tail'} on the <strong>scan</strong>.
-								{:else if scanTarget === 'crop'}
-									<span class="sw cut"></span> Sub-map: drag a box round it on the <strong>scan</strong>.
-								{:else if waitingMap != null && pins.find((p) => p.id === waitingMap)?.img}
-									<span class="sw pin"></span> Pin {waitingMap}: now click the same spot on the <strong>map</strong>, or type the corner below.
-								{:else if waitingImg != null}
-									<span class="sw pin"></span> Pin {waitingImg}: now click that spot on the <strong>scan</strong>.
-								{:else}
-									<span class="sw pin"></span> Click a spot on the <strong>scan</strong> to place pin {pinSeq + 1}.
-								{/if}
-							</p>
-							{@render crossingForm('xq')}
-							{#if pins.length}
-								<table class="pins">
-									<thead><tr><th>#</th><th>Scan</th><th>Map</th><th title="Distance between where the fitted scan puts this spot and where you pinned it">Off by</th><th></th></tr></thead>
-									<tbody>
-										{#each pins as p (p.id)}
-											<tr>
-												<td><span class="pin-no">{p.id}</span></td>
-												<td>{p.img ? '✓' : '—'}</td>
-												<td class="pin-where" title={p.label ?? ''}>{p.map ? (p.label ?? '✓') : '—'}</td>
-												<td class:bad={(residuals.get(p.id) ?? 0) > 2 * (rms ?? Infinity)}>
-													{#if residuals.has(p.id)}{residuals.get(p.id)!.toFixed(1)} m{:else}<span class="muted">–</span>{/if}
-												</td>
-												<td><button class="ghost x" title="Remove pin {p.id}" onclick={() => removePin(p.id)}>✕</button></td>
-											</tr>
-										{/each}
-									</tbody>
-								</table>
-							{/if}
-							<p class="muted small fit-says">
-								{#if pinFit?.kind === 'one'}
-									Placed at pin {pairs[0].id}{metresPerPx ? ", at the scale bar's scale" : ', at its size so far'}. Turn it about the pin
-									(<span class="sw turn">⟳</span> on the map, or the buttons){metresPerPx ? '' : ', and size it with the scale bar or − / +'}; a second pin settles both.
-								{:else if pinFit}
-									Fitted from {pairs.length} pins ({pinFit.kind === 'affine' ? 'stretch & skew' : pinFit.kind === 'rigid' ? "move & turn, at the scale bar's scale" : 'move, turn & scale'}){#if rms != null}{' · '}typical error {rms.toFixed(1)} m; a pin far off the rest is probably misplaced{/if}.
-									{#if pairs.length === needPins(pinFit.kind)}Add another pin to check the fit.{/if}
-									{#if northOff != null}<br /><strong>The pins turn the sheet {Math.abs(northOff).toFixed(1)}° {northOff > 0 ? 'clockwise' : 'anticlockwise'} of its north arrow</strong>: a pin may be on the wrong corner, or the arrow is off.{/if}
-								{:else}
-									{Math.max(0, needPins(fitKind) - pairs.length)} more matched pin{needPins(fitKind) - pairs.length === 1 ? '' : 's'} to place the sheet.
-								{/if}
-							</p>
-							{#if pinFit?.kind === 'one'}
-								<div class="row nudges">
-									<button title="Turn a quarter anticlockwise" onclick={() => turnBy(-90)}>⟲ 90°</button>
-									<button title="Turn anticlockwise" onclick={() => turnBy(-1)}>⟲ 1°</button>
-									<button title="Turn anticlockwise a little" onclick={() => turnBy(-0.2)}>⟲ .2°</button>
-									<button title="Turn clockwise a little" onclick={() => turnBy(0.2)}>⟳ .2°</button>
-									<button title="Turn clockwise" onclick={() => turnBy(1)}>⟳ 1°</button>
-									<button title="Turn a quarter clockwise" onclick={() => turnBy(90)}>⟳ 90°</button>
-									<button title="Turn it right round (180°) about the pin" onclick={() => turnBy(180)}>Flip</button>
-									{#if !metresPerPx}
-										<button title="Shrink" onclick={() => scaleBy(0.98)}>− 2%</button>
-										<button title="Grow" onclick={() => scaleBy(1.02)}>+ 2%</button>
-									{/if}
-								</div>
-							{/if}
-							<div class="sheet-marks">
-								<div class="mark-row">
-									<span class="sw scale"></span>
-									<strong>Scale bar</strong>
-									{#if scaleBar.pts.length === 2}
-										<input
-											class="scale-len"
-											type="number"
-											min="0"
-											step="any"
-											bind:this={scaleInput}
-											bind:value={scaleBar.length}
-											onchange={applyScale}
-											placeholder="100"
-											aria-label="How long the scale bar is"
-										/>
-										<select bind:value={scaleBar.unit} onchange={applyScale} aria-label="Unit">
-											<option value="ft">feet</option>
-											<option value="m">metres</option>
-											<option value="yd">yards</option>
-											<option value="ch">chains</option>
-											<option value="rd">rods</option>
-											<option value="mi">miles</option>
-										</select>
-										<button class="ghost x" title="Draw the scale bar again" onclick={() => ((scaleBar.pts = []), (scanTarget = 'scale'))}>↺</button>
-										<button class="ghost x" title="Take the scale bar off" onclick={clearScaleBar}>✕</button>
-									{:else}
-										<button class="small-btn" class:on={scanTarget === 'scale'} onclick={() => ((scaleBar.pts = []), (scanTarget = scanTarget === 'scale' ? 'pin' : 'scale'))}>
-											{scanTarget === 'scale' ? 'Cancel' : 'Draw it'}
-										</button>
-									{/if}
-								</div>
-								{#if scaleBar.pts.length === 2 && !metresPerPx}<p class="hint">How long is the line you drew? (A Sanborn bar is usually in feet.)</p>{/if}
-								{#if metresPerPx && scan}
-									<p class="muted small">{(metresPerPx * 100).toFixed(1)} cm a pixel: the sheet is {Math.round(scan.width * metresPerPx)} × {Math.round(scan.height * metresPerPx)} m.</p>
-								{/if}
-								<div class="mark-row">
-									<span class="sw north"></span>
-									<strong>North arrow</strong>
-									{#if north.length === 2}
-										<span class="muted small">turns the sheet north-up</span>
-										<button class="ghost x" title="Draw the north arrow again" onclick={() => ((north = []), (scanTarget = 'north'))}>↺</button>
-										<button class="ghost x" title="Take the north arrow off" onclick={clearNorth}>✕</button>
-									{:else}
-										<button class="small-btn" class:on={scanTarget === 'north'} onclick={() => ((north = []), (scanTarget = scanTarget === 'north' ? 'pin' : 'north'))}>
-											{scanTarget === 'north' ? 'Cancel' : 'Draw it'}
-										</button>
-									{/if}
-								</div>
-								<p class="hint">Optional. Click both ends of the sheet's scale bar on the scan (or any length you know) and say how long it is; click the north arrow's tail, then its head.</p>
-							</div>
-							{@render subMapUI()}
-							<div class="field">
-								<label for="fk">Fit</label>
-								<select id="fk" bind:value={fitChoice}>
-									<option value="auto">Automatic</option>
-									<option value="similarity">Move, turn &amp; scale only (2+ pins)</option>
-									<option value="rigid" disabled={!metresPerPx}>Move &amp; turn at the scale bar's scale (2+ pins)</option>
-									<option value="affine">Also stretch &amp; skew (3+ pins)</option>
-								</select>
-							</div>
-							{#if pins.length}<button class="ghost" onclick={clearPins}>Clear pins</button>{/if}
+							<PinAlign
+								{pins}
+								{pinSeq}
+								pairsCount={pairs.length}
+								firstPairId={pairs[0]?.id}
+								{residuals}
+								{rms}
+								fit={pinFit}
+								{fitKind}
+								{needPins}
+								{metresPerPx}
+								{northOff}
+								{waitingImg}
+								{waitingMap}
+								scanSize={scan}
+								bind:scanTarget
+								bind:scaleBar
+								bind:north
+								bind:fitChoice
+								bind:scaleInput
+								onremovepin={removePin}
+								onclearpins={clearPins}
+								onturn={turnBy}
+								onscale={scaleBy}
+								onapplyscale={applyScale}
+								onclearscale={clearScaleBar}
+								onclearnorth={clearNorth}
+							>
+								{#snippet crossing()}{@render crossingForm('xq')}{/snippet}
+								{#snippet submaps()}{@render subMapUI()}{/snippet}
+							</PinAlign>
 						{/if}
 						{#if narrow}
 							<button class="primary" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>
@@ -2740,14 +2178,14 @@
 				{#if scan}
 					<details class="align-file">
 						<summary>Alignment file</summary>
-					<div class="row">
-						<button class="ghost" onclick={exportAlignment} title="Download the corner positions as a small JSON file">Save alignment file</button>
-						<label class="btn ghost filebtn">
-							Load alignment
-							<input type="file" accept=".json,application/json" onchange={importAlignment} />
-						</label>
-					</div>
-					<p class="hint">Alignment files keep your work between sessions; the scan itself never leaves your computer.</p>
+						<div class="row">
+							<button class="ghost" onclick={exportAlignment} title="Download the corner positions as a small JSON file">Save alignment file</button>
+							<label class="btn ghost filebtn">
+								Load alignment
+								<input type="file" accept=".json,application/json" onchange={importAlignment} />
+							</label>
+						</div>
+						<p class="hint">Alignment files keep your work between sessions; the scan itself never leaves your computer.</p>
 					</details>
 				{/if}
 				{#if !(scan && aligning)}
@@ -2759,212 +2197,37 @@
 
 		<!-- ======================= TRACE ======================= -->
 		{#if tool === 'trace'}
-			{#if !redraw}
-			<div class="seg">
-				{#each ['polygon', 'line', 'point'] as const as m (m)}
-					<button class:on={drawMode === m} onclick={() => ((drawMode = m), (pts = []))}>{m}</button>
-				{/each}
-			</div>
-			<p class="hint">
-				{narrow ? 'Tap' : 'Click'} to add corners over the scan{showShapes ? '; they snap to existing shapes' : ''}. Drag the
-				<span class="sw move"></span> handle to move the whole shape.
-				{#if !narrow}<kbd>Backspace</kbd> undoes, <kbd>Esc</kbd> clears.{/if}
-				{#if showShapes}<button class="link" onclick={() => (showShapes = false)}>Hide existing shapes</button> to trace without them in the way.{/if}
-			</p>
-			{/if}
-			<div class="row draw-status">
-				<span class="muted small">{pts.length} corner{pts.length === 1 ? '' : 's'}{geometry ? ' · ready to save' : ''}</span>
-				<span class="spacer"></span>
-				<button class="ghost small-btn" disabled={!pts.length} onclick={() => (pts = pts.slice(0, -1))}>Undo</button>
-				<button class="ghost small-btn" disabled={!pts.length} onclick={() => (pts = [])}>Clear</button>
-			</div>
-
-			{#if redraw}
-				<form method="post" action="?/redraw" class="stack redraw-box card" use:enhance={afterRedraw}>
-					<input type="hidden" name="tool" value="trace" />
-					<input type="hidden" name="entity_id" value={redraw.id} />
-					<input type="hidden" name="geojson" value={geojsonText} />
-					<div class="spread">
-						<h3>Redrawing <a href="/e/{redraw.slug}" target="_blank" rel="noopener">{redraw.name}</a></h3>
-						<button type="button" class="ghost small-btn" onclick={cancelRedraw}>Cancel</button>
-					</div>
-					<p class="hint">
-						Its shape is loaded: drag a corner to move it, {narrow ? 'tap' : 'click'} beside a side to add one, or pick a corner and
-						remove it. Saving ends the shape shown then and starts this one, up to when the old one would have ended. For a sheet that
-						was simply misaligned, use Move instead: that fixes the shape where it always was.
-					</p>
-					{#if pickedCorner != null}
-						<div class="row">
-							<span class="muted small">Corner {pickedCorner + 1} picked</span>
-							<button type="button" class="ghost small-btn" onclick={removeCorner}>Remove corner</button>
-						</div>
-					{/if}
-					<div class="fields">
-						<div>
-							<label for="rd-at">New shape from</label>
-							<input id="rd-at" name="at" bind:value={redrawAt} placeholder="1958 · May 1958" />
-						</div>
-						<div>
-							<label for="rd-conf">Confidence</label>
-							<select id="rd-conf" name="confidence">
-								{#each CONFIDENCES as c (c)}<option selected={c === 'probable'}>{c}</option>{/each}
-							</select>
-						</div>
-					</div>
-					<div>
-						<label for="rd-src">Source</label>
-						<SourcePicker id="rd-src" name="source_id" sources={data.sources} allowNew={false} />
-					</div>
-					<div><label for="rd-note">Note</label><input id="rd-note" name="note" placeholder="Rear wing added · redrawn from the 1958 aerial" /></div>
-					<button class="primary" disabled={!geometry || redrawBusy || !redrawAt.trim()}>
-						{redrawBusy ? 'Saving…' : `Save new shape from ${redrawAt.trim() || '…'}`}
-					</button>
-				</form>
-			{:else}
-			<h3>Save to a page</h3>
-			<form method="post" action="?/trace" class="stack" use:enhance={() => after()}>
-				<input type="hidden" name="tool" value="trace" />
-				<input type="hidden" name="geojson" value={geojsonText} />
-				<div>
-					<label for="te">Add to existing page…</label>
-					<EntityPicker id="te" name="entity_id" />
-				</div>
-				<p class="muted small">…or create a new one:</p>
-				<div class="fields">
-					<div><label for="tn">Name</label><input id="tn" name="name" placeholder="Hardware store" bind:value={traceName} /></div>
-					<div>
-						<label for="tk">Kind</label>
-						<select id="tk" name="kind" bind:value={traceKind}>{#each spatialKinds as k (k.id)}<option value={k.id}>{k.label}</option>{/each}</select>
-					</div>
-					<div>
-						<label for="ts">Condition</label>
-						<select id="ts" name="status"><option value="">(unknown)</option>{#each data.vocab.statuses as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
-					</div>
-					<div>
-						<label for="tr">Role</label>
-						<select id="tr" name="role" bind:value={traceRole}>{#each ['footprint', 'shape', 'centerline', 'boundary', 'point'] as r (r)}<option>{r}</option>{/each}</select>
-					</div>
-				</div>
-				<TemporalFields
-					sources={data.sources}
-					idPrefix="tr"
-					values={{ valid_from: `${/^\d{4}$/.test(depictsYear) ? depictsYear : year}-01-01`, valid_from_precision: 'year', confidence: 'probable' }}
-					fromLabel="Seen from"
-					toLabel="Until"
-				/>
-				<button class="primary" disabled={!geometry}>Save shape</button>
-			</form>
-			{/if}
-
-			<details class="fold">
-				<summary>Drawing style</summary>
-				<div class="opacity">
-					<div class="field">
-						<label for="tsf">Shape fill {Math.round(shapeFill * 100)}%</label>
-						<input id="tsf" type="range" min="0" max="1" step="0.05" bind:value={shapeFill} />
-					</div>
-					<div class="field">
-						<label for="tsl">Shape outline {Math.round(shapeLine * 100)}%</label>
-						<input id="tsl" type="range" min="0.1" max="1" step="0.05" bind:value={shapeLine} />
-					</div>
-				</div>
-			</details>
-			<details class="fold" open={kept.length > 0}>
-				<summary>Export as GeoJSON instead{kept.length ? ` (${kept.length} kept)` : ''}</summary>
-			<p class="hint">
-				Take the shape away as GeoJSON (lon/lat, EPSG:4326) without creating or changing a page. The name, kind and role below, and the
-				year, go in its properties.
-			</p>
-			<div class="row exports">
-				<button disabled={!geometry} onclick={() => download([currentFeature()!])} title="Save this shape as a .geojson file">Download</button>
-				<button disabled={!geometry} onclick={() => copy([currentFeature()!])} title="Copy this shape as GeoJSON">Copy</button>
-				<button disabled={!geometry} onclick={keepShape} title="Set this shape aside and draw another, then export them together">Keep &amp; draw another</button>
-			</div>
-			{#if kept.length}
-				<div class="kept-box">
-					<div class="spread">
-						<strong>{kept.length} kept shape{kept.length === 1 ? '' : 's'}</strong>
-						<button class="ghost x" onclick={() => (kept = [])} title="Forget all kept shapes">Clear</button>
-					</div>
-					<ul class="plain-list">
-						{#each kept as f, i (i)}
-							<li class="small">
-								<span class="sw kept"></span>
-								{f.properties?.name ?? `${f.properties?.kind} ${f.geometry.type.toLowerCase()}`}
-								<span class="muted">· {f.properties?.year}</span>
-								<button class="ghost x" title="Remove" onclick={() => kept.splice(i, 1)}>✕</button>
-							</li>
-						{/each}
-					</ul>
-					<div class="row exports">
-						<button onclick={() => download(kept)}>Download all</button>
-						<button onclick={() => copy(kept)}>Copy all</button>
-						{#if geometry}<span class="muted small">(the shape you're drawing isn't included until you keep it)</span>{/if}
-					</div>
-				</div>
-			{/if}
-			{#if exportNote}<p class="notice ok small">{exportNote}</p>{/if}
-			<p class="hint">Kept shapes stay in this browser tab only and are gone when you leave the page.</p>
-
-			</details>
+			<TracePanel
+				{data}
+				{narrow}
+				{year}
+				{depictsYear}
+				scanName={scan?.name ?? null}
+				{spatialKinds}
+				{geometry}
+				{redraw}
+				{redrawBusy}
+				{pickedCorner}
+				afterSave={() => after()}
+				{afterRedraw}
+				oncancelredraw={cancelRedraw}
+				onremovecorner={removeCorner}
+				bind:pts
+				bind:drawMode
+				bind:traceName
+				bind:traceKind
+				bind:traceRole
+				bind:shapeFill
+				bind:shapeLine
+				bind:kept
+				bind:showShapes
+				bind:redrawAt
+			/>
 		{/if}
 
-		<!-- ======================= AREA ======================= -->
 		<!-- ======================= IMPORT ======================= -->
 		{#if tool === 'import'}
-			<p class="hint">
-				Bring in GIS data: building footprints, parcels, digitized street grids. Upload a GeoJSON FeatureCollection in lon/lat
-				(EPSG:4326). Each feature becomes a page with a dated shape. For a list of businesses or people with addresses, use the
-				<a href="/import/spreadsheet">spreadsheet import</a>.
-			</p>
-			<input type="file" accept=".geojson,.json,application/geo+json,application/json" onchange={readImport} />
-			{#if importError}<p class="notice error small">{importError}</p>{/if}
-			{#if importFc}
-				<p class="small">{importFc.features.length} features · previewed in blue <button class="ghost" onclick={clearImport}>clear</button></p>
-				<form method="post" action="?/import" class="stack" use:enhance={() => after(false)}>
-					<input type="hidden" name="tool" value="import" />
-					<input type="hidden" name="fc" value={importText} />
-					<div class="fields">
-						<div>
-							<label for="ik">Kind</label>
-							<select id="ik" name="kind">{#each spatialKinds as k (k.id)}<option value={k.id} selected={k.id === 'building'}>{k.label}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="ir">Role</label>
-							<select id="ir" name="role">{#each ['footprint', 'shape', 'centerline', 'boundary', 'point'] as r (r)}<option>{r}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="inp">Name from property</label>
-							<select id="inp" name="name_prop">{#each importProps as p (p)}<option selected={/^name$/i.test(p)}>{p}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="ifp">Start year property</label>
-							<select id="ifp" name="from_prop"><option value="">(none)</option>{#each importProps as p (p)}<option>{p}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="itp">End year property</label>
-							<select id="itp" name="to_prop"><option value="">(none)</option>{#each importProps as p (p)}<option>{p}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="ist">Condition</label>
-							<select id="ist" name="status"><option value="">(none)</option>{#each data.vocab.statuses as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
-						</div>
-					</div>
-					<div class="fields">
-						<div><label for="ivf">Default from</label><input id="ivf" name="valid_from" placeholder="1925" /></div>
-						<div><label for="ivt">Default until</label><input id="ivt" name="valid_to" /></div>
-						<div>
-							<label for="ic">Confidence</label>
-							<select id="ic" name="confidence">{#each ['confirmed', 'probable', 'approximate', 'speculative'] as c (c)}<option selected={c === 'approximate'}>{c}</option>{/each}</select>
-						</div>
-						<div>
-							<label for="isrc">Source</label>
-							<select id="isrc" name="source_id"><option value="">(uncited)</option>{#each data.sources as s (s.id)}<option value={s.id}>{s.title}</option>{/each}</select>
-						</div>
-					</div>
-					<button class="primary">Import {importFc.features.length} features</button>
-				</form>
-			{/if}
+			<ImportPanel {data} {spatialKinds} afterImport={() => after(false)} onpreview={previewImport} />
 		{/if}
 	</aside>
 
@@ -2990,15 +2253,27 @@
 			</div>
 		{/if}
 		<div class="mapwrap" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
-			<div class="map" bind:this={mapEl}></div>
+			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
 			<div class="top" bind:this={topEl} class:hidden={compare !== 'swipe' || !activeSource || scanOff} style:clip-path="inset(0 {100 - swipe * 100}% 0 0)"></div>
 			{#if compare === 'swipe' && activeSource}
-				<div class="swipe" style:left="{swipe * 100}%" onpointerdown={() => (dragging = true)} role="slider" aria-valuenow={Math.round(swipe * 100)} aria-label="Swipe position" tabindex="0">
-					<span>⇔</span>
+				<div
+					class="swipe"
+					style:left="{swipe * 100}%"
+					onpointerdown={() => (dragging = true)}
+					onkeydown={swipeKey}
+					role="slider"
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={Math.round(swipe * 100)}
+					aria-valuetext="{Math.round(swipe * 100)}% of the map shows the scan"
+					aria-label="Swipe position"
+					tabindex="0"
+				>
+					<span aria-hidden="true">⇔</span>
 				</div>
 			{/if}
 			{#if scan && aligning}
-				<div class="banner">
+				<div class="banner" role="status">
 					{#if alignMode === 'pins'}
 						Pinning: a spot on the scan, then the same spot here (or type the street corner)
 					{:else}
@@ -3011,6 +2286,7 @@
 					<button
 						class="chip select-btn"
 						class:on={selecting}
+						aria-pressed={selecting}
 						onclick={() => (selecting ? stopSelecting() : ((selecting = true), (aligning = false), (showShapes = true)))}
 						title={narrow ? 'Tap buildings to select them for bulk edits' : 'Click buildings to select them for bulk edits (or Shift-click / Shift-drag any time)'}
 					>
@@ -3025,45 +2301,28 @@
 					onclick={() => (showShapes = !showShapes)}
 					title="Show or hide the existing shapes (H): hide them to trace a new footprint without the old one in the way"
 				>
-					{@render eye(showShapes)} Shapes
+					<Eye on={showShapes} /> Shapes
 				</button>
 				{#if activeSource}
 					<button class="chip" class:off={scanOff} aria-pressed={!scanOff} onclick={() => (scanOff = !scanOff)} title="Show or hide the scan (hold F to flicker it)">
-						{@render eye(!scanOff)} Scan
+						<Eye on={!scanOff} /> Scan
 					</button>
 				{/if}
-				<details class="viewmenu">
-					<summary class="chip" title="Layers and opacity">View</summary>
-					<div class="viewpanel">
-						<label class="check"><input type="checkbox" bind:checked={showShapes} /> Existing shapes <kbd>H</kbd></label>
-						<p class="hint">Hidden: only the base map and scan show, and new corners don't snap to the old shapes.</p>
-						<div class="seg color-by" role="radiogroup" aria-label="Colour the shapes by">
-							<button class:on={colorBy === 'condition'} role="radio" aria-checked={colorBy === 'condition'} onclick={() => (colorBy = 'condition')}>Condition</button>
-							<button class:on={colorBy === 'article'} role="radio" aria-checked={colorBy === 'article'} onclick={() => (colorBy = 'article')}>Article status</button>
-						</div>
-						{#if colorBy === 'condition' && data.settings.unstated_color}
-							<p class="hint"><span class="sw" style:background={data.settings.unstated_color}></span> No condition yet for {year}</p>
-						{:else if colorBy === 'article'}
-							<p class="hint legend-row">
-								{#each data.vocab.articleStatuses as st (st.id)}<span><span class="sw" style:background={st.color}></span> {st.label}</span>{/each}
-							</p>
-						{/if}
-						{#if activeSource}
-							<label class="check"><input type="checkbox" checked={!scanOff} onchange={(e) => (scanOff = !e.currentTarget.checked)} /> Scan</label>
-							<div class="field">
-								<label for="vop">Scan opacity {compare === 'swipe' ? '(swipe)' : `${Math.round(opacity * 100)}%`}</label>
-								<input id="vop" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe' || scanOff} />
-							</div>
-							<div class="seg">
-								<button class:on={compare === 'blend'} onclick={() => (compare = 'blend')}>Blend</button>
-								<button class:on={compare === 'swipe'} onclick={() => (compare = 'swipe')}>Swipe</button>
-							</div>
-							<p class="hint">Hold <kbd>F</kbd> to flicker the scan.</p>
-						{/if}
-						<label class="check"><input type="checkbox" bind:checked={showBase} /> Base map</label>
-						{#if layerRows.length > 1}{@render layersUI()}{/if}
-					</div>
-				</details>
+				<ViewMenu
+					{data}
+					{year}
+					hasScan={!!activeSource}
+					{layerRows}
+					{layerShown}
+					ontogglelayer={toggleLayer}
+					onorder={setRows}
+					bind:showShapes
+					bind:showBase
+					bind:scanOff
+					bind:colorBy
+					bind:opacity
+					bind:compare
+				/>
 			</div>
 			{#if lasso && lasso.length > 1}
 				<svg class="select-lasso" aria-hidden="true"><polygon points={lasso.map((q) => `${q.x},${q.y}`).join(' ')} /></svg>
@@ -3083,425 +2342,114 @@
 		</div>
 	</div>
 	{#if focus && scan}
-		<div class="alignbar">
-			<div class="bar-row">
-				<div class="seg">
-					<button class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')}>Corners</button>
-					<button class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')}>Pins</button>
-				</div>
-				<button class="primary" onclick={() => (aligning = false)}>Finish aligning</button>
-			</div>
-			{#if alignMode === 'corners'}
-				<p class="bar-tip">Drag the <span class="sw corner"></span> corners onto matching street corners; drag <span class="sw move"></span> to move the sheet.</p>
-				<label class="bar-op">
-					<span>Opacity</span>
-					<input type="range" min="0" max="1" step="0.05" bind:value={opacity} aria-label="Scan opacity" />
-				</label>
-				<div class="bar-nudges">
-					<button title="Rotate left" onclick={() => transform(-1, 1)}>⟲ 1°</button>
-					<button title="Rotate right" onclick={() => transform(1, 1)}>⟳ 1°</button>
-					<button title="Rotate left a little" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
-					<button title="Rotate right a little" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
-					<button title="Shrink" onclick={() => transform(0, 0.98)}>− 2%</button>
-					<button title="Grow" onclick={() => transform(0, 1.02)}>+ 2%</button>
-				</div>
-			{:else}
-				<p class="bar-next">
-					<span class="pin-no">{pinStep.id}</span>
-					<span>
-						{#if scanTarget !== 'pin'}{scanTip}{:else if pinStep.where === 'map'}Now tap the same spot on the <strong>map</strong> ↓, or type the corner{:else}Tap a recognisable spot on the <strong>scan</strong> ↑{/if}
-					</span>
-				</p>
-				{#if pinStep.where === 'map' || crossHits.length}{@render crossingForm('xq-bar')}{/if}
-				{#if pinFit?.kind === 'one'}
-					<div class="bar-nudges">
-						<button title="Turn a quarter anticlockwise" onclick={() => turnBy(-90)}>⟲ 90°</button>
-						<button title="Turn anticlockwise" onclick={() => turnBy(-1)}>⟲ 1°</button>
-						<button title="Turn clockwise" onclick={() => turnBy(1)}>⟳ 1°</button>
-						<button title="Turn a quarter clockwise" onclick={() => turnBy(90)}>⟳ 90°</button>
-						<button title="Turn it right round (180°) about the pin" onclick={() => turnBy(180)}>Flip</button>
-					</div>
-				{/if}
-				<div class="bar-row">
-					<span class="muted small">
-						{#if pinFit?.kind === 'one'}1 pin{metresPerPx ? ' · scale bar' : ''}{:else if pinFit}{pairs.length} pins{#if rms != null} · typical error {rms.toFixed(1)} m{/if}{:else}{Math.max(0, needPins(fitKind) - pairs.length)} more matched pin{needPins(fitKind) - pairs.length === 1 ? '' : 's'}{/if}
-					</span>
-					<span class="spacer"></span>
-					<button class="ghost" disabled={!pins.length} onclick={() => removePin(pins[pins.length - 1].id)}>Undo pin</button>
-					<button class="ghost" disabled={!pins.length} onclick={clearPins}>Clear</button>
-				</div>
-			{/if}
-			<button class="link more" onclick={() => (panelOpen = true)}>More options (scale bar, north arrow, fit, book, year…)</button>
-		</div>
+		<AlignBar
+			bind:alignMode
+			bind:opacity
+			step={pinStep}
+			{scanTarget}
+			{scanTip}
+			showCrossing={pinStep.where === 'map' || crossHits.length > 0}
+			fitKind={pinFit?.kind ?? null}
+			{metresPerPx}
+			pairsCount={pairs.length}
+			{rms}
+			more={Math.max(0, needPins(fitKind) - pairs.length)}
+			pinCount={pins.length}
+			onfinish={() => (aligning = false)}
+			ontransform={transform}
+			onturn={turnBy}
+			onundopin={() => removePin(pins[pins.length - 1].id)}
+			onclearpins={clearPins}
+			onmore={() => (panelOpen = true)}
+		>
+			{#snippet crossing()}{@render crossingForm('xq-bar')}{/snippet}
+		</AlignBar>
 	{/if}
 	{#if selectFocus}
-		<div class="alignbar selectbar">{@render selectionUI()}</div>
+		<div class="alignbar selectbar" role="region" aria-label="Selection">{@render selectionUI()}</div>
 	{/if}
 </div>
 
 {#snippet crossingForm(id: string)}
-	<form class="crossing" onsubmit={(e) => findCrossing(e)}>
-		<label for={id}>{pinStep.where === 'map' ? `Pin ${pinStep.id} is the corner of…` : 'Pin a street corner by name'}</label>
-		<div class="row">
-			<input {id} bind:value={crossQ} placeholder="Broadway & 5th Ave" autocomplete="off" />
-			<button disabled={crossBusy || !crossQ.trim()}>{crossBusy ? 'Finding…' : 'Find'}</button>
-		</div>
-	</form>
-	{#if crossBusy}<p class="muted small">Looking in the wiki's streets, then on OpenStreetMap: that can take a few seconds.</p>{/if}
-	{#if crossProblem}<p class="notice small cross-problem">{crossProblem}</p>{/if}
-	{#if crossSides && !crossBusy && (!crossHits.length || crossSides.some((x) => !x.found))}
-		<ul class="cross-sides">
-			{#each crossSides as x, i (i)}
-				<li class:missing={!x.found}>
-					<span class="sw" class:a={i === 0} class:b={i === 1}></span>
-					<span><strong>{x.found ? '✓' : '✗'} “{x.typed}”</strong>: {sideSays(x)}</span>
-					{#if !x.found && x.suggest.length}
-						<span class="suggest">
-							Did you mean
-							{#each x.suggest as name, k (name)}{k ? ', ' : ' '}<button class="link" onclick={() => trySuggestion(i as 0 | 1, name)}>{name}</button>{/each}?
-						</span>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	{/if}
-	{#if crossNearest && !crossHits.length}
-		<button class="link small" onclick={() => crossSides && useCrossing({ ...crossNearest!, a: crossSides[0].typed, b: crossSides[1].typed }, false)}>
-			Use the closest point anyway ({Math.round(crossNearest.gap_m)} m apart)
-		</button>
-	{/if}
-	{#if crossLines && !crossHits.length}<p class="hint">What it found is drawn on the map: click the corner there to pin it by hand.</p>{/if}
-	{#if crossHits.length}
-		{@const at = pins.find((p) => p.id === crossPin)?.map}
-		<ul class="cross-hits">
-			{#each crossHits as h, i (i)}
-				<li>
-					<button class="link" class:on={at?.[0] === h.lon && at?.[1] === h.lat} onclick={() => useCrossing(h)} title="Put pin {crossPin} here">
-						{h.a} &amp; {h.b}
-					</button>
-					<span class="muted small">from {crossFrom(h)}{h.gap_m > 0 ? `, where they come within ${Math.round(h.gap_m)} m` : ''}</span>
-				</li>
-			{/each}
-		</ul>
-		{#if crossHits.every((h) => h.from === 'wiki')}
-			<button class="link small" onclick={() => findCrossing(undefined, true)} disabled={crossBusy}>Not right? Look on today's map too</button>
-		{/if}
-	{/if}
+	<CrossingForm
+		{id}
+		label={pinStep.where === 'map' ? `Pin ${pinStep.id} is the corner of…` : 'Pin a street corner by name'}
+		bind:q={crossQ}
+		busy={crossBusy}
+		problem={crossProblem}
+		sides={crossSides}
+		nearest={crossNearest}
+		lines={crossLines}
+		hits={crossHits}
+		pinId={crossPin}
+		pinAt={pins.find((p) => p.id === crossPin)?.map}
+		{depictsYear}
+		onfind={findCrossing}
+		onuse={useCrossing}
+		onsuggest={trySuggestion}
+	/>
 {/snippet}
 
 {#snippet subMapUI()}
-	<div class="sheet-marks submaps">
-		<div class="mark-row">
-			<span class="sw cut"></span>
-			<strong>Sub-maps</strong>
-			<button class="small-btn" class:on={scanTarget === 'crop'} onclick={startCrop} disabled={!!cropDraft}>
-				{scanTarget === 'crop' ? 'Cancel' : 'Cut one out'}
-			</button>
-		</div>
-		<div class="seg cut-shape" role="radiogroup" aria-label="Cut out with">
-			<button class:on={cutShape === 'box'} role="radio" aria-checked={cutShape === 'box'} onclick={() => (cutShape = 'box')} title="Drag a box round it">Box</button>
-			<button class:on={cutShape === 'lasso'} role="radio" aria-checked={cutShape === 'lasso'} onclick={() => (cutShape = 'lasso')} title="Click its corners, or drag round it: for an inset that isn't a rectangle">Lasso</button>
-		</div>
-		{#if cropDraft}
-			<div class="crop-form">
-				<label for="cropname">Name of the sub-map</label>
-				<div class="row">
-					<input id="cropname" bind:value={cropName} />
-					<span class="muted small">.png</span>
-				</div>
-				<label class="check"><input type="checkbox" bind:checked={cropBlank} /> Blank it out on this sheet</label>
-				<div class="row">
-					<button class="primary" onclick={makeSubMap} disabled={cropBusy}>{cropBusy ? 'Cutting…' : 'Make it a sub-map'}</button>
-					<button class="ghost" onclick={() => (cropDraft = null)}>Cancel</button>
-				</div>
-			</div>
-		{:else if lastSub != null && book.some((b) => b.id === lastSub)}
-			<p class="hint">
-				{book.find((b) => b.id === lastSub)?.name} is in the book.
-				<button class="link" onclick={() => openSheet(lastSub!)}>Align it now →</button>
-			</p>
-		{/if}
-		{#if masks.length}
-			<ul class="mask-list">
-				{#each masks as m, i (i)}
-					{@const bx = scan ? boxAround(m, scan.width, scan.height) : boxAround(m, Infinity, Infinity)}
-					<li>
-						<span class="muted small">Blanked: {bx[2]} × {bx[3]} px at {bx[0]}, {bx[1]}{m.length !== 4 ? ` (${m.length} corners)` : ''}</span>
-						<button class="ghost x" title="Show this part of the sheet again" onclick={() => unmask(i)}>Show again</button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		<p class="hint">
-			An inset (a block from somewhere else, at its own scale) can be cut out and aligned as a sheet of its own. It starts at this sheet's scale and turn.
-			<strong>Lasso</strong> is for one that isn't a rectangle: click its corners (or drag round it), then click the first corner again.
-		</p>
-	</div>
-{/snippet}
-
-{#snippet layersUI()}
-	<div class="layers">
-		<div class="layers-head">Layers, top first</div>
-		<ol class="layer-list">
-			{#each layerRows as r, i (r.key)}
-				<li
-					draggable="true"
-					class:dragging={dragKey === r.key}
-					class:open={r.kind === 'open'}
-					ondragstart={(e) => {
-						dragKey = r.key;
-						e.dataTransfer?.setData('text/plain', r.key);
-					}}
-					ondragover={(e) => e.preventDefault()}
-					ondrop={(e) => {
-						e.preventDefault();
-						dropLayerRow(r.key);
-					}}
-					ondragend={() => (dragKey = null)}
-				>
-					<span class="grip" aria-hidden="true">⠿</span>
-					<button class="ghost eye-btn" aria-pressed={layerShown(r)} title={layerShown(r) ? 'Hide' : 'Show'} onclick={() => toggleLayer(r)}>{@render eye(layerShown(r))}</button>
-					<span class="layer-name" title={r.label}>{r.label}</span>
-					{#if r.kind === 'open'}<span class="muted small">open</span>{/if}
-					<button class="ghost x" disabled={i === 0} title="Up (drawn over the one above)" aria-label="Move {r.label} up" onclick={() => moveLayerRow(r.key, -1)}>↑</button>
-					<button class="ghost x" disabled={i === layerRows.length - 1} title="Down" aria-label="Move {r.label} down" onclick={() => moveLayerRow(r.key, 1)}>↓</button>
-				</li>
-			{/each}
-		</ol>
-		<p class="hint">Drag, or ↑ ↓. The base map is always underneath.</p>
-	</div>
+	<SubMaps
+		cutting={scanTarget === 'crop'}
+		bind:draft={cropDraft}
+		bind:shape={cutShape}
+		bind:name={cropName}
+		bind:blank={cropBlank}
+		busy={cropBusy}
+		{lastSub}
+		{book}
+		{masks}
+		scanSize={scan}
+		onstart={startCrop}
+		onmake={makeSubMap}
+		onopen={openSheet}
+		onunmask={unmask}
+	/>
 {/snippet}
 
 {#snippet bookUI()}
-	<details class="book" open={book.length > 1}>
-		<summary>Book: {book.length} sheet{book.length === 1 ? '' : 's'}{#if book.length}, {alignedCount} placed{/if}</summary>
-		{#if book.length}
-			<ol class="sheets">
-				{#each book as s, i (s.id)}
-					{@const placed = s.id === current ? scanAligned : s.aligned}
-					<li class:current={s.id === current} class:sub={s.parent != null}>
-						<span class="sheet-no">{s.parent != null ? '↳' : i + 1}</span>
-						{#if s.id === current}
-							<strong class="sheet-name" title={s.name}>{s.name}</strong>
-						{:else}
-							<button class="link sheet-name" onclick={() => openSheet(s.id)} title="Open {s.name} to align it" disabled={!!scanBusy}>{s.name}</button>
-						{/if}
-						<span class="sheet-state" class:done={placed}>{s.id === current ? 'open' : placed ? '✓ placed' : 'to do'}</span>
-						{#if s.id !== current}<button class="ghost x" title="Take {s.name} out of the book" onclick={() => removeSheet(s.id)}>✕</button>{/if}
-					</li>
-				{/each}
-			</ol>
-		{/if}
-		<label class="btn ghost filebtn">
-			Add sheets…
-			<input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
-		</label>
-		{#if bookNote}<p class="hint">{bookNote}</p>{/if}
-		<label class="check"><input type="checkbox" bind:checked={showBook} /> Show the placed sheets on the map</label>
-		<label class="check"><input type="checkbox" bind:checked={bookImages} /> Put the scans in the export too</label>
-		<button onclick={exportBook} disabled={!!bookBusy || !book.length}>{bookBusy ?? 'Export the book (.zip)'}</button>
-		<p class="hint">
-			Each placed sheet gets a world file at the scan's full resolution and a <code>.prj</code> (Web Mercator, EPSG:3857), so QGIS or ArcGIS open the
-			scans in place; plus its alignment file, <code>book.json</code> and <code>index.geojson</code> (the sheets' outlines). Open the zip here again (with
-			the scans, if you left them out) to carry on.
-		</p>
-	</details>
-{/snippet}
-
-{#snippet eye(on: boolean)}
-	<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" class="eye">
-		<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" />
-		{#if on}<circle cx="12" cy="12" r="3" fill="currentColor" />{:else}<path d="M4 20 20 4" stroke="currentColor" stroke-width="2" />{/if}
-	</svg>
+	<BookPanel
+		{book}
+		{current}
+		{scanAligned}
+		{alignedCount}
+		{scanBusy}
+		{bookBusy}
+		{bookNote}
+		bind:showBook
+		bind:bookImages
+		onadd={openScan}
+		onopen={openSheet}
+		onremove={removeSheet}
+		onexport={exportBook}
+	/>
 {/snippet}
 
 {#snippet selectionUI()}
-	<div class="bar-row">
-		<strong class="sel-count">{selected.length} selected</strong>
-		<span class="spacer"></span>
-		<button class="ghost small-btn" class:on={boxMode} onclick={() => ((boxMode = !boxMode), (lassoMode = false))} title="Drag a box to select everything in it">Box</button>
-		<button class="ghost small-btn" class:on={lassoMode} onclick={() => ((lassoMode = !lassoMode), (boxMode = false))} title="Draw around an area (a highway corridor, a cleared block) to select everything in it">Lasso</button>
-		{#if selected.length && can('manage_records')}
-			<a
-				class="btn ghost small-btn"
-				href={`/admin/records?ids=${selected.filter((x) => !x.ghost).slice(0, 1000).map((x) => x.id).join(',')}&y=${year}&sort=west`}
-				title="Edit these pages together in Admin › Records, as of {year}">Open in Records</a
-			>
-		{/if}
-		{#if selected.length}<button class="ghost small-btn" onclick={() => ((selected = []), (bulkResult = null))}>Clear</button>{/if}
-		<button class="ghost small-btn" onclick={() => ((selected = []), (bulkResult = null), stopSelecting())}>Stop selecting</button>
-	</div>
-	{#if form && form.tool === 'select' && 'error' in form && form.error}<p class="notice error small">{form.error}</p>{/if}
-	{#if bulkResult}
-		<div class="notice small {bulkResult.done ? 'ok' : 'error'}">
-			{bulkResult.done
-				? `${bulkResult.done} ${bulkResult.action === 'name' ? 'named' : 'marked'} ${
-						bulkResult.action === 'gone'
-							? `gone by ${bulkResult.at}`
-							: bulkResult.action === 'condition'
-								? `${statusLabel(bulkResult.status)} from ${bulkResult.at}`
-								: bulkResult.action === 'name'
-									? `“${bulkResult.name}” from ${bulkResult.at}`
-									: bulkResult.action === 'notyet'
-										? `not seen yet in ${bulkResult.at} (built from ${bulkResult.starts})`
-										: `still standing in ${bulkResult.at}`
-					}.`
-				: 'Nothing changed.'}{bulkResult.cited ? ` Cited ${bulkResult.cited} new record${bulkResult.cited === 1 ? '' : 's'} to the source.` : ''}
-			{#if bulkResult.skipped.length}
-				{bulkResult.skipped.length} skipped (still selected):
-				<ul class="skipped">
-					{#each bulkResult.skipped as k (k.id)}<li><span><a href="/e/{k.slug}" target="_blank" rel="noopener">{k.name}</a>{': ' + k.reason}</span></li>{/each}
-				</ul>
-			{/if}
-		</div>
-	{/if}
-	{#if !selected.length}
-		<p class="hint">
-			{narrow || selecting ? 'Tap' : 'Shift-click'} buildings to select them{boxMode ? ', or drag a box' : lassoMode ? ', or draw around an area' : narrow ? '; Box or Lasso selects a whole area' : ', Shift-drag a box, or Shift+Alt-drag a lasso around any area'}. Then mark
-			them gone by a year (missing from an aerial), or still standing.
-		</p>
-	{:else}
-		<details class="sel-list">
-			<summary>{selected.map((x) => x.name).slice(0, 3).join(', ')}{selected.length > 3 ? ` and ${selected.length - 3} more` : ''}</summary>
-			<ul>
-				{#each selected as x (x.id)}
-					<li>
-						<a href="/e/{x.slug}" target="_blank" rel="noopener">{x.name}</a>
-						<span class="muted small">{x.ghost ? 'gone' : (x.status ?? x.kind)}</span>
-						<button class="ghost x" title="Unselect" onclick={() => (selected = selected.filter((y) => y.id !== x.id))}>✕</button>
-					</li>
-				{/each}
-			</ul>
-		</details>
-		{#if moveResult}
-			<p class="notice ok small">
-				Moved {moveResult.shapes} shape{moveResult.shapes === 1 ? '' : 's'}{moveResult.spaces
-					? ` (with ${moveResult.spaces} interior space${moveResult.spaces === 1 ? '' : 's'})`
-					: ''}.
-			</p>
-		{/if}
-		{#if moving}
-			<form method="post" action="?/moveShapes" class="move-box" use:enhance={afterMove}>
-				<input type="hidden" name="tool" value="select" />
-				{#each selected as x (x.id)}<input type="hidden" name="ids" value={x.id} />{/each}
-				<input type="hidden" name="at" value={yearToDate(year)} />
-				<input type="hidden" name="from_lon" value={moving.from[0]} />
-				<input type="hidden" name="from_lat" value={moving.from[1]} />
-				<input type="hidden" name="to_lon" value={moving.to[0]} />
-				<input type="hidden" name="to_lat" value={moving.to[1]} />
-				<input type="hidden" name="angle" value={moving.angle} />
-				<div class="bar-row">
-					<strong>Move &amp; turn</strong>
-					<span class="muted small move-sum">{moveSummary}</span>
-				</div>
-				<p class="hint">
-					Drag the <span class="sw grip">✥</span> handle{narrow ? '' : ' (or nudge with the arrow keys, Shift for bigger steps)'}; turn
-					with the buttons{narrow ? '' : ' or [ and ]'}. The shapes shown in {year} move where they always were, with no new version.
-				</p>
-				<div class="row nudges">
-					<button type="button" class="ghost small-btn" onclick={() => turn(1)} title="Turn 1° left">⟲ 1°</button>
-					<button type="button" class="ghost small-btn" onclick={() => turn(0.2)} title="Turn 0.2° left">⟲ 0.2°</button>
-					<button type="button" class="ghost small-btn" onclick={() => turn(-0.2)} title="Turn 0.2° right">⟳ 0.2°</button>
-					<button type="button" class="ghost small-btn" onclick={() => turn(-1)} title="Turn 1° right">⟳ 1°</button>
-					<button type="button" class="ghost small-btn" onclick={() => moving && (moving = { ...moving, to: moving.from, angle: 0 })}>Reset</button>
-				</div>
-				<label class="check small">
-					<input type="checkbox" name="spaces" value="1" bind:checked={moveSpaces} /> Storefronts and suites inside them move too
-				</label>
-				<div class="row">
-					<button class="primary" disabled={moveBusy || moveSummary === 'not moved'}>{moveBusy ? 'Moving…' : 'Save move'}</button>
-					<button type="button" class="ghost" onclick={() => (moving = null)}>Cancel</button>
-				</div>
-			</form>
-		{:else}
-		<div class="row adjust">
-			<button class="ghost small-btn" onclick={startMove} title="Drag (and turn) the selected shapes, e.g. traced from a sheet that was aligned a little off">✥ Move / turn</button>
-			{#if selected.length === 1 && !selected[0].ghost}
-				<button class="ghost small-btn" onclick={startRedraw} title="Reshape it: the shape shown in {bulkYear} ends then, the new one starts">✎ Redraw from {bulkYear}</button>
-			{/if}
-		</div>
-		<form method="post" action={notYet ? '?/bulkNotYet' : bulkMode === 'gone' ? '?/bulkGone' : bulkMode === 'condition' ? '?/bulkCondition' : bulkMode === 'name' ? '?/bulkName' : '?/bulkStanding'} class="bulk" use:enhance={afterBulk}>
-			<input type="hidden" name="tool" value="select" />
-			{#each selected as x (x.id)}<input type="hidden" name="ids" value={x.id} />{/each}
-			<div class="seg bulk-mode" role="radiogroup" aria-label="What to record">
-				<button type="button" class:on={bulkMode === 'gone'} onclick={() => ((bulkMode = 'gone'), (bulkNoteInput = null))}>Gone by</button>
-				<button type="button" class:on={bulkMode === 'condition'} onclick={() => ((bulkMode = 'condition'), (bulkNoteInput = null))}>Condition from</button>
-				<button type="button" class:on={bulkMode === 'standing'} onclick={() => (bulkMode = 'standing')}>Still standing in</button>
-				<button type="button" class:on={bulkMode === 'name'} onclick={() => ((bulkMode = 'name'), (bulkNoteInput = null))}>Name from</button>
-			</div>
-			{#if bulkMode === 'gone'}
-				<div class="gone-kind" role="radiogroup" aria-label="Why it isn't on the map">
-					<span class="why">It's missing because it's</span>
-					<button type="button" role="radio" aria-checked={goneKind === 'demolished'} class:on={goneKind === 'demolished'} onclick={() => (goneKind = 'demolished')}>Demolished here</button>
-					<button type="button" role="radio" aria-checked={goneKind === 'notyet'} class:on={goneKind === 'notyet'} onclick={() => (goneKind = 'notyet')}>Not seen yet</button>
-				</div>
-			{/if}
-			<div class="bulk-fields">
-				<label>
-					<span>{notYet ? 'Not seen in' : bulkMode === 'gone' ? 'Gone by' : bulkMode === 'condition' || bulkMode === 'name' ? 'From' : 'Standing in'}</span>
-					<input name="at" value={bulkYear} oninput={(e) => (bulkYearInput = e.currentTarget.value)} placeholder="1958 · May 1958 · 1950s" title="A year, a month, a day, or a decade" />
-				</label>
-				{#if bulkMode === 'gone' && !notYet}
-					<label>
-						<span>Now</span>
-						<select name="status">{#each goneStatuses as st (st.id)}<option value={st.id} selected={st.id === 'demolished'}>{st.label}</option>{/each}</select>
-					</label>
-				{:else if bulkMode === 'condition'}
-					<label>
-						<span>Condition</span>
-						<select name="condition" bind:value={bulkCondition} onchange={() => (bulkNoteInput = null)}>
-							{#each standingStatuses as st (st.id)}<option value={st.id}>{st.label}</option>{/each}
-						</select>
-					</label>
-				{:else if bulkMode === 'name'}
-					<label class="grow">
-						<span>Name</span>
-						<input name="name" bind:value={bulkName} placeholder={selected.length === 1 ? selected[0].name : 'Gary Hotel'} required />
-					</label>
-				{/if}
-			</div>
-			<div class="bulk-source">
-				<span class="lbl">Citing</span>
-				<SourcePicker name="source_id" sources={data.sources} bind:value={bulkSource} allowNew={false} noneLabel="Uncited" placeholder="The aerial or map you're working from…" />
-				<input name="source_detail" bind:value={bulkDetail} placeholder="frame, sheet, page" aria-label="Where in it" />
-			</div>
-			{#if bulkMode !== 'standing' && !notYet}
-				<label class="bulk-note">
-					<span>Note</span>
-					<input name="note" value={bulkNote} oninput={(e) => (bulkNoteInput = e.currentTarget.value)} />
-				</label>
-			{/if}
-			<button class="primary" disabled={bulkBusy || (bulkMode === 'name' && !bulkName.trim())}>
-				{notYet
-					? `Mark ${selected.length} not seen yet in ${bulkYear}`
-					: bulkMode === 'gone'
-					? `Mark ${selected.length} gone by ${bulkYear}`
-					: bulkMode === 'condition'
-						? `Mark ${selected.length} ${statusLabel(bulkCondition)} from ${bulkYear}`
-						: bulkMode === 'name'
-							? `Name ${selected.length === 1 ? 'it' : selected.length} “${bulkName.replace(/\s+/g, ' ').trim() || '…'}” from ${bulkYear}`
-							: `Mark ${selected.length} still standing in ${bulkYear}`}
-			</button>
-			<p class="hint">
-				{#if notYet}
-					Not built yet then: each start moves to just after that year, with what began with it. Pages that already start later, or
-					with something recorded before then, are skipped.
-				{:else if bulkMode === 'gone'}
-					Ends each lifespan then, closes what was still running, and adds the condition (marked approximate). Pages with facts after
-					that year are skipped.
-				{:else if bulkMode === 'condition'}
-					Starts the condition then (approximate), up to the next recorded one; what's recorded later, like a demolition, stays.
-				{:else if bulkMode === 'name'}
-					The map shows this name from then until the next recorded name; the name running then ends there. The page's title stays
-					as it is.
-				{:else}
-					It was there then: a start after that year moves back to it, and ones marked gone by then reopen (a guessed demolition is
-					removed).
-				{/if}
-			</p>
-		</form>
-		{/if}
-	{/if}
+	<SelectionPanel
+		{data}
+		{form}
+		{bulk}
+		{bulkYear}
+		{year}
+		{narrow}
+		{selecting}
+		bind:selected
+		bind:boxMode
+		bind:lassoMode
+		bind:moving
+		bind:moveSpaces
+		{moveBusy}
+		{moveResult}
+		{afterBulk}
+		{afterMove}
+		onstartmove={startMove}
+		onstartredraw={startRedraw}
+		onturn={turn}
+		onstop={stopSelecting}
+	/>
 {/snippet}
 
 <style>
@@ -3519,384 +2467,21 @@
 		background: var(--bg-2);
 		font-size: 0.88rem;
 	}
-	.panel h3 {
-		margin: 8px 0 4px;
-		font-size: 1rem;
-	}
-	.tabs,
-	.seg {
+	.tabs {
 		display: flex;
 		gap: 2px;
 		margin-bottom: 10px;
 	}
-	.tabs button,
-	.seg button {
+	.tabs button {
 		flex: 1;
 		justify-content: center;
 		padding: 6px 4px;
 		font-size: 0.8rem;
 	}
-	/* polygon / line / point */
-	.seg button {
-		text-transform: capitalize;
-	}
-	.tabs button.on,
-	.seg button.on {
+	.tabs button.on {
 		background: var(--rust);
 		border-color: var(--rust);
 		color: #fff;
-	}
-	.nudges {
-		margin-bottom: 10px;
-		gap: 4px;
-	}
-	.nudges button {
-		padding: 4px 8px;
-		font-size: 0.78rem;
-	}
-	.opacity {
-		display: grid;
-		gap: 2px;
-		margin-bottom: 10px;
-	}
-	.opacity .field {
-		margin: 0;
-	}
-	.opacity input[type='range'] {
-		width: 100%;
-	}
-	.check {
-		display: flex;
-		gap: 6px;
-		align-items: center;
-		margin: 0;
-		color: var(--ink);
-	}
-	kbd {
-		font-family: var(--mono);
-		font-size: 0.75rem;
-		padding: 0 4px;
-		border: 1px solid var(--line-2);
-		border-radius: 3px;
-	}
-	.sw {
-		display: inline-block;
-		width: 10px;
-		height: 10px;
-		vertical-align: middle;
-	}
-	.sw.corner {
-		background: #f2c14e;
-		border-radius: 2px;
-	}
-	.sw.move {
-		background: #8fb3c9;
-		border-radius: 50%;
-	}
-	.sw.grip {
-		width: auto;
-		height: auto;
-		padding: 0 3px;
-		background: #5fd0c4;
-		border-radius: 50%;
-		color: #17130f;
-		font-size: 0.75rem;
-		line-height: 1.3;
-	}
-	.move-box strong {
-		white-space: nowrap;
-	}
-	.sw.kept {
-		background: #e08a4a;
-		border-radius: 2px;
-	}
-	.exports {
-		flex-wrap: wrap;
-		gap: 4px;
-		align-items: center;
-	}
-	.kept-box {
-		margin-top: 8px;
-		padding: 6px 8px;
-		border: 1px dashed #e08a4a;
-		border-radius: 4px;
-	}
-	.kept-box li {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.kept-box li button {
-		margin-left: auto;
-	}
-	.sw.pin {
-		background: #e0574a;
-		border-radius: 50%;
-	}
-	.sw.scale {
-		height: 4px;
-		width: 14px;
-		background: #f0a030;
-	}
-	.sw.north {
-		height: 4px;
-		width: 14px;
-		background: #5fd0e8;
-	}
-	.sw.turn {
-		width: auto;
-		height: auto;
-		padding: 0 4px;
-		background: #f0a030;
-		border-radius: 50%;
-		color: #17130f;
-		font-size: 0.75rem;
-		line-height: 1.3;
-	}
-	/* pin a street corner by name */
-	.crossing {
-		margin: 8px 0 4px;
-	}
-	.crossing label {
-		display: block;
-		font-size: 0.8rem;
-		font-weight: 600;
-		color: var(--ink-2);
-		margin-bottom: 3px;
-	}
-	.crossing .row {
-		gap: 4px;
-		flex-wrap: nowrap;
-	}
-	.crossing input {
-		flex: 1;
-		min-width: 0;
-	}
-	.cross-sides {
-		list-style: none;
-		margin: 4px 0;
-		padding: 0;
-		font-size: 0.8rem;
-		display: grid;
-		gap: 3px;
-	}
-	.cross-sides li {
-		display: grid;
-		grid-template-columns: 14px 1fr;
-		align-items: baseline;
-		gap: 2px 6px;
-	}
-	.cross-sides li.missing strong {
-		color: #e0574a;
-	}
-	.cross-sides .sw.a,
-	.cross-sides .sw.b {
-		width: 14px;
-		height: 4px;
-		align-self: center;
-	}
-	.cross-sides .sw.a {
-		background: #f0a030;
-	}
-	.cross-sides .sw.b {
-		background: #5fd0e8;
-	}
-	.cross-sides .suggest {
-		grid-column: 2;
-	}
-	.cross-hits {
-		list-style: none;
-		margin: 4px 0;
-		padding: 0;
-		font-size: 0.8rem;
-	}
-	.cross-hits li {
-		padding: 2px 0;
-	}
-	.cross-hits button.on {
-		font-weight: 700;
-	}
-	.cross-hits button.on::before {
-		content: '● ';
-		color: #e0574a;
-	}
-	td.pin-where {
-		max-width: 9em;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.fit-says strong {
-		color: #e0574a;
-	}
-	/* the sheet's scale bar and north arrow */
-	.sheet-marks {
-		margin: 8px 0;
-		padding: 6px 8px;
-		border: 1px solid var(--line);
-		border-radius: 4px;
-	}
-	.mark-row {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		flex-wrap: wrap;
-		min-height: 30px;
-	}
-	.mark-row strong {
-		font-size: 0.85rem;
-		margin-right: auto;
-	}
-	.scale-len {
-		width: 6em;
-	}
-	.sw.cut {
-		width: 12px;
-		height: 10px;
-		border: 2px dashed #5fd0e8;
-	}
-	.cut-shape {
-		margin: 4px 0;
-	}
-	.crop-form {
-		margin: 6px 0;
-		display: grid;
-		gap: 4px;
-	}
-	.crop-form label[for] {
-		font-size: 0.8rem;
-		font-weight: 600;
-		color: var(--ink-2);
-	}
-	.crop-form .row {
-		gap: 4px;
-		align-items: center;
-		flex-wrap: nowrap;
-	}
-	.crop-form input#cropname {
-		flex: 1;
-		min-width: 0;
-	}
-	.mask-list {
-		list-style: none;
-		margin: 4px 0;
-		padding: 0;
-	}
-	.mask-list li {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		justify-content: space-between;
-	}
-	/* the order of what's drawn */
-	.layers {
-		margin-top: 8px;
-		border-top: 1px solid var(--line);
-		padding-top: 6px;
-	}
-	.layers-head {
-		font-size: 0.75rem;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--ink-2);
-		margin-bottom: 4px;
-	}
-	.layer-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		max-height: 16em;
-		overflow-y: auto;
-	}
-	.layer-list li {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		padding: 2px 2px;
-		border-radius: 3px;
-		font-size: 0.8rem;
-		cursor: grab;
-	}
-	.layer-list li.open {
-		background: rgba(242, 193, 78, 0.15);
-	}
-	.layer-list li.dragging {
-		opacity: 0.4;
-	}
-	.grip {
-		color: var(--ink-2);
-		width: 1em;
-	}
-	.eye-btn {
-		padding: 2px 4px;
-	}
-	.layer-name {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.sheets li.sub .sheet-name {
-		padding-left: 0.6em;
-	}
-	/* the book's sheets */
-	.book {
-		margin: 10px 0;
-		border-top: 1px solid var(--line);
-		padding-top: 8px;
-	}
-	.book summary {
-		cursor: pointer;
-		color: var(--ink-2);
-		font-weight: 600;
-	}
-	.book[open] summary {
-		margin-bottom: 8px;
-	}
-	.book > button,
-	.book > label {
-		margin: 4px 0;
-	}
-	.sheets {
-		list-style: none;
-		margin: 0 0 6px;
-		padding: 0;
-		max-height: 14em;
-		overflow-y: auto;
-		font-size: 0.82rem;
-	}
-	.sheets li {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 2px 4px;
-		border-radius: 3px;
-	}
-	.sheets li.current {
-		background: rgba(242, 193, 78, 0.15);
-	}
-	.sheet-no {
-		width: 1.6em;
-		text-align: right;
-		color: var(--ink-2);
-		font: 600 0.75rem var(--mono);
-	}
-	.sheet-name {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		text-align: left;
-	}
-	.sheet-state {
-		font-size: 0.75rem;
-		color: var(--ink-2);
-	}
-	.sheet-state.done {
-		color: #6fbf73;
 	}
 	.stage {
 		position: relative;
@@ -3916,43 +2501,6 @@
 	}
 	.scanpane {
 		border-right: 2px solid var(--amber);
-	}
-	.next {
-		margin: 6px 0;
-		padding: 6px 8px;
-		border-radius: 4px;
-		background: rgba(224, 87, 74, 0.12);
-		border: 1px solid rgba(224, 87, 74, 0.4);
-	}
-	table.pins {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 0.8rem;
-		margin: 6px 0;
-	}
-	table.pins th,
-	table.pins td {
-		padding: 2px 4px;
-		text-align: left;
-		border-bottom: 1px solid var(--line);
-	}
-	table.pins td.bad {
-		color: #e0574a;
-		font-weight: 600;
-	}
-	.pin-no {
-		display: inline-grid;
-		place-items: center;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		background: #e0574a;
-		color: #fff;
-		font: 700 0.65rem/1 var(--mono);
-	}
-	button.x {
-		padding: 0 6px;
-		font-size: 0.75rem;
 	}
 	.map,
 	.top {
@@ -3974,6 +2522,11 @@
 		background: var(--amber);
 		cursor: ew-resize;
 		z-index: 3;
+		touch-action: none;
+	}
+	.swipe:focus-visible {
+		outline: 2px solid #fff;
+		outline-offset: 2px;
 	}
 	.swipe span {
 		position: absolute;
@@ -4001,24 +2554,6 @@
 		font-weight: 600;
 		z-index: 3;
 	}
-	.filebtn {
-		position: relative;
-		overflow: hidden;
-	}
-	.filebtn input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		cursor: pointer;
-	}
-	button.link {
-		background: none;
-		border: 0;
-		padding: 0;
-		color: var(--rust-2);
-		font: inherit;
-		cursor: pointer;
-	}
 	.dock {
 		position: absolute;
 		left: 0;
@@ -4026,192 +2561,30 @@
 		bottom: 0;
 		z-index: 4;
 	}
-	:global(.handle) {
-		cursor: grab;
-		box-shadow: 0 0 0 2px #17130f;
-	}
-	:global(.handle.corner) {
-		width: 16px;
-		height: 16px;
-		background: #f2c14e;
-		border-radius: 3px;
-	}
-	:global(.handle.move) {
-		width: 22px;
-		height: 22px;
-		background: #8fb3c9;
-		border-radius: 50%;
-	}
-	:global(.handle.move.big) {
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		background: #5fd0c4;
-	}
-	:global(.handle.move.big)::after {
-		content: '✥';
-		color: #17130f;
-		font-size: 17px;
-		line-height: 1;
-	}
-	/* corners of a shape being redrawn */
-	:global(.handle.corner-pt) {
-		width: 12px;
-		height: 12px;
-		background: #f2c14e;
-		border-radius: 50%;
-	}
-	:global(.handle.corner-pt.picked) {
-		background: #e0574a;
-		box-shadow:
-			0 0 0 2px #17130f,
-			0 0 0 5px #e0574a88;
-	}
-	:global(.handle.pin) {
-		width: 22px;
-		height: 22px;
-		display: grid;
-		place-items: center;
-		background: #e0574a;
-		color: #fff;
-		border-radius: 50%;
-		font: 700 0.7rem/1 var(--mono, monospace);
-		box-shadow:
-			0 0 0 2px #17130f,
-			0 0 0 4px rgba(255, 255, 255, 0.85);
-	}
-	:global(.handle.pin.half) {
-		opacity: 0.75;
-	}
-	/* one pin: turn the sheet about it */
-	:global(.handle.turn) {
-		width: 26px;
-		height: 26px;
-		display: grid;
-		place-items: center;
-		background: #f0a030;
-		color: #17130f;
-		border-radius: 50%;
-		font: 700 16px/1 var(--sans, sans-serif);
-	}
 	/* where the next pin tap goes */
 	.scanpane.await::after,
 	.mapwrap.await::after {
 		content: '';
 		position: absolute;
 		inset: 0;
-		box-shadow: inset 0 0 0 3px #e0574a;
+		box-shadow: inset 0 0 0 3px var(--wb-red);
 		pointer-events: none;
 		z-index: 2;
-	}
-	/* fingers need bigger handles */
-	@media (pointer: coarse) {
-		:global(.handle.corner) {
-			width: 30px;
-			height: 30px;
-			border-radius: 5px;
-		}
-		:global(.handle.move) {
-			width: 36px;
-			height: 36px;
-		}
-		:global(.handle.move.big) {
-			width: 42px;
-			height: 42px;
-		}
-		:global(.handle.corner-pt) {
-			width: 22px;
-			height: 22px;
-		}
-		:global(.handle.pin) {
-			width: 32px;
-			height: 32px;
-			font-size: 0.8rem;
-		}
 	}
 	.map-tl {
 		position: absolute;
 		top: 10px;
 		left: 10px;
+		right: 60px; /* clear of the zoom buttons */
 		z-index: 3;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-	}
-	.map-tl {
-		flex-wrap: wrap;
-		right: 60px; /* clear of the zoom buttons */
 		pointer-events: none;
 	}
-	.map-tl > * {
+	.map-tl > :global(*) {
 		pointer-events: auto;
-	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 5px 11px;
-		font-size: 0.8rem;
-		background: rgba(20, 17, 15, 0.9);
-		border: 1px solid var(--line-2);
-		border-radius: 999px;
-		color: var(--ink);
-		cursor: pointer;
-		list-style: none;
-	}
-	.chip::-webkit-details-marker {
-		display: none;
-	}
-	.chip.off {
-		color: var(--muted);
-		border-style: dashed;
-	}
-	.eye {
-		flex: none;
-	}
-	/* the panel hangs from the chip row's left edge (the map's), so it stays on screen on a phone */
-	.viewmenu {
-		position: static;
-	}
-	.viewmenu[open] > .chip {
-		border-color: var(--ink-2);
-	}
-	.viewpanel {
-		position: absolute;
-		top: calc(100% + 6px);
-		left: 0;
-		z-index: 6;
-		width: min(270px, calc(100vw - 40px));
-		display: grid;
-		gap: 6px;
-		padding: 10px 12px;
-		background: var(--bg-2);
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius);
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-		font-size: 0.85rem;
-	}
-	.viewpanel .hint {
-		margin: -2px 0 4px 22px;
-	}
-	.legend-row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 2px 10px;
-	}
-	.viewpanel .field,
-	.viewpanel .seg {
-		margin: 0 0 0 22px;
-	}
-	.geo {
-		display: grid;
-		gap: 6px;
-		margin: 6px 0;
-	}
-	.geo textarea {
-		font-family: var(--mono);
-		font-size: 0.78rem;
 	}
 	.scan-card {
 		display: grid;
@@ -4251,43 +2624,18 @@
 		padding: 10px 0 4px;
 		border-top: 1px solid var(--line);
 	}
-	.aligning h3 {
+	.panel .aligning h3 {
 		margin-top: 0;
 	}
-	.align-file,
-	.fold {
-		margin: 10px 0;
-		border-top: 1px solid var(--line);
-		padding-top: 8px;
-	}
-	.align-file summary,
-	.fold summary {
-		cursor: pointer;
-		color: var(--ink-2);
-		font-weight: 600;
-	}
-	.align-file[open] summary,
-	.fold[open] summary {
-		margin-bottom: 8px;
+	.panel h3 label {
+		font: inherit;
+		color: inherit;
+		margin: 0;
 	}
 	.start-tracing {
 		width: 100%;
 		justify-content: center;
 		margin-top: 6px;
-	}
-	.draw-status {
-		align-items: center;
-		gap: 6px;
-		margin: 4px 0 10px;
-	}
-	.draw-status .spacer {
-		flex: 1;
-	}
-	.select-btn.on,
-	.small-btn.on {
-		background: #f2c14e;
-		border-color: #f2c14e;
-		color: #17130f;
 	}
 	.select-lasso {
 		position: absolute;
@@ -4303,17 +2651,6 @@
 		stroke-width: 2;
 		stroke-dasharray: 5 3;
 	}
-	.bulk-source {
-		display: grid;
-		grid-template-columns: auto 1fr 9rem;
-		gap: 6px;
-		align-items: center;
-		margin: 6px 0;
-	}
-	.bulk-source .lbl {
-		font-size: 0.8rem;
-		color: var(--muted);
-	}
 	.select-box {
 		position: absolute;
 		z-index: 4;
@@ -4327,183 +2664,12 @@
 		margin-bottom: 12px;
 		border-color: #f2c14e;
 	}
-	.sel-count {
-		font-size: 0.95rem;
-	}
-	.small-btn {
-		padding: 3px 10px;
-		font-size: 0.78rem;
-	}
-	.sel-list summary {
-		cursor: pointer;
-		color: var(--ink-2);
-	}
-	.sel-list ul,
-	.skipped {
-		margin: 6px 0 0;
-		padding-left: 0;
-		list-style: none;
-		max-height: 160px;
-		overflow-y: auto;
-	}
-	.sel-list li,
-	.skipped li {
-		display: flex;
-		gap: 6px;
-		align-items: baseline;
-		padding: 2px 0;
-	}
-	.sel-list li button {
-		margin-left: auto;
-	}
-	.bulk {
-		display: grid;
-		gap: 6px;
-	}
-	.adjust {
-		gap: 6px;
-		margin: 4px 0 8px;
-		flex-wrap: wrap;
-	}
-	.move-box {
-		display: grid;
-		gap: 6px;
-		padding: 8px 10px;
-		border: 1px solid #5fd0c4;
-		border-radius: var(--radius);
-	}
-	.move-box .hint {
-		margin: 0;
-	}
-	.move-sum {
-		margin-left: auto;
-		font-variant-numeric: tabular-nums;
-	}
-	.nudges {
-		gap: 4px;
-		flex-wrap: wrap;
-	}
-	.move-box .check {
-		display: flex;
-		gap: 6px;
-		align-items: center;
-		margin: 0;
-		color: var(--ink-2);
-	}
-	.redraw-box {
-		border-color: #f2c14e;
-	}
-	.redraw-box h3 {
-		margin: 0;
-	}
-	/* a choice within "Gone by", not another mode */
-	.gone-kind {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px 6px;
-		margin: 0 0 0 4px;
-		padding-left: 8px;
-		border-left: 2px solid var(--amber);
-	}
-	.gone-kind .why {
-		flex-basis: 100%;
-		font-size: 0.72rem;
-		color: var(--muted);
-	}
-	.gone-kind button {
-		padding: 3px 10px;
-		font-size: 0.75rem;
-		border-radius: 999px;
-	}
-	.gone-kind button.on {
-		background: var(--amber);
-		border-color: var(--amber);
-		color: #17130f;
-	}
-	/* four of them: two by two */
-	.bulk-mode {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		margin: 0;
-	}
-	.bulk-mode button {
-		font-size: 0.75rem;
-		text-transform: none;
-	}
-	.bulk-fields {
-		display: grid;
-		grid-template-columns: 1fr 1.4fr;
-		gap: 8px;
-	}
-	.bulk label {
-		display: grid;
-		gap: 2px;
-		margin: 0;
-		font-size: 0.78rem;
-		color: var(--muted);
-	}
 	.selectbar {
 		/* of the screen: a percentage would be of its own (content-sized) row */
 		max-height: 48vh;
 		max-height: 48dvh;
 		overflow-y: auto;
 		border-top-color: #f2c14e;
-	}
-	.alignbar {
-		display: grid;
-		gap: 6px;
-		padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-		background: var(--bg-2);
-		border-top: 2px solid var(--amber);
-		font-size: 0.85rem;
-	}
-	.alignbar .seg {
-		margin: 0;
-		flex: 1;
-	}
-	.bar-row {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-	.bar-row .spacer {
-		flex: 1;
-	}
-	.bar-tip,
-	.bar-next {
-		margin: 0;
-		color: var(--ink-2);
-	}
-	.bar-next {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		color: var(--ink);
-	}
-	.bar-op {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		margin: 0;
-		color: var(--ink-2);
-	}
-	.bar-op input {
-		flex: 1;
-	}
-	.bar-nudges {
-		display: grid;
-		grid-template-columns: repeat(6, 1fr);
-		gap: 4px;
-	}
-	.bar-nudges button {
-		justify-content: center;
-		padding: 8px 0;
-		font-size: 0.78rem;
-	}
-	.alignbar .more {
-		justify-self: start;
-		font-size: 0.8rem;
 	}
 	@media (max-width: 800px) {
 		.wb {
@@ -4524,21 +2690,25 @@
 		.wb.collapsed .tabs {
 			margin-bottom: 0;
 		}
+		.panel {
+			border-right: 0;
+			border-bottom: 1px solid var(--line);
+		}
 		.panel-toggle {
 			flex: 0 0 auto !important;
 			padding: 6px 10px !important;
 		}
+		.tabs button {
+			min-height: 40px;
+		}
 		/* full-screen aligning: the scan/map above, the control bar below */
 		.wb.focus {
-			grid-template-rows: 1fr auto;
+			grid-template-rows: minmax(0, 1fr) auto;
 		}
 		.wb.focus .panel,
 		.wb.focus .dock,
 		.wb.focus .banner {
 			display: none;
-		}
-		.wb.focus {
-			grid-template-rows: minmax(0, 1fr) auto;
 		}
 		.banner {
 			top: 42px;

@@ -1,0 +1,348 @@
+/*
+ * What the workbench's panels share: segmented buttons, swatches, small buttons, the marks on a sheet,
+ * the phone bars, and the handles drawn on the map. Everything is under .wb, so it only ever applies
+ * on the workbench; each panel's own look stays in its component.
+ */
+.wb {
+	--wb-red: #e0574a;
+}
+.wb .panel h3 {
+	margin: 8px 0 4px;
+	font-size: 1rem;
+}
+.wb .seg {
+	display: flex;
+	gap: 2px;
+	margin-bottom: 10px;
+}
+.wb .seg button {
+	flex: 1;
+	justify-content: center;
+	padding: 6px 4px;
+	font-size: 0.8rem;
+	/* polygon / line / point */
+	text-transform: capitalize;
+}
+.wb .seg button.on {
+	background: var(--rust);
+	border-color: var(--rust);
+	color: #fff;
+}
+.wb .nudges {
+	margin-bottom: 10px;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+.wb .nudges button {
+	padding: 4px 8px;
+	font-size: 0.78rem;
+}
+.wb .check {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	margin: 0;
+	color: var(--ink);
+}
+.wb kbd {
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	padding: 0 4px;
+	border: 1px solid var(--line-2);
+	border-radius: 3px;
+}
+
+/* swatches: what the colours on the map and the scan mean */
+.wb .sw {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	vertical-align: middle;
+}
+.wb .sw.corner {
+	background: #f2c14e;
+	border-radius: 2px;
+}
+.wb .sw.move {
+	background: #8fb3c9;
+	border-radius: 50%;
+}
+.wb .sw.grip {
+	width: auto;
+	height: auto;
+	padding: 0 3px;
+	background: #5fd0c4;
+	border-radius: 50%;
+	color: #17130f;
+	font-size: 0.75rem;
+	line-height: 1.3;
+}
+.wb .sw.pin {
+	background: var(--wb-red);
+	border-radius: 50%;
+}
+.wb .sw.scale {
+	height: 4px;
+	width: 14px;
+	background: #f0a030;
+}
+.wb .sw.north {
+	height: 4px;
+	width: 14px;
+	background: #5fd0e8;
+}
+.wb .sw.turn {
+	width: auto;
+	height: auto;
+	padding: 0 4px;
+	background: #f0a030;
+	border-radius: 50%;
+	color: #17130f;
+	font-size: 0.75rem;
+	line-height: 1.3;
+}
+.wb .sw.cut {
+	width: 12px;
+	height: 10px;
+	border: 2px dashed #5fd0e8;
+}
+
+/* the sheet's scale bar, north arrow and sub-maps */
+.wb .sheet-marks {
+	margin: 8px 0;
+	padding: 6px 8px;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+}
+.wb .mark-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	min-height: 30px;
+}
+.wb .mark-row strong {
+	font-size: 0.85rem;
+	margin-right: auto;
+}
+.wb .pin-no {
+	display: inline-grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--wb-red);
+	color: #fff;
+	font: 700 0.65rem/1 var(--mono);
+}
+
+/* buttons */
+.wb button.x {
+	padding: 0 6px;
+	font-size: 0.75rem;
+}
+.wb button.link {
+	background: none;
+	border: 0;
+	padding: 0;
+	color: var(--rust-2);
+	font: inherit;
+	cursor: pointer;
+}
+.wb .small-btn {
+	padding: 3px 10px;
+	font-size: 0.78rem;
+}
+.wb .select-btn.on,
+.wb .small-btn.on {
+	background: #f2c14e;
+	border-color: #f2c14e;
+	color: #17130f;
+}
+.wb .filebtn {
+	position: relative;
+	overflow: hidden;
+}
+.wb .filebtn input {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+/* a file input inside a label: show where focus is */
+.wb .filebtn:focus-within {
+	outline: 2px solid var(--rust);
+	outline-offset: 2px;
+}
+
+/* folding sections of the panel */
+.wb .align-file,
+.wb .fold {
+	margin: 10px 0;
+	border-top: 1px solid var(--line);
+	padding-top: 8px;
+}
+.wb .align-file summary,
+.wb .fold summary {
+	cursor: pointer;
+	color: var(--ink-2);
+	font-weight: 600;
+}
+.wb .align-file[open] summary,
+.wb .fold[open] summary {
+	margin-bottom: 8px;
+}
+
+/* chips on the map */
+.wb .chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 11px;
+	font-size: 0.8rem;
+	background: rgba(20, 17, 15, 0.9);
+	border: 1px solid var(--line-2);
+	border-radius: 999px;
+	color: var(--ink);
+	cursor: pointer;
+	list-style: none;
+}
+.wb .chip::-webkit-details-marker {
+	display: none;
+}
+.wb .chip.off {
+	color: var(--muted);
+	border-style: dashed;
+}
+
+/* the phones' bars under the map (aligning, selecting) */
+.wb .alignbar {
+	display: grid;
+	gap: 6px;
+	padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+	background: var(--bg-2);
+	border-top: 2px solid var(--amber);
+	font-size: 0.85rem;
+}
+.wb .bar-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.wb .bar-row .spacer {
+	flex: 1;
+}
+.wb .bar-nudges {
+	display: grid;
+	grid-template-columns: repeat(6, 1fr);
+	gap: 4px;
+}
+.wb .bar-nudges button {
+	justify-content: center;
+	padding: 8px 0;
+	font-size: 0.78rem;
+	/* a finger's width */
+	min-height: 40px;
+}
+
+/* handles drawn on the map (MapLibre markers) */
+.wb .handle {
+	cursor: grab;
+	box-shadow: 0 0 0 2px #17130f;
+}
+.wb .handle.corner {
+	width: 16px;
+	height: 16px;
+	background: #f2c14e;
+	border-radius: 3px;
+}
+.wb .handle.move {
+	width: 22px;
+	height: 22px;
+	background: #8fb3c9;
+	border-radius: 50%;
+}
+.wb .handle.move.big {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	background: #5fd0c4;
+}
+.wb .handle.move.big::after {
+	content: '✥';
+	color: #17130f;
+	font-size: 17px;
+	line-height: 1;
+}
+/* corners of a shape being redrawn */
+.wb .handle.corner-pt {
+	width: 12px;
+	height: 12px;
+	background: #f2c14e;
+	border-radius: 50%;
+}
+.wb .handle.corner-pt.picked {
+	background: var(--wb-red);
+	box-shadow:
+		0 0 0 2px #17130f,
+		0 0 0 5px #e0574a88;
+}
+.wb .handle.pin {
+	width: 22px;
+	height: 22px;
+	display: grid;
+	place-items: center;
+	background: var(--wb-red);
+	color: #fff;
+	border-radius: 50%;
+	font: 700 0.7rem/1 var(--mono, monospace);
+	box-shadow:
+		0 0 0 2px #17130f,
+		0 0 0 4px rgba(255, 255, 255, 0.85);
+}
+.wb .handle.pin.half {
+	opacity: 0.75;
+}
+/* one pin: turn the sheet about it */
+.wb .handle.turn {
+	width: 26px;
+	height: 26px;
+	display: grid;
+	place-items: center;
+	background: #f0a030;
+	color: #17130f;
+	border-radius: 50%;
+	font: 700 16px/1 var(--sans, sans-serif);
+}
+/* fingers need bigger handles */
+@media (pointer: coarse) {
+	.wb .handle.corner {
+		width: 30px;
+		height: 30px;
+		border-radius: 5px;
+	}
+	.wb .handle.move {
+		width: 36px;
+		height: 36px;
+	}
+	.wb .handle.move.big {
+		width: 42px;
+		height: 42px;
+	}
+	.wb .handle.corner-pt {
+		width: 22px;
+		height: 22px;
+	}
+	.wb .handle.pin {
+		width: 32px;
+		height: 32px;
+		font-size: 0.8rem;
+	}
+	.wb .small-btn,
+	.wb button.x {
+		min-height: 32px;
+		min-width: 32px;
+	}
+}
