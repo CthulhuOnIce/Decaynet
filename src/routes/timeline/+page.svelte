@@ -46,7 +46,7 @@
 					<li>
 						<span class="dot" style:background={r.color}></span>
 						<span class="date">{formatFuzzy(r.at, r.at_precision)}</span>
-						<span class="label" style:color={r.color}>{r.label}</span>
+						<span class="label" style:--c={r.color}>{r.label}</span>
 						<a href="/e/{r.slug}?y={r.at.slice(0, 4)}">{r.name}</a>
 						<a class="map muted small" href="/?y={r.at.slice(0, 4)}&sel={r.entity_id}" title="See it on the map">map ↗</a>
 						{#if r.description}<p class="desc">{r.description}</p>{/if}
@@ -119,6 +119,8 @@
 		min-width: 100px;
 	}
 	.label {
+		/* the event type's colour, lightened to stay readable */
+		color: color-mix(in srgb, var(--c, var(--muted)) 60%, var(--ink));
 		font-size: 0.8rem;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;

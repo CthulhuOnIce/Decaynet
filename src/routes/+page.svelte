@@ -278,9 +278,9 @@
 				</div>
 
 				<div class="group">
-					<div class="eyebrow">Only things tagged</div>
+					<label class="eyebrow" for="map-tag">Only things tagged</label>
 					<div onchange={(e) => (tag = (e.target as HTMLSelectElement).value)}>
-						<TagSelect tags={data.tags} by="slug" value={tag} placeholder="(anything)" name="tag" />
+						<TagSelect id="map-tag" tags={data.tags} by="slug" value={tag} placeholder="(anything)" name="tag" />
 					</div>
 					{#if tag}<p class="hint">Includes sub-traits, as of {year}. <a href="/tags/{tag}">Tag page →</a></p>{/if}
 				</div>

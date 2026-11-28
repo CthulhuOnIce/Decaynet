@@ -81,7 +81,7 @@
 
 	{#if data.error}<p class="notice error">{data.error}</p>{/if}
 
-	<table>
+	<div class="table-wrap"><table>
 		<thead><tr><th>Name</th><th>Kind</th><th>Dates</th><th>Today</th><th>Article</th></tr></thead>
 		<tbody>
 			{#each data.rows as r (r.id)}
@@ -102,7 +102,7 @@
 				<tr><td colspan="5" class="muted">Nothing matches.</td></tr>
 			{/each}
 		</tbody>
-	</table>
+	</table></div>
 
 	{#if data.pages > 1}
 		<div class="row pager">

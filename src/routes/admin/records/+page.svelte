@@ -770,7 +770,9 @@
 
 <!-- ======================================================== grid -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="grid-wrap" bind:this={gridEl} tabindex="0" onkeydown={gridKey} onpaste={gridPaste} role="grid" aria-label="Records" aria-rowcount={rows.length}>
+<!-- a spreadsheet with its own keys: the table inside keeps its native table semantics for screen readers -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="grid-wrap" bind:this={gridEl} tabindex="0" onkeydown={gridKey} onpaste={gridPaste} role="application" aria-roledescription="spreadsheet" aria-label="Records: {rows.length} rows (arrow keys move, Enter edits)">
 	<table>
 		<thead>
 			<tr>

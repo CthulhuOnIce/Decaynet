@@ -9,10 +9,12 @@
 	import Timeline from '$lib/components/Timeline.svelte';
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import TagChips from '$lib/components/TagChips.svelte';
+	import TableOfContents from '$lib/components/TableOfContents.svelte';
 	import { formatFuzzy, formatRange } from '$lib/time';
 	import { isImage, mediaSrc } from '$lib/media';
 	import { exportsFor } from '$lib/exports';
 	import type { RelationRow } from '$lib/types';
+	import type { TocItem } from '$lib/toc';
 
 	let { data, form } = $props();
 	const e = $derived(data.entity);
@@ -51,6 +53,18 @@
 		const vals = Object.entries(q ?? {}).filter(([, v]) => typeof v === 'string' || typeof v === 'number');
 		return vals.length ? vals.map(([k, v]) => `${k}: ${v}`).join(', ') : '';
 	};
+	// Contents: the article's headings, then the page's own sections (as shown below)
+	const toc = $derived.by((): TocItem[] => {
+		const items: TocItem[] = [...(data.toc ?? [])];
+		const section = (id: string, text: string) => items.push({ id, text, depth: 1 });
+		if (data.spaces.length || ['building', 'site'].includes(e.kind)) section('spaces', `Spaces & tenants in ${data.year}`);
+		section('timeline', 'Timeline');
+		if (groups.length) section('connections', 'Connections');
+		if (data.gallery.length) section('media', 'Media');
+		if (data.sources.length) section('sources', 'Sources');
+		// a short page doesn't need one
+		return items.length >= 4 || (data.toc ?? []).length >= 2 ? items : [];
+	});
 	const mainMedia = $derived(data.media ? mediaSrc(data.media.storage_path, data.media.external_url) : null);
 	// Carry the current position so "View on map" lands on it without waiting for a lookup
 	const mapHref = $derived.by(() => {
@@ -261,6 +275,8 @@
 
 			{#if e.summary}<p class="lede">{e.summary}</p>{/if}
 
+			<TableOfContents items={toc} />
+
 			{#if data.html}
 				<article class="prose">{@html data.html}</article>
 			{:else}
@@ -305,7 +321,7 @@
 			<Timeline rows={data.timeline} highlightYear={data.year} {sourceIndex} />
 
 			{#if groups.length}
-				<h2>Connections</h2>
+				<h2 id="connections">Connections</h2>
 				<div class="groups">
 					{#each groups as [label, rows] (label)}
 						<div class="group">
@@ -328,7 +344,7 @@
 			{/if}
 
 			{#if data.gallery.length}
-				<h2>Media</h2>
+				<h2 id="media">Media</h2>
 				<div class="gallery">
 					{#each data.gallery as g (g.id)}
 						{@const mi = Array.isArray(g.media_items) ? g.media_items[0] : g.media_items}
@@ -346,7 +362,7 @@
 			{/if}
 
 			{#if data.sources.length}
-				<h2>Sources</h2>
+				<h2 id="sources">Sources</h2>
 				<ol class="sources">
 					{#each data.sources as s, i (s.id)}
 						<li id="source-{i + 1}">

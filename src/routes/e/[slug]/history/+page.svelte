@@ -57,7 +57,7 @@
 			{/if}
 
 			<h2>Fact changes</h2>
-			<table>
+			<div class="table-wrap"><table>
 				<thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
 				<tbody>
 					{#each data.changes as c (c.id)}
@@ -78,7 +78,7 @@
 						<tr><td colspan="3" class="muted">No changes recorded.</td></tr>
 					{/each}
 				</tbody>
-			</table>
+			</table></div>
 		</div>
 
 		<aside class="card">

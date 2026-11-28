@@ -13,7 +13,7 @@
 	--amber: #e0a23a;
 	--moss: #7fae6a;
 	--sky: #8fb3c9;
-	--danger: #e0552b;
+	--danger: #ec6a42;
 	--radius: 6px;
 	--header-h: 52px;
 	--serif: 'Fraunces', Georgia, 'Times New Roman', serif;
@@ -306,15 +306,21 @@ th {
 	font-weight: 500;
 	padding: 2px 8px;
 	border-radius: 999px;
-	border: 1px solid currentColor;
+	/* --c is the vocabulary's colour: the dot and border show it as is; the words are lightened so
+	   they stay readable (4.5:1) on the dark background, whatever colour an admin picked */
+	--c: currentColor;
+	border: 1px solid var(--c);
 	white-space: nowrap;
 	line-height: 1.5;
+}
+.badge[style*='--c'] {
+	color: color-mix(in srgb, var(--c) 60%, var(--ink));
 }
 .badge .dot {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: currentColor;
+	background: var(--c);
 }
 .date {
 	font-family: var(--mono);
@@ -383,4 +389,76 @@ th {
 }
 .maplibregl-popup-tip {
 	display: none;
+}
+
+/* ------------------------------------------------------------------ accessibility */
+/* for screen readers only: there to be read, not seen */
+.sr-only {
+	position: absolute !important;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+/* where keyboard focus is, on anything that takes it */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
+input[type='range']:focus-visible {
+	outline: 2px solid var(--amber);
+	outline-offset: 2px;
+}
+/* a heading linked to (a table of contents, a footnote) isn't hidden under the sticky header */
+:target,
+h1[id],
+h2[id],
+h3[id],
+h4[id],
+li[id] {
+	scroll-margin-top: calc(var(--header-h) + 14px);
+}
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+/* a table wider than the screen scrolls inside its own box, not the whole page */
+.table-wrap {
+	max-width: 100%;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+/* links inside running text are underlined, not told apart by colour alone */
+p a:not(.btn),
+li > a:not(.btn):only-child:not([class]),
+.prose a,
+.hint a,
+.notice a,
+.site-footer a {
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+	text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.eyebrow a {
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }

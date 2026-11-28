@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { entityBySlug, requirePermission } from '$lib/server/db';
 import { dbMessage } from '$lib/server/forms';
-import { renderArticle } from '$lib/server/markdown';
+import { renderArticleWithToc } from '$lib/server/markdown';
 import { extractCitations } from '$lib/sources';
 import { yearToDate } from '$lib/time';
 import type { EntitySnapshot, EntityTag, RelationRow, SourceRow, Space, TimelineRow } from '$lib/types';
@@ -52,14 +52,14 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 	const sourceIds = [
 		...new Set([...tl.map((r) => r.source_id), ...rels.map((r) => r.source_id), mediaItem.data?.source_id, ...extractCitations(body)].filter(Boolean))
 	] as string[];
-	const [{ data: gallery }, { sources, html }] = await Promise.all([
+	const [{ data: gallery }, { sources, html, toc }] = await Promise.all([
 		mediaIds.length
 			? sb.from('entities').select('id, slug, name, exists_from, exists_from_precision, media_items(*)').in('id', mediaIds).order('exists_from', { nullsFirst: false })
 			: Promise.resolve({ data: [] }),
 		(async () => {
 			const { data: sources } = sourceIds.length ? await sb.from('sources').select('*').in('id', sourceIds).order('title') : { data: [] };
 			const footnote = Object.fromEntries((sources ?? []).map((s, i) => [s.id as string, i + 1]));
-			return { sources, html: body ? await renderArticle(sb, body, footnote) : '' };
+			return { sources, ...(body ? await renderArticleWithToc(sb, body, footnote) : { html: '', toc: [] }) };
 		})()
 	]);
 
@@ -80,6 +80,7 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		year,
 		article: article.data,
 		html,
+		toc,
 		snapshot: snapshot.data as EntitySnapshot,
 		timeline: tl,
 		relations: rels,

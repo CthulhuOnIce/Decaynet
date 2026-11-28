@@ -35,7 +35,7 @@
 	</nav>
 
 	<h2>Article status{#if kindLabel}<span class="muted">&nbsp;· {kindLabel.plural}</span>{/if}</h2>
-	<div class="bar" role="img" aria-label="Article status distribution">
+	<div class="bar" role="group" aria-label="Article status distribution">
 		{#each data.vocab.articleStatuses as s (s.id)}
 			{#if data.statusCounts[s.id]}
 				<a
@@ -43,6 +43,7 @@
 					style:flex={data.statusCounts[s.id]}
 					style:background={s.color}
 					title="{s.label}: {data.statusCounts[s.id]}"
+					aria-label="{s.label}: {data.statusCounts[s.id]} pages"
 				></a>
 			{/if}
 		{/each}
@@ -80,7 +81,7 @@
 		{#if kindLabel}<span class="muted">· {kindLabel.plural}</span>{/if}
 		{#if data.issue || data.status}<a class="small" href={href({})}>clear</a>{/if}
 	</h2>
-	<table>
+	<div class="table-wrap"><table>
 		<thead><tr><th>Page</th><th>Kind</th><th>Article</th><th>Facts (cited)</th><th>Issues</th></tr></thead>
 		<tbody>
 			{#each data.rows as r (r.id)}
@@ -96,7 +97,7 @@
 				</tr>
 			{/each}
 		</tbody>
-	</table>
+	</table></div>
 </div>
 
 <style>

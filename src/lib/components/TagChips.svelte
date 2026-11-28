@@ -61,6 +61,7 @@
 	.when {
 		font-family: var(--mono);
 		font-size: 0.68rem;
-		color: var(--muted);
+		color: var(--ink-2);
+		opacity: 0.85;
 	}
 </style>

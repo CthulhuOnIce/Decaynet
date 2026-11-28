@@ -21,7 +21,7 @@
 	<button>Filter</button>
 </form>
 
-<table>
+<div class="table-wrap"><table>
 	<thead><tr><th>User</th><th>Role</th><th>Status</th><th>Joined</th></tr></thead>
 	<tbody>
 		{#each data.users as u (u.id)}
@@ -56,7 +56,7 @@
 			</tr>
 		{/each}
 	</tbody>
-</table>
+</table></div>
 
 <style>
 	.filters {

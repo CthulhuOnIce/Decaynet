@@ -2,6 +2,7 @@ import { Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked'
 import sanitizeHtml from 'sanitize-html';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { extractCitations } from '$lib/sources';
+import { headingIds, normaliseDepths, type TocItem } from '$lib/toc';
 
 const WIKI_LINK = /\[\[([a-z0-9]+(?:-[a-z0-9]+)*)(?:\|([^\]]+))?\]\]/g;
 
@@ -29,7 +30,11 @@ export interface CiteContext {
 	title: Record<string, string>;
 }
 
-function makeRenderer(existing: Set<string>, cites: CiteContext = { number: {}, title: {} }) {
+/** Headings are given ids (and listed, for the page's table of contents) down to this depth. */
+const TOC_DEPTH = 3;
+
+function makeRenderer(existing: Set<string>, cites: CiteContext = { number: {}, title: {} }, toc: TocItem[] = []) {
+	const idFor = headingIds();
 	// [cite:<source id>] or [cite:<source id>|p. 42] → a footnote reference like [3]
 	const cite: TokenizerAndRendererExtension = {
 		name: 'cite',
@@ -68,7 +73,30 @@ function makeRenderer(existing: Set<string>, cites: CiteContext = { number: {}, 
 			return `<a class="wikilink${missing ? ' redlink' : ''}" href="${href}">${escapeHtml(t.label)}</a>`;
 		}
 	};
-	return new Marked({ gfm: true, breaks: false, extensions: [wikiLink, cite] });
+	return new Marked({
+		gfm: true,
+		breaks: false,
+		extensions: [wikiLink, cite],
+		renderer: {
+			// every heading gets an id to link to; the top ones are listed in the table of contents
+			heading({ tokens, depth }) {
+				const inner = this.parser.parseInline(tokens);
+				// the heading's words, without links, footnote numbers or tags
+				const text = inner
+					.replace(/<sup class="cite[^>]*>.*?<\/sup>/g, '')
+					.replace(/<[^>]+>/g, '')
+					.replace(/&amp;/g, '&')
+					.replace(/&lt;/g, '<')
+					.replace(/&gt;/g, '>')
+					.replace(/&quot;/g, '"')
+					.replace(/&#39;/g, "'")
+					.trim();
+				const id = idFor(text);
+				if (depth <= TOC_DEPTH && text) toc.push({ id, text, depth });
+				return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
+			}
+		}
+	});
 }
 
 const SANITIZE: sanitizeHtml.IOptions = {
@@ -88,6 +116,15 @@ const SANITIZE: sanitizeHtml.IOptions = {
  * given, otherwise in order of first appearance (editor preview).
  */
 export async function renderArticle(supabase: SupabaseClient, md: string, numbering?: Record<string, number>): Promise<string> {
+	return (await renderArticleWithToc(supabase, md, numbering)).html;
+}
+
+/** renderArticle, and the article's headings (for a table of contents). */
+export async function renderArticleWithToc(
+	supabase: SupabaseClient,
+	md: string,
+	numbering?: Record<string, number>
+): Promise<{ html: string; toc: TocItem[] }> {
 	const slugs = extractWikiLinks(md);
 	const citeIds = extractCitations(md);
 	const [pages, cited] = await Promise.all([
@@ -97,6 +134,7 @@ export async function renderArticle(supabase: SupabaseClient, md: string, number
 	const existing = new Set((pages.data ?? []).map((r) => r.slug as string));
 	const title = Object.fromEntries(((cited.data ?? []) as { id: string; title: string }[]).map((s) => [s.id, s.title]));
 	const number = numbering ?? Object.fromEntries(citeIds.filter((id) => title[id]).map((id, i) => [id, i + 1]));
-	const html = await makeRenderer(existing, { number, title }).parse(md);
-	return sanitizeHtml(html, SANITIZE);
+	const toc: TocItem[] = [];
+	const html = await makeRenderer(existing, { number, title }, toc).parse(md);
+	return { html: sanitizeHtml(html, SANITIZE), toc: normaliseDepths(toc) };
 }

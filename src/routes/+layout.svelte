@@ -59,6 +59,7 @@
 {#if bare}
 	{@render children()}
 {:else}
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
 	<a class="brand" href="/" aria-label="Decaynet home">
 		<svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
@@ -68,7 +69,7 @@
 		<span>{data.settings.site_name}</span>
 	</a>
 
-	<button class="burger ghost" onclick={() => (navOpen = !navOpen)} aria-expanded={navOpen} aria-controls="main-nav" aria-label="Toggle menu">
+	<button class="burger ghost" onclick={() => (navOpen = !navOpen)} aria-expanded={navOpen} aria-controls="main-nav" aria-label={navOpen ? 'Close the menu' : 'Open the menu'}>
 		<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
 			{#if navOpen}<path d="M5 5l14 14M19 5L5 19" />{:else}<path d="M4 7h16M4 12h16M4 17h16" />{/if}
 		</svg>
@@ -123,8 +124,16 @@
 		{#if data.user}
 			{#if can('edit_content')}<a class="btn primary new" href="/new">+ New</a>{/if}
 			<div class="menu">
-				<button class="ghost who" onclick={() => ((menuOpen = !menuOpen), (toolsOpen = false))} aria-expanded={menuOpen} aria-haspopup="menu">
-					{data.profile?.display_name ?? data.user.email} ▾
+				<button
+					class="ghost who"
+					onclick={() => ((menuOpen = !menuOpen), (toolsOpen = false))}
+					aria-expanded={menuOpen}
+					aria-haspopup="menu"
+					aria-label="Account menu ({data.profile?.display_name ?? data.user.email})"
+				>
+					<span class="who-name">{data.profile?.display_name ?? data.user.email}</span>
+					<span class="who-initial" aria-hidden="true">{(data.profile?.display_name ?? data.user.email ?? '?').slice(0, 1).toUpperCase()}</span>
+					▾
 				</button>
 				{#if menuOpen}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -161,7 +170,7 @@
 	</div>
 {/if}
 
-<main class:full={fullBleed}>
+<main id="main" tabindex="-1" class:full={fullBleed}>
 	{@render children()}
 </main>
 
@@ -347,14 +356,75 @@
 	}
 	main.full {
 		height: calc(100vh - var(--header-h));
+		height: calc(100dvh - var(--header-h));
 		overflow: hidden;
 	}
+	main:focus {
+		outline: none;
+	}
+	/* keyboard users can jump past the header */
+	.skip-link {
+		position: absolute;
+		left: 8px;
+		top: -100px;
+		z-index: 100;
+		padding: 8px 14px;
+		background: var(--amber);
+		color: #17130f;
+		border-radius: var(--radius);
+		font-weight: 600;
+	}
+	.skip-link:focus {
+		top: 8px;
+	}
+	.who-initial {
+		display: none;
+	}
 	@media (max-width: 1180px) {
-		nav a:nth-child(n + 4):not(.tool) {
+		nav:not(.open) a:nth-child(n + 4):not(.tool) {
 			display: none;
 		}
-		.who {
+		/* the account menu stays: an initial instead of the whole name */
+		.who-name {
 			display: none;
+		}
+		.who-initial {
+			display: inline-grid;
+			place-items: center;
+			width: 26px;
+			height: 26px;
+			border-radius: 50%;
+			background: var(--panel-2);
+			border: 1px solid var(--line-2);
+			color: var(--ink);
+			font-weight: 600;
+		}
+		/* the links that don't fit are behind the menu button */
+		.site-header .burger {
+			display: block;
+		}
+		nav.open {
+			display: flex;
+			flex-direction: column;
+			gap: 0;
+			position: absolute;
+			top: 100%;
+			left: 0;
+			right: 0;
+			padding: 8px;
+			background: var(--bg, #14110f);
+			border-bottom: 1px solid var(--line);
+			max-height: calc(100vh - var(--header-h));
+			max-height: calc(100dvh - var(--header-h));
+			overflow-y: auto;
+		}
+		nav.open a,
+		nav.open a.tool.grouped,
+		nav.open a.mobile-only {
+			display: flex;
+			justify-content: space-between;
+			padding: 12px;
+			font-size: 1rem;
 		}
 	}
 	nav a.mobile-only {
@@ -380,9 +450,6 @@
 		.brand span {
 			display: none;
 		}
-		.burger {
-			display: block;
-		}
 		.search {
 			min-width: 0;
 			flex: 1 1 0;
@@ -399,29 +466,6 @@
 		}
 		.tools-menu {
 			display: none;
-		}
-		nav.open {
-			display: flex;
-			flex-direction: column;
-			gap: 0;
-			position: absolute;
-			top: 100%;
-			left: 0;
-			right: 0;
-			padding: 8px;
-			background: var(--bg, #14110f);
-			border-bottom: 1px solid var(--line);
-			max-height: calc(100vh - var(--header-h));
-			overflow-y: auto;
-		}
-		nav.open a,
-		nav.open a:nth-child(n + 4):not(.tool),
-		nav.open a.tool.grouped,
-		nav.open a.mobile-only {
-			display: flex;
-			justify-content: space-between;
-			padding: 12px;
-			font-size: 1rem;
 		}
 	}
 </style>

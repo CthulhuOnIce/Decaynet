@@ -27,7 +27,7 @@
 			{/if}
 		{/each}
 	</div>
-	<table class="list">
+	<div class="table-wrap"><table class="list">
 		<thead><tr><th>Page</th><th>Kind</th><th>To review</th><th></th></tr></thead>
 		<tbody>
 			{#each data.rows as r (r.entity_id)}
@@ -42,7 +42,7 @@
 				</tr>
 			{/each}
 		</tbody>
-	</table>
+	</table></div>
 {:else}
 	<div class="card"><strong>All tidy.</strong> <span class="muted">No page has a timeline fix waiting.</span></div>
 {/if}
