@@ -10,6 +10,7 @@
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import TagChips from '$lib/components/TagChips.svelte';
 	import TableOfContents from '$lib/components/TableOfContents.svelte';
+	import Banner from '$lib/components/Banner.svelte';
 	import { formatFuzzy, formatRange } from '$lib/time';
 	import { isImage, mediaSrc } from '$lib/media';
 	import { exportsFor } from '$lib/exports';
@@ -252,6 +253,11 @@
 
 	<div class="grid-2">
 		<div class="main">
+			{#if data.banners.length}
+				<div class="banners">
+					{#each data.banners as b (b.id)}<Banner banner={b} />{/each}
+				</div>
+			{/if}
 			{#if mainMedia}
 				<figure class="hero">
 					{#if data.media && isImage(data.media.media_type)}

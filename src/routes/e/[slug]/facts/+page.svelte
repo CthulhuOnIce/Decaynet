@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { untrack } from 'svelte';
+	import { can } from '$lib/perms';
 	import { page } from '$app/state';
 	import TemporalFields from '$lib/components/TemporalFields.svelte';
 	import { addressLabel } from '$lib/address';
@@ -8,11 +10,15 @@
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import Badge from '$lib/components/Badge.svelte';
 	import TagSelect from '$lib/components/TagSelect.svelte';
+	import Banner from '$lib/components/Banner.svelte';
+	import { BANNER_TONES, bannerLinksText } from '$lib/banners';
 	import { formatRange, toFuzzyInput } from '$lib/time';
 	import { areaProp, readAreas } from '$lib/geojson';
 	import { PRECISIONS, CONFIDENCES, type TemporalFact } from '$lib/types';
 
 	let { data, form } = $props();
+	// the banner to add: a template's id, or '' for one written for this page
+	let bannerPick = $state(untrack(() => data.bannerLibrary.find((t) => !data.banners.some((b) => b.row.template_id === t.id))?.id ?? ''));
 	const e = $derived(data.entity);
 	const kind = $derived(data.vocab.kinds.find((k) => k.id === e.kind));
 	const applies = (list: string[] | null) => !list || list.includes(e.kind);
@@ -73,6 +79,33 @@
 
 <svelte:head><title>Facts: {e.name} · {data.settings.site_name}</title></svelte:head>
 
+{#snippet bannerFields(key: string, b: { tone: string | null; icon: string | null; title: string | null; body: string | null; links_title: string | null; links: { label: string; href: string }[] | null } | null)}
+	<div class="fields">
+		<div>
+			<label for="bf-tone-{key}">Tone</label>
+			<select id="bf-tone-{key}" name="tone">
+				{#each BANNER_TONES as t (t.id)}<option value={t.id} selected={(b?.tone ?? 'notice') === t.id}>{t.label}</option>{/each}
+			</select>
+		</div>
+		<div><label for="bf-icon-{key}">Icon</label><input id="bf-icon-{key}" name="icon" value={b?.icon ?? ''} placeholder="⚠️" maxlength="8" /></div>
+		<div style="grid-column: span 2"><label for="bf-title-{key}">Title</label><input id="bf-title-{key}" name="title" value={b?.title ?? ''} placeholder="This building is closed to the public." /></div>
+	</div>
+	<div>
+		<label for="bf-body-{key}">Text</label>
+		<textarea id="bf-body-{key}" name="body" rows="3" placeholder="Markdown, with [[page links]].">{b?.body ?? ''}</textarea>
+	</div>
+	<details>
+		<summary class="small">Links beside it (optional)</summary>
+		<div class="fields">
+			<div><label for="bf-lt-{key}">Box heading</label><input id="bf-lt-{key}" name="links_title" value={b?.links_title ?? ''} placeholder="See also" /></div>
+			<div style="grid-column: span 2">
+				<label for="bf-links-{key}">Links, one a line: Label | page slug, /path or https://…</label>
+				<textarea id="bf-links-{key}" name="links" rows="2" placeholder="Demolition list | /tags/demolished">{bannerLinksText(b?.links)}</textarea>
+			</div>
+		</div>
+	</details>
+{/snippet}
+
 {#snippet status(section: string)}
 	{@const m = msg(section)}
 	{#if m?.error}<p class="notice error">{m.error}</p>{:else if m?.ok}<p class="notice ok">{('message' in m && m.message) || 'Saved.'}</p>{/if}
@@ -127,10 +160,89 @@
 	</p>
 
 	<nav class="toc row">
-		<a href="#identity">Identity</a><a href="#names">Names</a><a href="#states">Condition</a>
+		<a href="#banners">Banners</a><a href="#identity">Identity</a><a href="#names">Names</a><a href="#states">Condition</a>
 		<a href="#addresses">Addresses</a><a href="#attributes">Attributes</a><a href="#relations">Relations</a><a href="#tags">Tags</a>
 		<a href="#geometry">Location & shape</a>{#if isContainer}<a href="#spaces">Spaces</a>{/if}
 	</nav>
+
+	<!-- Banners --------------------------------------------------------- -->
+	<section id="banners" class="card">
+		<h2>Banners</h2>
+		<p class="hint">
+			Message boxes at the top of the page, like a wiki's “This page is a stub”. Use one from the
+			{#if data.bannerLibrary.length}library{:else}library (empty so far){/if}, with a note for this page, or write one just for it.
+			An article can also place one where it's written: <code>{'{{stub}}'}</code> or <code>{'{{unsourced|the 1950s}}'}</code> on a line of its own.
+		</p>
+		{@render status('banners')}
+		{#each data.banners as { row, shown }, i (row.id)}
+			<div class="banner-row">
+				<Banner banner={shown} />
+				<div class="row banner-tools">
+					{#if row.template_id}
+						<form method="post" action="?/updateBanner" use:enhance={() => ({ update }) => update({ reset: false })} class="row grow">
+							<input type="hidden" name="section" value="banners" />
+							<input type="hidden" name="id" value={row.id} />
+							<label class="sr-only" for="bn-{row.id}">Note for this page</label>
+							<input id="bn-{row.id}" name="note" value={row.note ?? ''} placeholder="Note for this page (optional)" />
+							<button>Save note</button>
+						</form>
+					{:else}
+						<details class="grow">
+							<summary class="small">Edit this page's banner</summary>
+							<form method="post" action="?/updateBanner" use:enhance={() => ({ update }) => update({ reset: false })} class="stack">
+								<input type="hidden" name="section" value="banners" />
+								<input type="hidden" name="id" value={row.id} />
+								<input type="hidden" name="custom" value="1" />
+								{@render bannerFields(row.id, row)}
+								<button>Save banner</button>
+							</form>
+						</details>
+					{/if}
+					<form method="post" action="?/moveBanner" use:enhance>
+						<input type="hidden" name="section" value="banners" />
+						<input type="hidden" name="id" value={row.id} />
+						<button name="dir" value="up" class="ghost" disabled={i === 0} aria-label="Move up">↑</button>
+						<button name="dir" value="down" class="ghost" disabled={i === data.banners.length - 1} aria-label="Move down">↓</button>
+					</form>
+					<form method="post" action="?/removeBanner" use:enhance>
+						<input type="hidden" name="section" value="banners" />
+						<input type="hidden" name="id" value={row.id} />
+						<button class="danger" title="Take this banner down">Take down</button>
+					</form>
+				</div>
+			</div>
+		{:else}
+			<p class="muted small">No banners on this page.</p>
+		{/each}
+		<form method="post" action="?/addBanner" use:enhance class="stack add-banner">
+			<input type="hidden" name="section" value="banners" />
+			<div class="fields">
+				<div>
+					<label for="bn-template">Banner</label>
+					<select id="bn-template" name="template_id" bind:value={bannerPick}>
+						{#each data.bannerLibrary as t (t.id)}
+							<option value={t.id} disabled={data.banners.some((b) => b.row.template_id === t.id)}>{t.icon ?? ''} {t.label}</option>
+						{/each}
+						<option value="">One for this page only…</option>
+					</select>
+				</div>
+				{#if bannerPick}
+					<div style="grid-column: span 2">
+						<label for="bn-note">Note for this page</label>
+						<input id="bn-note" name="note" placeholder="the 1950s · since the 2008 fire" />
+					</div>
+				{/if}
+			</div>
+			{#if bannerPick}
+				{@const t = data.bannerLibrary.find((x) => x.id === bannerPick)}
+				{#if t?.description}<p class="hint">{t.description}</p>{/if}
+			{:else}
+				{@render bannerFields('new', null)}
+			{/if}
+			<div><button>Add banner</button></div>
+		</form>
+		{#if can('moderate')}<p class="hint"><a href="/admin/banners">Edit the banner library →</a></p>{/if}
+	</section>
 
 	<!-- Identity -------------------------------------------------------- -->
 	<section id="identity" class="card">
@@ -617,5 +729,26 @@
 	.space-rows input.short {
 		min-width: 3.5rem;
 		width: 4.5rem;
+	}
+	.banner-row {
+		margin-bottom: 12px;
+	}
+	.banner-tools {
+		gap: 6px;
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	.banner-tools .grow {
+		flex: 1;
+		min-width: 220px;
+	}
+	.banner-tools form.grow input {
+		flex: 1;
+		min-width: 0;
+	}
+	.add-banner {
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 1px solid var(--line);
 	}
 </style>

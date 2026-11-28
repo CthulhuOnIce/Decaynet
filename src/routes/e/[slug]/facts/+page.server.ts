@@ -4,6 +4,8 @@ import { FormError, dbMessage, fuzzyPair, geometryFromForm, required, slugify, s
 import { discardSource, madeSource, resolveInlineSource, sourceOptions, type MadeSource } from '$lib/server/sources';
 import { areaProp, readAreas } from '$lib/geojson';
 import type { RelationRow, Space } from '$lib/types';
+import { isTone, parseBannerLinks } from '$lib/banners';
+import { bannerTemplates, pageBanners } from '$lib/server/banners';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 /** Component tables that share the temporal header and can be edited generically. */
@@ -18,7 +20,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const entity = await entityBySlug(sb, params.slug);
 	const id = entity.id;
 
-	const [names, states, attributes, addresses, relations, geoms, sources, event, media, entityTags, tags, spaces] = await Promise.all([
+	const [names, states, attributes, addresses, relations, geoms, sources, event, media, entityTags, tags, spaces, banners, bannerLibrary] = await Promise.all([
 		sb.from('entity_names').select('*').eq('entity_id', id).order('valid_from', { nullsFirst: true }),
 		sb.from('entity_states').select('*, lifecycle_statuses(label, color)').eq('entity_id', id).order('valid_from', { nullsFirst: true }),
 		sb.from('entity_attributes').select('*, attribute_keys(label, unit)').eq('entity_id', id).order('key'),
@@ -32,7 +34,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		loadTags(sb),
 		['building', 'site'].includes(entity.kind)
 			? sb.rpc('building_spaces', { p_building: id, p_at: null })
-			: Promise.resolve({ data: [] })
+			: Promise.resolve({ data: [] }),
+		pageBanners(sb, id, entity.name),
+		bannerTemplates(sb)
 	]);
 
 	return {
@@ -48,7 +52,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		media: media.data,
 		entityTags: entityTags.data ?? [],
 		spaces: (spaces.data ?? []) as Space[],
-		tags
+		tags,
+		banners: banners.rows.map((r, i) => ({ row: r, shown: banners.rendered[i] })),
+		bannerLibrary
 	};
 };
 
@@ -106,7 +112,68 @@ function parseQualifiers(s: string | null): Record<string, string | number> {
 	return out;
 }
 
+/** A page's own banner (or what it changes about a template's): the form's fields, checked. */
+function bannerFields(fd: FormData, custom: boolean) {
+	const tone = str(fd, 'tone');
+	if (tone && !isTone(tone)) throw new FormError('Pick one of the tones.');
+	const icon = str(fd, 'icon');
+	if (icon && [...icon].length > 4) throw new FormError('The icon is one emoji or symbol (up to 4 characters).');
+	const fields = {
+		tone: tone || null,
+		icon: icon || null,
+		title: str(fd, 'title'),
+		body: str(fd, 'body'),
+		links_title: str(fd, 'links_title'),
+		links: fd.has('links') ? parseBannerLinks(str(fd, 'links')) : null
+	};
+	if (custom && !fields.title && !fields.body) throw new FormError('Give the banner a title or some text.');
+	if ((fields.body?.length ?? 0) > 4000) throw new FormError('Keep a banner under 4000 characters.');
+	return fields;
+}
+
 export const actions: Actions = {
+	/** Put a banner on the page: a template (with a note for this page), or one written for it. */
+	addBanner: action(async ({ fd, entityId, event }) => {
+		const sb = event.locals.supabase;
+		const template = str(fd, 'template_id');
+		const { data: last } = await sb.from('page_banners').select('sort').eq('entity_id', entityId).order('sort', { ascending: false }).limit(1).maybeSingle();
+		const sort = ((last?.sort as number | undefined) ?? 0) + 10;
+		const res = template
+			? await sb.from('page_banners').insert({ entity_id: entityId, template_id: template, note: str(fd, 'note'), sort })
+			: await sb.from('page_banners').insert({ entity_id: entityId, ...bannerFields(fd, true), links: parseBannerLinks(str(fd, 'links')), sort });
+		if (res.error?.code === '23505') throw new FormError('That banner is already on this page.');
+		check(res);
+		return 'Banner added.';
+	}),
+	/** Change a banner's note (a template's), or its words (the page's own). */
+	updateBanner: action(async ({ fd, event }) => {
+		const id = required(fd, 'id', 'Banner');
+		const custom = fd.get('custom') === '1';
+		check(
+			await event.locals.supabase
+				.from('page_banners')
+				.update(custom ? bannerFields(fd, true) : { note: str(fd, 'note') })
+				.eq('id', id)
+		);
+		return 'Banner saved.';
+	}),
+	removeBanner: action(async ({ fd, event }) => {
+		check(await event.locals.supabase.from('page_banners').delete().eq('id', required(fd, 'id', 'Banner')));
+		return 'Banner taken down.';
+	}),
+	/** Up or down among the page's banners. */
+	moveBanner: action(async ({ fd, entityId, event }) => {
+		const sb = event.locals.supabase;
+		const id = required(fd, 'id', 'Banner');
+		const { data } = await sb.from('page_banners').select('id, sort').eq('entity_id', entityId).order('sort').order('created_at');
+		const ids = (data ?? []).map((r) => r.id as string);
+		const i = ids.indexOf(id);
+		const j = i + (fd.get('dir') === 'up' ? -1 : 1);
+		if (i < 0 || j < 0 || j >= ids.length) return;
+		[ids[i], ids[j]] = [ids[j], ids[i]];
+		for (const [k, bid] of ids.entries()) check(await sb.from('page_banners').update({ sort: (k + 1) * 10 }).eq('id', bid));
+	}),
+
 	updateEntity: action(async ({ fd, entityId, event }) => {
 		const life = fuzzyPair(fd, 'exists_from', 'exists_to');
 		const conf = str(fd, 'lifespan_confidence') ?? 'probable';
