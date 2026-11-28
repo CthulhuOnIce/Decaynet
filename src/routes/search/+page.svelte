@@ -51,6 +51,7 @@
 			<span class="eyebrow">Today</span>
 			<strong>{data.external[0].label}</strong>
 			{#if data.external[0].locality}<span class="muted">· {data.external[0].locality}</span>{/if}
+			{#if data.external[0].exact === false}<span class="muted small">(the street: number {data.external[0].house_number} isn't mapped)</span>{/if}
 			<a href={externalMapHref(data.external[0])}>Show on the map →</a>
 			{#if data.external.length > 1}<a class="muted small" href="#osm">{data.external.length - 1} more match{data.external.length === 2 ? '' : 'es'} ↓</a>{/if}
 		</div>
@@ -100,6 +101,9 @@
 					<li>
 						<strong>{e.label}</strong>
 						{#if e.locality}<span class="muted">· {e.locality}</span>{/if}
+						{#if e.exact === false}
+							<div class="muted small">The street, not the building: OpenStreetMap has no number {e.house_number} on it, so the point is somewhere along it.</div>
+						{/if}
 						<div class="row small">
 							<span class="badge">{e.known ? 'also in the wiki' : 'not yet a page'}</span>
 							<a href={externalMapHref(e)}>Show on the map →</a>

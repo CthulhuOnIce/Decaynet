@@ -80,57 +80,117 @@ async function throttle() {
 	return queue;
 }
 
-export async function geocodeAddresses(q: string, settings: SiteSettings, origin: string): Promise<GeoAddressHit[]> {
-	const key = `${q.toLowerCase()}|${settings.map_center_lon},${settings.map_center_lat}`;
+/**
+ * Other ways to write an address, the way OpenStreetMap names roads: "US Highway 20" is "US 20",
+ * "State Road 12" or "SR 12", "Interstate 94" is "I 94"; and without the E / West in front of a
+ * highway ("326 E US Highway 20" → "326 US 20"), which OSM leaves out of its name.
+ */
+export function addressVariants(q: string): string[] {
+	const out = [q.trim()];
+	const hw = q
+		.replace(/\bU\.?\s?S\.?\s*(?:highway|hwy|route|rte)\.?\s*(\d+[a-z]?)\b/gi, 'US $1')
+		.replace(/\b(?:state\s+(?:road|route|highway|hwy)|st\.?\s*rd\.?|s\.?\s?r\.?)\s*(\d+[a-z]?)\b/gi, 'State Road $1')
+		.replace(/\b(?:interstate|i-)\s*(\d+)\b/gi, 'I $1')
+		.replace(/\b(?:county\s+(?:road|rd\.?)|c\.?\s?r\.?)\s*(\d+)/gi, 'County Road $1');
+	if (hw !== q) out.push(hw);
+	// a direction in front of a numbered highway
+	const noDir = hw.replace(/^(\s*\d+[a-z]?\s+)(?:e|w|n|s|east|west|north|south)\.?\s+(?=(?:US|State Road|I|County Road)\s+\d)/i, '$1');
+	if (noDir !== hw) out.push(noDir);
+	// Indiana and others also name state roads "SR 12"
+	const sr = noDir.replace(/\bState Road (\d+[a-z]?)\b/g, 'SR $1');
+	if (sr !== noDir) out.push(sr);
+	return [...new Set(out.map((v) => v.replace(/\s+/g, ' ').trim()))].slice(0, 4);
+}
+
+/** The house number asked for, if any: "326 E US Highway 20" → "326". */
+const numberAsked = (q: string) => q.match(/^\s*(\d+[a-z]?(?:-\d+)?)\s/i)?.[1] ?? null;
+
+async function nominatim(q: string, settings: SiteSettings, origin: string): Promise<NominatimHit[]> {
+	const params = new URLSearchParams({ q, format: 'jsonv2', addressdetails: '1', limit: '8', bounded: '0', viewbox: viewbox(settings) });
+	await throttle();
+	try {
+		const res = await fetch(`${ENDPOINT}?${params}`, {
+			headers: { 'User-Agent': agent(settings, origin), 'Accept-Language': settings.content_language || 'en' },
+			signal: AbortSignal.timeout(5000)
+		});
+		return res.ok ? ((await res.json()) as NominatimHit[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Where an address is today, from OpenStreetMap. Tries the address as written, then the spellings
+ * OSM uses for highways (one request a second, cached). With `street`, when no building has that
+ * number (house numbers aren't mapped along most highways), the street itself is returned, marked
+ * exact: false, with the number asked for in its label; imports leave that off, so they never put a
+ * building in the middle of a road.
+ */
+export async function geocodeAddresses(q: string, settings: SiteSettings, origin: string, opts: { street?: boolean } = {}): Promise<GeoAddressHit[]> {
+	const key = `${q.toLowerCase()}|${settings.map_center_lon},${settings.map_center_lat}|${opts.street ? 's' : ''}`;
 	const cached = cache.get(key);
 	if (cached && Date.now() - cached.at < TTL_MS) return cached.hits;
 	cache.delete(key);
 
-	const params = new URLSearchParams({
-		q,
-		format: 'jsonv2',
-		addressdetails: '1',
-		limit: '8',
-		bounded: '0',
-		viewbox: viewbox(settings)
-	});
-
-	await throttle();
-	let hits: GeoAddressHit[] = [];
-	try {
-		const res = await fetch(`${ENDPOINT}?${params}`, {
-			headers: {
-				'User-Agent': agent(settings, origin),
-				'Accept-Language': settings.content_language || 'en'
-			},
-			signal: AbortSignal.timeout(5000)
-		});
-		if (res.ok) {
-			const rows = (await res.json()) as NominatimHit[];
-			hits = rows
-				.map((r): GeoAddressHit | null => {
-					const houseNumber = r.address?.house_number ?? null;
-					const street = streetOf(r.address);
-					const lat = Number(r.lat);
-					const lon = Number(r.lon);
-					if (!houseNumber || !street || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-					return {
-						place_id: r.place_id,
-						label: shortLabel(houseNumber, street, settings),
-						display_name: r.display_name,
-						lat,
-						lon,
-						house_number: houseNumber,
-						street,
-						locality: localityOf(r.address)
-					} satisfies GeoAddressHit;
-				})
-				.filter((h): h is GeoAddressHit => h !== null)
-				.slice(0, 5);
+	const asked = numberAsked(q);
+	// how far from the site's middle: a hit across the country only counts if nothing near does
+	const cx = settings.map_bounds ? (settings.map_bounds[0] + settings.map_bounds[2]) / 2 : settings.map_center_lon;
+	const cy = settings.map_bounds ? (settings.map_bounds[1] + settings.map_bounds[3]) / 2 : settings.map_center_lat;
+	const km = (h: { lon: number; lat: number }) => Math.hypot((h.lon - cx) * 111.32 * Math.cos((cy * Math.PI) / 180), (h.lat - cy) * 110.57);
+	const NEAR_KM = 150;
+	const near = (hs: GeoAddressHit[]) => hs.filter((h) => km(h) <= NEAR_KM);
+	let far: GeoAddressHit[] = [];
+	let exact: GeoAddressHit[] = [];
+	let streets: GeoAddressHit[] = [];
+	const toHit = (r: NominatimHit, isExact: boolean): GeoAddressHit | null => {
+		const street = streetOf(r.address) ?? (isExact ? null : r.name ?? null);
+		const houseNumber = isExact ? (r.address?.house_number ?? null) : asked;
+		const lat = Number(r.lat);
+		const lon = Number(r.lon);
+		if (!street || !Number.isFinite(lat) || !Number.isFinite(lon) || (isExact && !houseNumber)) return null;
+		return {
+			place_id: r.place_id,
+			label: shortLabel(houseNumber, street, settings),
+			display_name: r.display_name,
+			lat,
+			lon,
+			house_number: houseNumber,
+			street,
+			locality: localityOf(r.address),
+			exact: isExact
+		};
+	};
+	for (const v of addressVariants(q)) {
+		const rows = await nominatim(v, settings, origin);
+		const ex = rows.filter((r) => r.address?.house_number).map((r) => toHit(r, true)).filter((h): h is GeoAddressHit => !!h);
+		const st = opts.street
+			? rows.filter((r) => streetOf(r.address) || r.category === 'highway').map((r) => toHit(r, false)).filter((h): h is GeoAddressHit => !!h)
+			: [];
+		if (near(ex).length) {
+			exact = near(ex);
+			break;
 		}
-	} catch {
-		// Offline or rate limited: the wiki's own addresses still work.
+		if (!streets.length && near(st).length) streets = near(st);
+		// found the street near here with this spelling: another spelling won't find the number either
+		if (streets.length) break;
+		if (!far.length) far = ex.length ? ex : st;
 	}
+	// nothing near the site: what was found elsewhere, nearest first
+	if (!exact.length && !streets.length && far.length) {
+		far.sort((a, b) => km(a) - km(b));
+		if (far[0].exact) exact = far;
+		else streets = far;
+	}
+	// one hit per street and place: a road comes back in pieces
+	const seen = new Set<string>();
+	const hits = (exact.length ? exact : streets)
+		.filter((h) => {
+			const k = `${h.label}|${h.locality}`;
+			if (seen.has(k)) return false;
+			seen.add(k);
+			return true;
+		})
+		.slice(0, 5);
 
 	cache.set(key, { at: Date.now(), hits });
 	if (cache.size > 200) cache.delete(cache.keys().next().value!);

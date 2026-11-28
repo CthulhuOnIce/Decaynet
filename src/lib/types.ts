@@ -296,6 +296,8 @@ export interface GeoAddressHit {
 	house_number: string | null;
 	street: string | null;
 	locality: string | null;
+	/** false: the street was found, but that house number isn't mapped (the point is on the street) */
+	exact?: boolean;
 }
 
 /** A feature the user clicked on the time-machine map. */

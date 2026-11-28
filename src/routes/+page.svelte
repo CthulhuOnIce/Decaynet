@@ -9,7 +9,8 @@
 	import { hasConfiguredView, type ColorBy } from '$lib/map/style';
 	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
 	import { formatFuzzy, yearToDate } from '$lib/time';
-	import type { EntitySnapshot, Picked } from '$lib/types';
+	import type { EntitySnapshot, GeoAddressHit, Picked } from '$lib/types';
+	import { looksLikeAddress } from '$lib/address';
 	import { TIME_WINDOW, type SearchResult } from '$lib/advancedSearch';
 
 	let { data } = $props();
@@ -132,6 +133,30 @@
 			ctrl.abort();
 		};
 	});
+	// ...and where an address is today (OpenStreetMap), when it looks like one: asked a moment after typing stops
+	let todayHits = $state<GeoAddressHit[]>([]);
+	let todayBusy = $state(false);
+	$effect(() => {
+		const q = findQ.trim();
+		todayHits = [];
+		if (q.length < 4 || !looksLikeAddress(q)) return;
+		const ctrl = new AbortController();
+		const t = setTimeout(async () => {
+			todayBusy = true;
+			try {
+				const res = await fetch(`/api/geocode?${new URLSearchParams({ q })}`, { signal: ctrl.signal });
+				todayHits = res.ok ? await res.json() : [];
+			} catch {
+				/* aborted */
+			} finally {
+				if (!ctrl.signal.aborted) todayBusy = false;
+			}
+		}, 700);
+		return () => {
+			clearTimeout(t);
+			ctrl.abort();
+		};
+	});
 	const kindColor = (k: string) => data.vocab.kinds.find((x) => x.id === k)?.color ?? '#888';
 	function goTo(h: SearchResult) {
 		selected = h.id;
@@ -243,7 +268,23 @@
 								{/each}
 							</ul>
 						{:else if !findBusy && findFor}
-							<p class="hint">Nothing by that name or address in {year - TIME_WINDOW}–{year}.</p>
+							<p class="hint">Nothing by that name or address in {year - TIME_WINDOW}–{year}{todayHits.length ? '' : '.'}{todayHits.length ? '; today:' : ''}</p>
+						{/if}
+						{#if todayHits.length}
+							<div class="eyebrow today-h">Where it is today</div>
+							<ul class="plain-list hits">
+								{#each todayHits as h (h.place_id)}
+									<li>
+										<button class="hit" onclick={() => mapRef?.flyTo(h.lon, h.lat, h.exact === false ? 15 : 17.5)} title="Go there on the map (OpenStreetMap)">
+											<span class="sw today-sw"></span>
+											<span class="hit-name">{h.label}</span>
+										</button>
+										<span class="muted small later">{h.locality ?? ''}{h.exact === false ? `${h.locality ? ' · ' : ''}the street; ${h.house_number} isn't mapped` : ''}</span>
+									</li>
+								{/each}
+							</ul>
+						{:else if todayBusy}
+							<p class="hint">Looking it up on today's map…</p>
 						{/if}
 					{/if}
 					<a class="small" href={advancedHref}>More filters →</a>
@@ -397,6 +438,14 @@
 	}
 	.find label.eyebrow {
 		display: block;
+	}
+	.today-h {
+		margin-top: 8px;
+	}
+	.today-sw {
+		background: transparent !important;
+		border: 2px solid var(--sky);
+		border-radius: 50%;
 	}
 	.hits {
 		margin: 6px 0;

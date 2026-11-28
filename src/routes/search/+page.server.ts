@@ -26,7 +26,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	let external: GeoAddressHit[] = [];
 	if (looksLikeAddress(q)) {
 		const settings = await loadSettings(locals.supabase);
-		const found = await geocodeAddresses(q, settings, url.origin);
+		const found = await geocodeAddresses(q, settings, url.origin, { street: true });
 		external = found.map((e) => ({
 			...e,
 			known:
