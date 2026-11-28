@@ -1,5 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { looksLikeAddress } from '$lib/address';
+import { nearestReading, parseCoords } from '$lib/coords';
+import { hasConfiguredView } from '$lib/map/style';
 import { loadSettings } from '$lib/server/db';
 import { geocodeAddresses } from '$lib/server/geocode';
 import type { AddressHit, GeoAddressHit, SearchHit } from '$lib/types';
@@ -11,7 +13,15 @@ function nearby(a: { lon: number; lat: number }, b: { lon: number; lat: number }
 
 export const load: PageServerLoad = async ({ url, locals }) => {
 	const q = (url.searchParams.get('q') ?? '').trim();
-	if (!q) return { q, hits: [] as SearchHit[], addresses: [] as AddressHit[], external: [] as GeoAddressHit[] };
+	const none = { hits: [] as SearchHit[], addresses: [] as AddressHit[], external: [] as GeoAddressHit[], coords: null as ReturnType<typeof nearestReading> | null };
+	if (!q) return { q, ...none };
+	// Coordinates (typed, or pasted from another map): where they are, nothing to search for
+	const c = parseCoords(q);
+	if (c) {
+		const settings = await loadSettings(locals.supabase);
+		const near = hasConfiguredView(settings) ? { lat: settings.map_center_lat, lon: settings.map_center_lon } : null;
+		return { q, ...none, coords: nearestReading(c, near) };
+	}
 	const [{ data: entityData }, { data: addressData }] = await Promise.all([
 		locals.supabase.rpc('search_entities', { p_q: q, p_limit: 50 }),
 		// Tolerate an older database that has not run the address-search migration yet.
@@ -38,5 +48,5 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	// Exact title hit and nothing else close: go straight there, like a wiki
 	if (url.searchParams.get('go') !== '0' && hits.length === 1 && hits[0].name.toLowerCase() === q.toLowerCase())
 		redirect(303, `/e/${hits[0].slug}`);
-	return { q, hits, addresses, external };
+	return { q, hits, addresses, external, coords: null };
 };

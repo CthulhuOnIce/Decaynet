@@ -1,6 +1,7 @@
 <script lang="ts">
 	import KindBadge from '$lib/components/KindBadge.svelte';
 	import { looksLikeAddress } from '$lib/address';
+	import { coordsLabel } from '$lib/coords';
 	import { slugifyClient } from '$lib/slug';
 	import { yearOf } from '$lib/time';
 	import type { AddressHit, GeoAddressHit } from '$lib/types';
@@ -25,6 +26,8 @@
 		}
 		return `/new?${u}`;
 	}
+	const pointMapHref = (p: { lat: number; lon: number }) => `/?c=${p.lon},${p.lat},17.5&pin=1`;
+	const createAtPoint = (p: { lat: number; lon: number }) => `/new?${new URLSearchParams({ kind: 'building', lat: String(p.lat), lon: String(p.lon) })}`;
 	const createHref = $derived(
 		isAddressQuery ? createAtHref(data.q) : `/new?slug=${slugifyClient(data.q)}`
 	);
@@ -42,10 +45,26 @@
 	<p class="small"><a href="/search/advanced{data.q ? `?q=${encodeURIComponent(data.q)}` : ''}">Advanced search →</a> filters by kind, years, condition, tags, facts, addresses, and what a page has or lacks.</p>
 	<p class="hint">
 		Matches current <em>and historic</em> names, and street addresses such as <code>577 Washington St</code>, so a
-		building's old name still finds it.
+		building's old name still finds it. Coordinates (<code>41.7123, -86.8912</code>) or a link from another map go straight to the spot.
 	</p>
 
-	{#if data.q && data.external.length}
+	{#if data.coords}
+		{@const c = data.coords}
+		<div class="today">
+			<span class="eyebrow">Coordinates</span>
+			<strong>{coordsLabel(c)}</strong>
+			<span class="muted small">latitude, longitude</span>
+			<a href={pointMapHref(c)}>Show on the map →</a>
+			{#if data.user}<a href={createAtPoint(c)}>Create a page here →</a>{/if}
+		</div>
+		{#if c.other}
+			<p class="small muted">
+				Or the other way round, longitude first: <strong>{coordsLabel(c.other)}</strong> ·
+				<a href={pointMapHref(c.other)}>Show on the map</a>{#if data.user}{' · '}<a href={createAtPoint(c.other)}>Create a page here</a>{/if}
+			</p>
+		{/if}
+		<p class="hint">Reads decimal degrees (<code>41.7123, -86.8912</code>), degrees with minutes and seconds (<code>41°42'44"N 86°53'28"W</code>), and links from Google Maps, OpenStreetMap or Apple Maps.</p>
+	{:else if data.q && data.external.length}
 		<!-- where the address is today: always here, however many results follow -->
 		<div class="today">
 			<span class="eyebrow">Today</span>
@@ -57,7 +76,7 @@
 		</div>
 	{/if}
 
-	{#if data.q}
+	{#if data.q && !data.coords}
 		<ul class="plain-list results">
 			{#each data.hits as h (h.id)}
 				<li>

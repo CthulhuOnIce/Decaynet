@@ -11,6 +11,7 @@
 	import { formatFuzzy, yearToDate } from '$lib/time';
 	import type { EntitySnapshot, GeoAddressHit, Picked } from '$lib/types';
 	import { looksLikeAddress } from '$lib/address';
+	import { coordsLabel, nearestReading, parseCoords } from '$lib/coords';
 	import { TIME_WINDOW, type SearchResult } from '$lib/advancedSearch';
 
 	let { data } = $props();
@@ -104,13 +105,27 @@
 
 	// ---- the time machine's search: what was there in this year and the few before, by its names then
 	let findQ = $state('');
+	// ...or coordinates, typed or pasted (41.7123, -86.8912 · 41°42'44"N 86°53'28"W · a map link)
+	const findCoords = $derived.by(() => {
+		const c = parseCoords(findQ);
+		if (!c) return null;
+		const s = data.settings;
+		return nearestReading(c, hasConfiguredView(s) ? { lat: s.map_center_lat, lon: s.map_center_lon } : null);
+	});
+	function goToCoords(p: { lat: number; lon: number }) {
+		selected = null;
+		pin = [p.lon, p.lat];
+		mapRef?.flyTo(p.lon, p.lat, 17.5);
+	}
+	const createAtCoords = (p: { lat: number; lon: number }) =>
+		`/new?${new URLSearchParams({ kind: 'building', lat: String(p.lat), lon: String(p.lon) })}`;
 	let findHits = $state<SearchResult[]>([]);
 	let findBusy = $state(false);
 	let findFor = $state('');
 	$effect(() => {
 		const q = findQ.trim();
 		const y = year;
-		if (q.length < 2) {
+		if (q.length < 2 || parseCoords(q)) {
 			findHits = [];
 			findFor = '';
 			return;
@@ -139,7 +154,7 @@
 	$effect(() => {
 		const q = findQ.trim();
 		todayHits = [];
-		if (q.length < 4 || !looksLikeAddress(q)) return;
+		if (q.length < 4 || !looksLikeAddress(q) || parseCoords(q)) return;
 		const ctrl = new AbortController();
 		const t = setTimeout(async () => {
 			todayBusy = true;
@@ -250,8 +265,37 @@
 			{#if panelOpen}
 				<div class="group find" role="search">
 					<label class="eyebrow" for="find">Find in {year - TIME_WINDOW}–{year}</label>
-					<input id="find" type="search" bind:value={findQ} placeholder="A name or address of then" autocomplete="off" />
-					{#if findQ.trim().length >= 2}
+					<input
+						id="find"
+						type="search"
+						bind:value={findQ}
+						placeholder="A name or address of then, or coordinates"
+						autocomplete="off"
+						onkeydown={(ev) => {
+							if (ev.key === 'Enter' && findCoords) goToCoords(findCoords);
+						}}
+					/>
+					{#if findCoords}
+						<div class="eyebrow today-h">Coordinates</div>
+						<ul class="plain-list hits">
+							<li>
+								<button class="hit" onclick={() => goToCoords(findCoords)} title="Go there and drop a pin">
+									<span class="sw today-sw"></span>
+									<span class="hit-name">{coordsLabel(findCoords)}</span>
+								</button>
+								<span class="muted small later">latitude, longitude{#if data.user}{' · '}<a href={createAtCoords(findCoords)}>Create a page here</a>{/if}</span>
+							</li>
+							{#if findCoords.other}
+								<li>
+									<button class="hit" onclick={() => findCoords.other && goToCoords(findCoords.other)} title="The other way round: longitude first">
+										<span class="sw today-sw"></span>
+										<span class="hit-name">{coordsLabel(findCoords.other)}</span>
+									</button>
+									<span class="muted small later">read the other way round</span>
+								</li>
+							{/if}
+						</ul>
+					{:else if findQ.trim().length >= 2}
 						{#if findHits.length}
 							<ul class="plain-list hits">
 								{#each findHits as h (h.id)}
