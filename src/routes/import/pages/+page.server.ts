@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { librarySources } from '$lib/server/sources';
 import { newPagesPrivate, requirePermission } from '$lib/server/db';
 import { FormError, dbMessage, str } from '$lib/server/forms';
-import { readBundleText, runImport } from '$lib/server/bundle';
+import { readBundleText, readChoices, runImport } from '$lib/server/bundle';
 import type { BundleOptions } from '$lib/bundle';
 import { env } from '$env/dynamic/public';
 import type { Actions, PageServerLoad } from './$types';
@@ -36,7 +36,7 @@ async function run(locals: App.Locals, fd: FormData, preview: boolean) {
 	await requirePermission(locals, 'bulk_edit');
 	await requirePermission(locals, 'edit_content');
 	try {
-		const report = await runImport(locals.supabase, readBundleText(str(fd, 'bundle') ?? ''), options(fd), preview);
+		const report = await runImport(locals.supabase, readBundleText(str(fd, 'bundle') ?? ''), options(fd), preview, readChoices(str(fd, 'choices')));
 		return { report };
 	} catch (e) {
 		if (e instanceof FormError) return fail(400, { error: e.message });

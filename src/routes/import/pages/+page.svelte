@@ -13,15 +13,44 @@
 	let fileNote = $state<string | null>(null);
 	const report = $derived(form && 'report' in form ? form.report : null);
 
+	// What to do with pages the preview couldn't place, by their key: "kind:building" (a new page of
+	// that kind), "use:<slug>" (that existing page), or nothing (leave it out). Sent with the next
+	// preview or import; editing the bundle starts again.
+	let choices = $state<Record<string, string>>({});
+	const encoded = $derived(
+		JSON.stringify(
+			Object.fromEntries(
+				Object.entries(choices)
+					.filter(([, v]) => v)
+					.map(([k, v]) => [k, v.startsWith('use:') ? { use: v.slice(4) } : { kind: v.slice(5) }])
+			)
+		)
+	);
+	type Row = NonNullable<typeof report>['pages'][number];
+	/** a page that can't go in as it is: no kind (or an unknown one), several candidates, only a similar name, not found */
+	const unplaced = (p: Row) => p.action === 'ambiguous' || p.action === 'similar' || p.action === 'not_found' || (p.action === 'error' && p.needs === 'kind');
+	const pickable = (p: Row) => unplaced(p) || !!choices[p.key];
+	const waiting = $derived(report ? report.pages.filter((p) => unplaced(p) && !choices[p.key]) : []);
+	// pages that only lack a kind can all get one at once; a possible duplicate is decided one by one
+	const kindless = $derived(waiting.filter((p) => p.needs === 'kind'));
+	let allKind = $state('');
+	function chooseAll() {
+		if (!allKind) return;
+		for (const p of kindless) choices[p.key] = `kind:${allKind}`;
+	}
+	const restart = () => (choices = {});
+
 	async function readFile(e: Event) {
 		const f = (e.currentTarget as HTMLInputElement).files?.[0];
 		if (!f) return;
 		text = await f.text();
+		restart();
 		fileNote = `${f.name}, ${(f.size / 1024).toFixed(0)} KB`;
 	}
 	async function loadExample() {
 		const r = await fetch('/api/vocabulary');
 		text = JSON.stringify((await r.json()).example, null, 2);
+		restart();
 		fileNote = 'The example bundle';
 	}
 	const running = ({ action }: { action: URL }) => {
@@ -96,7 +125,8 @@
 			</span>
 		</div>
 		{#if fileNote}<p class="hint">{fileNote}</p>{/if}
-		<textarea id="bundle" name="bundle" rows="14" bind:value={text} spellcheck="false" placeholder={'{\n  "pages": [\n    { "name": "Palace Theater", "kind": "building", "from": "1925",\n      "conditions": [{ "status": "abandoned", "from": "1980s" }],\n      "links": [{ "predicate": "located_on", "target": "Broadway" }] }\n  ]\n}'}></textarea>
+		<input type="hidden" name="choices" value={encoded} />
+		<textarea id="bundle" name="bundle" rows="14" bind:value={text} oninput={restart} spellcheck="false" placeholder={'{\n  "pages": [\n    { "name": "Palace Theater", "kind": "building", "from": "1925",\n      "conditions": [{ "status": "abandoned", "from": "1980s" }],\n      "links": [{ "predicate": "located_on", "target": "Broadway" }] }\n  ]\n}'}></textarea>
 		<div class="fields">
 			<div>
 				<label for="confidence">Confidence, where a fact doesn't say</label>
@@ -124,7 +154,9 @@
 			<button class="primary" disabled={!!busy || !text.trim()}>{busy === 'preview' ? 'Working it out…' : 'Preview'}</button>
 			{#if report?.preview}
 				<button formaction="?/apply" disabled={!!busy || !text.trim()}>{busy === 'apply' ? 'Importing…' : 'Import it'}</button>
-				<span class="muted small">Imports what you previewed: the bundle as it is in the box now.</span>
+				<span class="muted small">
+					Imports what you previewed: the bundle as it is in the box now{Object.values(choices).some(Boolean) ? ', with your choices for the pages it couldn’t place' : ''}.
+				</span>
 			{/if}
 		</div>
 	</form>
@@ -140,6 +172,25 @@
 				{#if report.totals.similar}<strong class="warn-text">{report.totals.similar} left out: a page with a very similar name exists.</strong>{/if}
 				{#if report.totals.errors}<strong class="warn-text">{report.totals.errors} with errors.</strong>{/if}
 			</p>
+			{#if report.preview && report.pages.some(pickable)}
+				<div class="decide">
+					<p class="small">
+						<strong>{waiting.length ? `${waiting.length} page${waiting.length === 1 ? '' : 's'} couldn’t be placed.` : 'Every page has a place.'}</strong>
+						Pick for each below: make it a new page of a kind you choose, use a page that's already here, or leave it out. Your choices go with the next
+						Preview or Import.
+					</p>
+					{#if kindless.length > 1}
+						<div class="row">
+							<label for="all-kind" class="small">{kindless.length} have no kind{kindless.some((p) => p.given_kind) ? ' this site knows' : ''}. Make them new pages as:</label>
+							<select id="all-kind" bind:value={allKind}>
+								<option value="">(pick a kind)</option>
+								{#each data.vocab.kinds as k (k.id)}<option value={k.id}>{k.label}</option>{/each}
+							</select>
+							<button type="button" onclick={chooseAll} disabled={!allKind}>Set for all {kindless.length}</button>
+						</div>
+					{/if}
+				</div>
+			{/if}
 			{#if report.new_sources.length}
 				<p class="small">New in the source library: {report.new_sources.map((s) => s.title).join('; ')}.</p>
 			{/if}
@@ -160,15 +211,24 @@
 									{#if p.page && p.page !== p.name}<div class="muted small">as “{p.name}”</div>{/if}
 								</td>
 								<td>
-									<span class="act {ACTION[p.action]?.cls}">{ACTION[p.action]?.label ?? p.action}</span>
+									{#if p.needs === 'kind'}<span class="act warn">needs a kind</span>{:else}<span class="act {ACTION[p.action]?.cls}">{ACTION[p.action]?.label ?? p.action}</span>{/if}
 									{#if p.matched_by}<div class="muted small">by {p.matched_by}{#if p.slug}: <a href="/e/{p.slug}" target="_blank" rel="noopener">{p.slug}</a>{/if}</div>{/if}
+									{#if report.preview && pickable(p)}
+										<label class="sr-only" for="pick-{p.key}">What to do with {p.name}</label>
+										<select id="pick-{p.key}" class="pick" class:set={!!choices[p.key]} bind:value={choices[p.key]}>
+											<option value={undefined}>Leave it out</option>
+											{#each p.candidates ?? [] as c (c.id)}<option value="use:{c.slug}">It's {c.name} ({c.kind})</option>{/each}
+											<optgroup label="Make it a new page, as a…">
+												{#each data.vocab.kinds as k (k.id)}<option value="kind:{k.id}">{k.label}{p.given_kind === k.id ? ' (as written)' : ''}</option>{/each}
+											</optgroup>
+										</select>
+									{/if}
 								</td>
 								<td class="small">
 									{#if p.error}<span class="warn-text">{p.error}</span>{/if}
 									{#if p.candidates}
-										{p.action === 'similar' ? 'Left out: it may be' : 'Could be'}
-										{#each p.candidates as c, i (c.id)}{i ? ', ' : ''}<a href="/e/{c.slug}" target="_blank" rel="noopener">{c.name}</a> ({c.kind}, <code>{c.slug}</code>){/each}.
-										Give it the slug of the right one{p.action === 'similar' ? ', or "new": true if it is a different one' : ''}.
+										{p.action === 'similar' ? 'It may be' : 'It could be'}
+										{#each p.candidates as c, i (c.id)}{i ? ', ' : ''}<a href="/e/{c.slug}" target="_blank" rel="noopener">{c.name}</a> ({c.kind}){/each}: pick it, or make a new page.
 									{/if}
 									{countText(p.counts)}
 									{#if p.warnings.length}<ul class="warnings">{#each p.warnings as w, i (i)}<li>{w}</li>{/each}</ul>{/if}
@@ -317,6 +377,31 @@ curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization
 	.act.err {
 		border-color: var(--danger);
 		color: #f2a48a;
+	}
+	.decide {
+		margin: 8px 0 12px;
+		padding: 8px 12px;
+		border: 1px solid var(--amber);
+		border-radius: var(--radius);
+		background: color-mix(in srgb, var(--amber) 8%, transparent);
+	}
+	.decide p {
+		margin: 0 0 6px;
+	}
+	.decide .row {
+		gap: 8px;
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	select.pick {
+		display: block;
+		margin-top: 6px;
+		max-width: 16rem;
+		font-size: 0.8rem;
+		padding: 3px 6px;
+	}
+	select.pick.set {
+		border-color: var(--moss);
 	}
 	.warn-text {
 		color: #e6c389;

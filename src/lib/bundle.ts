@@ -341,7 +341,9 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 				const o = (typeof t === 'string' ? { tag: t } : t) as Record<string, unknown>;
 				return { tag: str(pick(o, 'tag', 'slug', 'label')), ...dated(o, `${where} tag ${j + 1}`, problems) };
 			}),
-			external_ids: ext.filter((x) => x?.source && x?.id).map((x) => ({ source: String(x.source).toLowerCase(), id: String(x.id), url: str(x.url) })),
+			external_ids: ext
+				.filter((x) => x?.source && x?.id)
+				.map((x) => ({ source: String(x.source).toLowerCase().replace(/[^a-z0-9_.]+/g, '-').replace(/^-+|-+$/g, ''), id: String(x.id).trim(), url: str(x.url) })),
 			banners: arr(p.banners as unknown[]).map((b) => (typeof b === 'string' ? { template: b } : b)),
 			replace: arr(p.replace as string[]).filter((r) => (REPLACEABLE as readonly string[]).includes(r))
 		};

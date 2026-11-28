@@ -1888,14 +1888,7 @@
       "properties": {
         "source": {
           "type": "string",
-          "enum": [
-            "wikidata",
-            "osm",
-            "ohm",
-            "wikipedia",
-            "commons",
-            "geonames"
-          ]
+          "description": "Where the id is from: wikidata, osm, ohm, wikipedia, commons, geonames, or any other short name (nrhp, loc, \"Find A Grave\" is kept as find-a-grave). Wikidata and OpenStreetMap ids also find the page."
         },
         "id": {
           "type": "string",
@@ -2381,7 +2374,7 @@
         },
         "new": {
           "type": "boolean",
-          "description": "Make it even if a page with a very similar name exists."
+          "description": "Make it a new page without looking for it by name (an id, slug or external id still finds it)."
         },
         "event_type": {
           "type": "string",

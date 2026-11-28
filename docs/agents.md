@@ -156,8 +156,21 @@ Read the report's `pages[]`:
 |---|---|---|
 | `matched` | an existing page (`matched_by`: id, slug, wikidata, name) | check it's the page you meant |
 | `created` | a new page will be made | |
-| `ambiguous` / `similar` | left out: `candidates` | add the right `slug`, or `"new": true` |
-| `error` | `error` says why (an unknown kind, a locked article…) | fix it |
+| `ambiguous` / `similar` | left out: `candidates` (and `given_kind`) | add the right `slug`, or `"new": true` |
+| `error` with `"needs": "kind"` | no kind, or one the site doesn't have (`given_kind`) | give it a kind from the vocabulary |
+| `error` | `error` says why (a locked article…) | fix it |
+
+Instead of editing the bundle, a program can answer the report with **`choices`**, by each page's
+`key` (`p0`, `p1`… from the report), in the same request body as the bundle:
+
+```json
+{ "bundle": { "pages": [ … ] }, "dry_run": true,
+  "choices": { "p2": { "kind": "building" },        // make it a new page of this kind
+               "p5": { "use": "palace-theater" },    // it's this existing page
+               "p7": { "skip": true } } }            // leave it out
+```
+
+Keys come from the order of pages in the bundle, so send the same bundle with them.
 
 …and each page's `warnings` (an unknown tag, a value that isn't a number, a page made to link to) and
 the bundle's `problems` (a date that couldn't be read). `counts` says what was added and what was

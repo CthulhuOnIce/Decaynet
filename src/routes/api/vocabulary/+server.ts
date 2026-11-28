@@ -44,6 +44,7 @@ export const GET: RequestHandler = async ({ locals, setHeaders }) => {
 		article_statuses: articles.data ?? [],
 		name_types: ['official', 'common', 'historic', 'alternate', 'nickname', 'misspelling'],
 		shape_roles: ['shape', 'footprint', 'centerline', 'point', 'boundary', 'viewpoint'],
+		// any short name works too (nrhp, loc, find-a-grave); these the site's own imports use
 		external_id_sources: ['wikidata', 'osm', 'ohm', 'wikipedia', 'commons', 'geonames'],
 		source_kinds: ['book', 'newspaper', 'periodical', 'website', 'archive', 'map', 'photograph', 'public_record', 'oral_history', 'directory', 'film', 'other'],
 		confidences: ['confirmed', 'probable', 'approximate', 'speculative', 'disputed'],

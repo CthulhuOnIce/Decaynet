@@ -168,7 +168,7 @@ const DEFS: Record<string, Schema> = {
 	external_id: {
 		type: 'object',
 		properties: {
-			source: { type: 'string', enum: ['wikidata', 'osm', 'ohm', 'wikipedia', 'commons', 'geonames'] },
+			source: text('Where the id is from: wikidata, osm, ohm, wikipedia, commons, geonames, or any other short name (nrhp, loc, "Find A Grave" is kept as find-a-grave). Wikidata and OpenStreetMap ids also find the page.'),
 			id: text('Its id there: "Q42", "way/123".'),
 			url: { type: 'string', format: 'uri' }
 		},
@@ -240,7 +240,7 @@ const DEFS: Record<string, Schema> = {
 			other_names: alias('aka', { type: 'array', items: { type: 'string' } }),
 			formerly: alias('aka', { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }),
 			private: { type: 'boolean', description: 'Hidden from the public until published.' },
-			new: { type: 'boolean', description: 'Make it even if a page with a very similar name exists.' },
+			new: { type: 'boolean', description: 'Make it a new page without looking for it by name (an id, slug or external id still finds it).' },
 			event_type: text('For an event: an id from /api/vocabulary (event_types): "fire", "opening"…'),
 			wikidata: text('Its Wikidata id: the same as external_ids { "wikidata": … }.'),
 			article: { anyOf: [{ type: 'string', description: 'Markdown (mode replace).' }, ref('article')] },
@@ -346,6 +346,8 @@ const REPORT_DEFS: Record<string, Schema> = {
 						page: { type: 'string', description: "The page's own name." },
 						kind: { type: 'string' },
 						candidates: list(CANDIDATE, 'For ambiguous and similar.'),
+						needs: { type: 'string', enum: ['kind'], description: 'An error that only lacks a kind the site has: answer with choices { key: { kind } } or give the page a kind.' },
+						given_kind: { type: ['string', 'null'], description: 'The kind the bundle gave (ambiguous, similar, needs kind).' },
 						counts: COUNTS,
 						warnings: list({ type: 'string' }, 'What was skipped or made, and why.'),
 						error: { type: 'string' }
@@ -460,7 +462,8 @@ export const OPENAPI: Schema = {
 										properties: {
 											bundle: { anyOf: [{ $ref: '#/components/schemas/bundle' }, { type: 'array', items: { $ref: '#/components/schemas/page' } }] },
 											dry_run: { type: 'boolean' },
-											options: { $ref: '#/components/schemas/import_options' }
+											options: { $ref: '#/components/schemas/import_options' },
+											choices: { $ref: '#/components/schemas/import_choices' }
 										},
 										required: ['bundle']
 									}
@@ -589,6 +592,18 @@ export const OPENAPI: Schema = {
 		schemas: {
 			...(toComponents(DEFS) as Record<string, Schema>),
 			...REPORT_DEFS,
+			import_choices: {
+				type: 'object',
+				description: "Answers to a preview, for pages it couldn't place, by their key (p0, p1… from the report; send the same bundle): make it a new page of a kind, use an existing page, or leave it out.",
+				propertyNames: { pattern: '^p[0-9]+$' },
+				additionalProperties: {
+					oneOf: [
+						{ type: 'object', properties: { kind: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+						{ type: 'object', properties: { use: { type: 'string', description: "The existing page's slug." } }, required: ['use'], additionalProperties: false },
+						{ type: 'object', properties: { skip: { const: true } }, required: ['skip'], additionalProperties: false }
+					]
+				}
+			},
 			import_options: {
 				type: 'object',
 				properties: {

@@ -83,7 +83,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 | `confidence` | | of the lifespan |
 | `aka` | `also_known_as`, `other_names`, `formerly` | other names: used to find the page, and kept as names |
 | `private` | | `true`: hidden from the public until published |
-| `new` | | `true`: make it even if a page with a very similar name exists |
+| `new` | | `true`: make it a new page without looking for it by name (an id, slug or external id still finds it) |
 | `event_type` | | for an event: `fire`, `opening`, `demolition`… |
 | `article` | `body`, `text` | markdown, or `{ "body", "status", "mode", "edit_summary" }` |
 | `names` | | `[{ "name", "type", "language", …dates }]`; `type` is `official`, `common`, `historic`, `alternate`, `nickname` |
@@ -93,7 +93,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 | `links` | `relations`, `relationships` | `[{ "predicate": "occupies", "target": "Hotel Gary", …dates }]` (below) |
 | `shapes` | `geometry` | `[{ "role": "footprint", "geometry": { GeoJSON in lon/lat }, …dates }]` |
 | `tags` | `categories` | `["Restaurant", "soul-food"]`, or `[{ "tag", …dates }]` |
-| `external_ids` | `wikidata` | `{ "wikidata": "Q42" }` or `[{ "source", "id", "url" }]`: `wikidata`, `osm`, `ohm`, `wikipedia`, `commons`, `geonames` |
+| `external_ids` | `wikidata` | `{ "wikidata": "Q42", "nrhp": "78000123" }` or `[{ "source", "id", "url" }]`. Any source with a short name (`wikidata`, `osm`, `nrhp`, `loc`; "Find A Grave" is kept as `find-a-grave`); Wikidata and OpenStreetMap ids also find the page |
 | `banners` | | `["stub", { "template": "unsourced", "note": "the 1950s" }]`, or one of its own: `{ "tone", "icon", "title", "body", "links_title", "links" }` |
 | `replace` | | sections to replace rather than add to (see [Importing again](#importing-again-and-replacing)) |
 
@@ -137,6 +137,11 @@ Before anything is made, each page is looked for, in this order:
 Names are compared loosely: case, punctuation and a leading *The* don't matter; *Theatre* is *Theater*,
 *Centre* is *Center*, *Fifth* is *5th*, *Ave.* is *Avenue*, and *&* is *and*.
 
+**In Import › Pages, the preview asks** about every page it couldn't place (no kind or one the site
+doesn't have, several candidates, only a similar name): pick a kind to make it a new page (one kind for
+all the pages without one, at once), pick the existing page it is, or leave it out. Your choices go with
+the next preview and the import. From a program, send them as `choices` (see [agents.md](agents.md)).
+
 - **Two pages match equally:** the page is left out, and both are listed, to say which (give its `slug`).
 - **None matches, but one has a very similar name** (*Palace Theatre Building* and *Palace Theater*):
   the page is left out and the candidates are listed. Give the slug if it's one of them, or add
@@ -145,6 +150,9 @@ Names are compared loosely: case, punctuation and a leading *The* don't matter; 
 
 Pages that are the same page within the bundle (the same id, slug, external id, or name and kind of
 place) are merged into one first.
+
+**Something wrong with one fact** (a broken shape, an id another page already has) skips that fact,
+with a warning; the rest of the page goes in.
 
 ## Importing again, and replacing
 

@@ -90,7 +90,9 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
 **Body**, one of:
 
 - a bundle (`{"sources": […], "pages": […]}`), a list of pages, or one page (`application/json`);
-- `{"bundle": …, "options": {…}, "dry_run": true}` (`application/json`);
+- `{"bundle": …, "options": {…}, "dry_run": true, "choices": {…}}` (`application/json`): `choices`
+  settle pages a preview couldn't place, by their `key`: `{"kind": "building"}` (a new page of that
+  kind), `{"use": "<slug>"}` (that existing page) or `{"skip": true}`;
 - the facts CSV (`text/csv`).
 
 **Options** (in `options`, or as query parameters):
@@ -124,7 +126,9 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
 ```
 
 `action` is `created`, `matched`, `ambiguous` or `similar` (left out; `candidates` lists the pages it
-could be), `not_found` (with `create` off) or `error` (with `error`). Pages are written in one
+could be), `not_found` (with `create` off) or `error` (with `error`; `"needs": "kind"` when it only
+lacks a kind the site has, with the `given_kind`). One item that can't be written is skipped with a
+warning; the rest of its page still goes in. Pages are written in one
 transaction: a page with an error is left out, the rest go in. An import is undone by a moderator under
 *Import › Pages › Recent page imports*. How pages are matched, and everything a page can hold:
 [bundles.md](bundles.md).

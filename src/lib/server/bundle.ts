@@ -358,6 +358,9 @@ export interface ImportReport {
 		page?: string;
 		kind?: string;
 		candidates?: { id: string; slug: string; name: string; kind: string }[];
+		/** what it lacked to be made ("kind"), and the kind it was given */
+		needs?: 'kind';
+		given_kind?: string | null;
 		counts: Record<string, Record<string, number>>;
 		warnings: string[];
 		error?: string;
@@ -367,12 +370,53 @@ export interface ImportReport {
 }
 
 /** Read a bundle (JSON, or the facts CSV) and run it: a preview changes nothing. */
-export async function runImport(sb: SupabaseClient, input: unknown, opts: BundleOptions, preview: boolean): Promise<ImportReport> {
+/**
+ * What to do with a page the last preview couldn't place (by its key, p0, p1…): make it a new page of
+ * this kind, use this existing page (slug), or leave it out.
+ */
+export type PageChoice = { kind?: string; use?: string; skip?: boolean };
+
+/** Read a bundle (JSON, or the facts CSV) and run it, with any choices made in the preview: a preview changes nothing. */
+export async function runImport(sb: SupabaseClient, input: unknown, opts: BundleOptions, preview: boolean, choices: Record<string, PageChoice> = {}): Promise<ImportReport> {
 	const { bundle, problems } = normalizeBundle(input);
 	if (!bundle.pages.length) throw new FormError(problems[0] ?? 'There are no pages in that bundle.');
+	const chosen = Object.keys(choices).length;
+	if (chosen) {
+		bundle.pages = bundle.pages.flatMap((p) => {
+			const c = choices[p.key];
+			if (!c) return [p];
+			if (c.skip) return [];
+			// that page: found by its slug, before (and instead of) any name
+			if (c.use) return [{ ...p, id: undefined, slug: c.use, new: undefined }];
+			// a new page of that kind, even if another page has a name like it
+			if (c.kind) return [{ ...p, kind: c.kind, new: true }];
+			return [p];
+		});
+		if (!bundle.pages.length) throw new FormError('Every page is left out: nothing to import.');
+	}
 	const { data, error } = await sb.rpc('import_pages', { p_bundle: bundle, p_opts: opts, p_preview: preview });
 	if (error) throw new FormError(dbMessage(error));
 	return { ...(data as Omit<ImportReport, 'problems'>), problems };
+}
+
+/** Choices as sent (JSON), checked. */
+export function readChoices(v: unknown): Record<string, PageChoice> {
+	let o = v;
+	if (typeof v === 'string') {
+		try {
+			o = JSON.parse(v || '{}');
+		} catch {
+			throw new FormError('The choices could not be read. Preview again.');
+		}
+	}
+	const out: Record<string, PageChoice> = {};
+	for (const [k, c] of Object.entries((o ?? {}) as Record<string, PageChoice>)) {
+		if (!/^p\d+$/.test(k) || !c || typeof c !== 'object') continue;
+		if (c.skip) out[k] = { skip: true };
+		else if (typeof c.use === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.use)) out[k] = { use: c.use };
+		else if (typeof c.kind === 'string' && /^[a-z_]+$/.test(c.kind)) out[k] = { kind: c.kind };
+	}
+	return out;
 }
 
 /** A file's text as a bundle: JSON (a bundle, a list of pages, one page, or JSON lines), or the facts CSV. */
