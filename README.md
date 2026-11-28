@@ -32,6 +32,7 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
   - [Administration](#administration)
   - [Keeping quality up](#keeping-quality-up)
 - [How the data model works](#how-the-data-model-works)
+- [Uploads: photos, video and size limits](#uploads-photos-video-and-size-limits)
 - [Configuration reference](#configuration-reference)
 - [Project layout](#project-layout)
 - [About the demo data](#about-the-demo-data)
@@ -311,6 +312,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
    - **Several at once:** drop or choose many files. Each gets its own title (from the file name) and date; *Same date for all* fills them in one go. If a JPEG carries a date, it's offered (*The file says 1987-06-02: use it*) but never filled in by itself, since a scan's date is when it was scanned.
    - **The rest is shared:** type, creator, rights, caption, tags, what it shows and the period it shows. Tags start empty: tick the ones you want, or type to filter the list.
    - **Where the camera stood** can be marked when you add one file.
+   - **Video and audio** upload the same way. Among photos, a video is added as a *video* and a recording as *audio*, whatever the shared type says. A video's thumbnail is a frame from its start, and the date a phone or camera recorded in an MP4 or MOV is offered like a photo's. Each file shows how far its upload has got.
    - **Fix it later:** on a media page, *Edit details* changes its type, creator, rights or link, and can replace the file. For many at once, use [Records](#records-many-pages-at-once-as-of-a-year) with *kind: media*.
 
 ### Two things in one page, or the wrong kind? Duplicate
@@ -724,6 +726,15 @@ Key RPCs:
 
 ---
 
+## Uploads: photos, video and size limits
+
+Files go from the browser straight to Supabase Storage (the app server never handles them), into the public `media` bucket, with a progress count for each.
+
+- **Size:** the all-in-one stack accepts files up to **500 MB**. Change it with `UPLOAD_SIZE_LIMIT` (bytes) and restart the `storage` service. With your own Supabase, it's the project's *Upload file size limit* (*Storage → Settings*; the hosted free plan's ceiling is 50 MB). A file over the limit is refused with its size in the message; the rest of the batch is still added, and the refused file stays in the list, marked, to leave out or try again.
+- **Video formats:** anything is stored, but browsers play MP4 (H.264) and WebM everywhere. An iPhone's HEVC `.mov` plays in Safari and may not elsewhere: export it as *Most Compatible*, or convert it, for everyone to see it.
+- **A reverse proxy in front** (Nginx, Caddy, Traefik) has its own body limit for `api.…` (Nginx's default is 1 MB: set `client_max_body_size 500m;`), and its timeouts must allow a slow upload to finish.
+- **Disk:** files live in the `storage-data` volume; back it up with the database.
+
 ## Configuration reference
 
 Almost everything is configured in the app: **Admin → Site settings** (identity, region, map, units, address format, language, sign-ups, tips, captcha) and **Admin → Vocabulary**. Environment variables cover only infrastructure:
@@ -745,6 +756,7 @@ Almost everything is configured in the app: **Admin → Site settings** (identit
 | `ADDRESS_HEADER`, `XFF_DEPTH` | Real client IPs behind a reverse proxy |
 | `NODE_IMAGE`, `PG_IMAGE` | Base images when building with `docker-compose.build.yml` |
 | `JWT_EXP` | Access-token lifetime in seconds (default 3600) |
+| `UPLOAD_SIZE_LIMIT` | The largest media file one upload may be, in bytes (default 524288000, 500 MB). See [Uploads](#uploads-photos-video-and-size-limits) |
 
 **External Supabase (`docker-compose.external.yml`, or `npm run dev`)**
 
@@ -755,6 +767,7 @@ Almost everything is configured in the app: **Admin → Site settings** (identit
 | `SUPABASE_INTERNAL_URL` | How the server reaches Supabase, if different from the public URL |
 | `ORIGIN`, `ADDRESS_HEADER`, `XFF_DEPTH`, `BODY_SIZE_LIMIT`, `PORT`, `HOST` | Standard SvelteKit adapter-node settings |
 | `DATABASE_URL`, `SEED` | For the migration runner |
+| *(upload size)* | Set in your Supabase project (*Storage → Settings → Upload file size limit*; the hosted free plan stops at 50 MB). See [Uploads](#uploads-photos-video-and-size-limits) |
 | `NOMINATIM_URL` | Optional: your own Nominatim search endpoint (`https://…/search`) for address search and the workbench's street corners, instead of nominatim.openstreetmap.org |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `SETUP_TOKEN` | First admin (see [First admin](#first-admin)); needs the service-role key |
 

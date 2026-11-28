@@ -54,3 +54,61 @@ function readTiff(v: DataView, start: number): string | null {
 	if (!m || m[1] === '0000') return null;
 	return `${m[1]}-${m[2]}-${m[3]}`;
 }
+
+/**
+ * When a phone or camera recorded an MP4 or QuickTime (.mov) video: the movie header's creation time.
+ * The header can sit at the end of the file, so only the box headers are read on the way to it.
+ */
+export async function videoDate(file: File): Promise<string | null> {
+	if (!/^video\/(mp4|quicktime|x-m4v|3gpp)/i.test(file.type) && !/\.(mp4|m4v|mov|3gp)$/i.test(file.name)) return null;
+	try {
+		const head = async (at: number, n: number) => new DataView(await file.slice(at, at + n).arrayBuffer());
+		const type = (v: DataView, o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+		/** a box's size and type at `at` */
+		const box = async (at: number) => {
+			const v = await head(at, 16);
+			if (v.byteLength < 8) return null;
+			let size = v.getUint32(0);
+			let hdr = 8;
+			if (size === 1 && v.byteLength >= 16) {
+				size = Number(v.getBigUint64(8));
+				hdr = 16;
+			} else if (size === 0) size = file.size - at;
+			return size >= hdr ? { size, hdr, type: type(v, 4) } : null;
+		};
+		let at = 0;
+		for (let n = 0; n < 64 && at < file.size; n++) {
+			const b = await box(at);
+			if (!b) return null;
+			if (b.type === 'moov') {
+				let inner = at + b.hdr;
+				const end = at + b.size;
+				for (let k = 0; k < 64 && inner < end; k++) {
+					const c = await box(inner);
+					if (!c) return null;
+					if (c.type === 'mvhd') {
+						const v = await head(inner + c.hdr, 12);
+						const secs = v.getUint8(0) === 1 ? Number(v.getBigUint64(4)) : v.getUint32(4);
+						if (!secs) return null;
+						// seconds since 1904-01-01
+						const d = new Date((secs - 2082844800) * 1000);
+						const y = d.getUTCFullYear();
+						if (y < 1980 || d.getTime() > Date.now() + 86400000) return null;
+						return d.toISOString().slice(0, 10);
+					}
+					inner += c.size;
+				}
+				return null;
+			}
+			at += b.size;
+		}
+	} catch {
+		// not readable: no date
+	}
+	return null;
+}
+
+/** The date a file records about itself: a photo's EXIF, or a video's header. */
+export async function fileDate(file: File): Promise<string | null> {
+	return (await exifDate(file)) ?? (await videoDate(file));
+}

@@ -12,8 +12,8 @@
 	import TagSelect from '$lib/components/TagSelect.svelte';
 	import Banner from '$lib/components/Banner.svelte';
 	import { BANNER_TONES, bannerLinksText } from '$lib/banners';
-	import { MEDIA_TYPES, isImage, mediaSrc } from '$lib/media';
-	import { browserClient } from '$lib/supabaseBrowser';
+	import { MEDIA_TYPES, isAudio, isImage, isVideo, mediaSrc } from '$lib/media';
+	import { mediaPath, uploadMedia } from '$lib/upload';
 	import { formatRange, toFuzzyInput } from '$lib/time';
 	import { areaProp, readAreas } from '$lib/geojson';
 	import { PRECISIONS, CONFIDENCES, type TemporalFact } from '$lib/types';
@@ -21,12 +21,16 @@
 	let { data, form } = $props();
 	// replacing a media page's file: its preview until saved
 	let newPreview = $state<string | null>(null);
+	let newPreviewVideo = $state(false);
 	let mediaBusy = $state<string | null>(null);
 	let mediaError = $state<string | null>(null);
 	function pickNew(ev: Event) {
 		const f = (ev.currentTarget as HTMLInputElement).files?.[0];
 		clearNew();
-		if (f?.type.startsWith('image/')) newPreview = URL.createObjectURL(f);
+		if (f?.type.startsWith('image/') || f?.type.startsWith('video/')) {
+			newPreview = URL.createObjectURL(f);
+			newPreviewVideo = f.type.startsWith('video/');
+		}
 	}
 	function clearNew() {
 		if (newPreview) URL.revokeObjectURL(newPreview);
@@ -220,15 +224,20 @@
 			<div class="media-edit">
 				<div class="media-preview">
 					{#if newPreview}
-						<img src={newPreview} alt="The new file" />
+						{#if newPreviewVideo}
+							<!-- svelte-ignore a11y_media_has_caption -->
+							<video src={newPreview} controls preload="metadata" playsinline></video>
+						{:else}
+							<img src={newPreview} alt="The new file" />
+						{/if}
 						<span class="muted small">The new file (saved when you press Save)</span>
+					{:else if src && isVideo(m.media_type, m.mime_type)}
+						<!-- svelte-ignore a11y_media_has_caption -->
+						<video {src} controls preload="metadata" playsinline></video>
+					{:else if src && isAudio(m.media_type, m.mime_type)}
+						<audio {src} controls preload="metadata"></audio>
 					{:else if src && isImage(m.media_type) && !(m.mime_type ?? '').includes('pdf')}
 						<a href={src} target="_blank" rel="noopener"><img {src} alt={e.name} /></a>
-					{:else if src && m.media_type === 'video'}
-						<!-- svelte-ignore a11y_media_has_caption -->
-						<video {src} controls></video>
-					{:else if src && m.media_type === 'audio'}
-						<audio {src} controls></audio>
 					{:else if src}
 						<a class="btn" href={src} target="_blank" rel="noopener">Open the file</a>
 					{/if}
@@ -245,12 +254,11 @@
 						formData.delete('file');
 						if (file instanceof File && file.size > 0) {
 							mediaBusy = 'Uploading…';
-							const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin';
-							const path = `${new Date().getFullYear()}/${crypto.randomUUID()}.${ext}`;
-							const { error } = await browserClient().storage.from('media').upload(path, file, { contentType: file.type || undefined, upsert: false });
+							const path = mediaPath(file);
+							const error = await uploadMedia(path, file, (p) => (mediaBusy = `Uploading… ${Math.round(p * 100)}%`));
 							if (error) {
 								mediaBusy = null;
-								mediaError = error.message;
+								mediaError = error;
 								return cancel();
 							}
 							formData.set('storage_path', path);

@@ -5,7 +5,7 @@ import { parseFuzzyDate } from '$lib/time';
 import { librarySources, resolveInlineSource } from '$lib/server/sources';
 import type { Actions, PageServerLoad } from './$types';
 
-import { MEDIA_TYPES } from '$lib/media';
+import { MEDIA_TYPES, typeForFile } from '$lib/media';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	const { user } = await locals.safeGetSession();
@@ -34,7 +34,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 };
 
 /** One file (or link) of the upload: where it is, and its own title and date. */
-type Item = { storage_path: string | null; external_url: string | null; mime_type: string | null; title: string; captured: string | null };
+type Item = { storage_path: string | null; external_url: string | null; mime_type: string | null; media_type: string | null; title: string; captured: string | null };
 
 /** The files uploaded from the browser (JSON), or one file sent with the form (no JavaScript). */
 async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item[]> {
@@ -53,7 +53,7 @@ async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item
 			if (!title) throw new FormError(`File ${i + 1} needs a title.`);
 			if (!it.storage_path && !it.external_url) throw new FormError(`File ${i + 1} didn’t upload.`);
 			if (it.external_url && !/^https?:\/\//.test(it.external_url)) throw new FormError('A link must start with http(s)://');
-			return { storage_path: it.storage_path ?? null, external_url: it.external_url ?? null, mime_type: it.mime_type ?? null, title, captured: (it.captured ?? '').trim() || null };
+			return { storage_path: it.storage_path ?? null, external_url: it.external_url ?? null, mime_type: it.mime_type ?? null, media_type: it.media_type && MEDIA_TYPES.includes(it.media_type) ? it.media_type : null, title, captured: (it.captured ?? '').trim() || null };
 		});
 	}
 	// No JavaScript: the file came with the form
@@ -70,7 +70,7 @@ async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item
 	const externalUrl = str(fd, 'external_url');
 	if (!storagePath && !externalUrl) throw new FormError('Choose a file, or give a link.');
 	if (externalUrl && !/^https?:\/\//.test(externalUrl)) throw new FormError('A link must start with http(s)://');
-	return [{ storage_path: storagePath, external_url: externalUrl, mime_type: mime, title: required(fd, 'title', 'Title'), captured: str(fd, 'captured') }];
+	return [{ storage_path: storagePath, external_url: externalUrl, mime_type: mime, media_type: null, title: required(fd, 'title', 'Title'), captured: str(fd, 'captured') }];
 }
 
 export const actions: Actions = {
@@ -78,7 +78,7 @@ export const actions: Actions = {
 		await requireEditor(locals);
 		const fd = await request.formData();
 		const sb = locals.supabase;
-		const made: { slug: string; name: string; storage_path: string | null; external_url: string | null; mime_type: string | null }[] = [];
+		const made: { slug: string; name: string; storage_path: string | null; external_url: string | null; mime_type: string | null; media_type: string }[] = [];
 		try {
 			// read a pasted shape first, so a bad one doesn't leave a half-made page
 			const view = geometryFromForm(fd);
@@ -122,7 +122,8 @@ export const actions: Actions = {
 				}
 				const mi = await sb.from('media_items').insert({
 					entity_id: entity.id,
-					media_type: mediaType,
+					// a video or recording among photos keeps its own type
+					media_type: it.media_type ?? typeForFile(it.mime_type, mediaType),
 					storage_path: it.storage_path,
 					external_url: it.external_url,
 					mime_type: it.mime_type,
@@ -169,14 +170,14 @@ export const actions: Actions = {
 					});
 					if (r.error) throw new FormError(dbMessage(r.error));
 				}
-				made.push({ slug: entity.slug, name: it.title, storage_path: it.storage_path, external_url: it.external_url, mime_type: it.mime_type });
+				made.push({ slug: entity.slug, name: it.title, storage_path: it.storage_path, external_url: it.external_url, mime_type: it.mime_type, media_type: it.media_type ?? typeForFile(it.mime_type, mediaType) });
 			}
 		} catch (e) {
 			if (e instanceof SyntaxError) return fail(400, { error: 'Invalid GeoJSON for the viewpoint.', made });
 			if (e instanceof FormError) return fail(400, { error: made.length ? `${e.message} (${made.length} added before that.)` : e.message, made });
 			throw e;
 		}
-		if (made.length === 1) redirect(303, `/e/${made[0].slug}`);
+		if (made.length === 1 && !fd.get('stay')) redirect(303, `/e/${made[0].slug}`);
 		return { made };
 	}
 };

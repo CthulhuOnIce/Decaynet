@@ -139,7 +139,8 @@ services:
       PGRST_JWT_SECRET: ${JWT_SECRET}
       AUTH_JWT_SECRET: ${JWT_SECRET}
       DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
-      FILE_SIZE_LIMIT: 52428800
+      # the largest file one upload may be, in bytes (default 500 MB: room for phone video)
+      FILE_SIZE_LIMIT: ${UPLOAD_SIZE_LIMIT:-524288000}
       STORAGE_BACKEND: file
       FILE_STORAGE_BACKEND_PATH: /var/lib/storage
       TENANT_ID: stub

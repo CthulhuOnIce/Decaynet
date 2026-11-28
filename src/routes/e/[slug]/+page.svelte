@@ -12,7 +12,8 @@
 	import TableOfContents from '$lib/components/TableOfContents.svelte';
 	import Banner from '$lib/components/Banner.svelte';
 	import { formatFuzzy, formatRange } from '$lib/time';
-	import { isImage, mediaSrc } from '$lib/media';
+	import { isAudio, isImage, isVideo, mediaSrc } from '$lib/media';
+	import MediaThumb from '$lib/components/MediaThumb.svelte';
 	import { exportsFor } from '$lib/exports';
 	import type { RelationRow } from '$lib/types';
 	import type { TocItem } from '$lib/toc';
@@ -272,13 +273,13 @@
 			{/if}
 			{#if mainMedia}
 				<figure class="hero">
-					{#if data.media && isImage(data.media.media_type)}
-						<img src={mainMedia} alt={e.name} />
-					{:else if data.media?.media_type === 'video'}
+					{#if data.media && isVideo(data.media.media_type, data.media.mime_type)}
 						<!-- svelte-ignore a11y_media_has_caption -->
-						<video src={mainMedia} controls></video>
-					{:else if data.media?.media_type === 'audio'}
-						<audio src={mainMedia} controls></audio>
+						<video src={mainMedia} controls preload="metadata" playsinline></video>
+					{:else if data.media && isAudio(data.media.media_type, data.media.mime_type)}
+						<audio src={mainMedia} controls preload="metadata"></audio>
+					{:else if data.media && isImage(data.media.media_type) && !(data.media.mime_type ?? '').includes('pdf')}
+						<img src={mainMedia} alt={e.name} />
 					{:else}
 						<a class="btn" href={mainMedia} target="_blank" rel="noopener">Open file</a>
 					{/if}
@@ -373,11 +374,7 @@
 						{@const mi = Array.isArray(g.media_items) ? g.media_items[0] : g.media_items}
 						{@const src = mi ? mediaSrc(mi.storage_path, mi.external_url) : null}
 						<a href="/e/{g.slug}" class="tile">
-							{#if src && mi && isImage(mi.media_type)}
-								<img {src} alt={g.name} loading="lazy" />
-							{:else}
-								<span class="file">{mi?.media_type ?? 'file'}</span>
-							{/if}
+							<MediaThumb {src} mediaType={mi?.media_type} mime={mi?.mime_type} alt={g.name} />
 							<span class="cap">{formatFuzzy(g.exists_from, g.exists_from_precision)} · {g.name}</span>
 						</a>
 					{/each}
@@ -695,17 +692,8 @@
 		overflow: hidden;
 		border: 1px solid var(--line);
 	}
-	.tile img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
+	.tile :global(img) {
 		filter: sepia(0.2);
-	}
-	.tile .file {
-		display: grid;
-		place-items: center;
-		height: 100%;
-		color: var(--muted);
 	}
 	.tile .cap {
 		position: absolute;

@@ -5,19 +5,22 @@
 	import GeometryPicker from '$lib/components/GeometryPicker.svelte';
 	import TemporalFields from '$lib/components/TemporalFields.svelte';
 	import TagChooser from '$lib/components/TagChooser.svelte';
-	import { browserClient } from '$lib/supabaseBrowser';
-	import { exifDate } from '$lib/exif';
-	import { mediaSrc } from '$lib/media';
+	import MediaThumb from '$lib/components/MediaThumb.svelte';
+	import { mediaPath, sizeLabel, uploadMedia } from '$lib/upload';
+	import { fileDate } from '$lib/exif';
+	import { mediaSrc, typeForFile } from '$lib/media';
 
 	let { data, form } = $props();
 
 	/** a file to add: its preview, and its own title and date */
-	type Pick = { key: number; file: File; preview: string | null; title: string; captured: string; fileDate: string | null };
+	type Pick = { key: number; file: File; preview: string | null; title: string; captured: string; fileDate: string | null; failed?: string | null; uploaded?: boolean };
 	let files = $state<Pick[]>([]);
 	let seq = 0;
 	let link = $state('');
 	let linkTitle = $state(untrack(() => data.title ?? ''));
 	let tags = $state<string[]>([]);
+	/** the type chosen for them all; a video or recording among photos keeps its own */
+	let sharedType = $state('photo');
 	let busy = $state<string | null>(null);
 	let uploadError = $state<string | null>(null);
 	let dragging = $state(false);
@@ -30,13 +33,13 @@
 			const p: Pick = {
 				key: ++seq,
 				file,
-				preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+				preview: file.type.startsWith('image/') || file.type.startsWith('video/') ? URL.createObjectURL(file) : null,
 				title: files.length === 0 && data.title ? data.title : titleOf(file),
 				captured: '',
 				fileDate: null
 			};
 			files.push(p);
-			const d = await exifDate(file);
+			const d = await fileDate(file);
 			const live = files.find((x) => x.key === p.key);
 			if (live) live.fileDate = d;
 		}
@@ -73,7 +76,7 @@
 	</p>
 	<div aria-live="polite">
 		{#if form?.error}<p class="notice error">{form.error}</p>{/if}
-		{#if uploadError}<p class="notice error">Upload failed: {uploadError}</p>{/if}
+		{#if uploadError}<p class="notice error">{uploadError}</p>{/if}
 	</div>
 
 	{#if form && 'made' in form && form.made?.length && !form.error}
@@ -84,7 +87,7 @@
 					{@const src = mediaSrc(m.storage_path, m.external_url)}
 					<li>
 						<a href="/e/{m.slug}">
-							{#if src && (m.mime_type ?? 'image/').startsWith('image/')}<img {src} alt="" loading="lazy" />{/if}
+							{#if src}<span class="mthumb"><MediaThumb {src} mediaType={m.media_type} mime={m.mime_type} /></span>{/if}
 							<span>{m.name}</span>
 						</a>
 					</li>
@@ -100,6 +103,7 @@
 		class="stack"
 		use:enhance={async ({ formData, cancel }) => {
 			uploadError = null;
+			files.forEach((f) => (f.uploaded = false));
 			formData.delete('file');
 			const items: Record<string, unknown>[] = [];
 			if (files.length) {
@@ -107,18 +111,30 @@
 					uploadError = 'Every file needs a title.';
 					return cancel();
 				}
+				// a file that won't upload (too big, say) stays in the list; the rest are added
+				const failed: string[] = [];
 				for (const [i, f] of files.entries()) {
-					busy = files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : 'Uploading…';
-					const ext = f.file.name.includes('.') ? f.file.name.split('.').pop()!.toLowerCase() : 'bin';
-					const path = `${new Date().getFullYear()}/${crypto.randomUUID()}.${ext}`;
-					const { error } = await browserClient().storage.from('media').upload(path, f.file, { contentType: f.file.type || undefined, upsert: false });
+					const path = mediaPath(f.file);
+					const of = files.length > 1 ? ` ${i + 1} of ${files.length}` : '';
+					busy = `Uploading${of}…`;
+					const error = await uploadMedia(path, f.file, (p) => (busy = `Uploading${of}… ${Math.round(p * 100)}%`));
 					if (error) {
-						busy = null;
-						uploadError = `${f.file.name}: ${error.message}`;
-						return cancel();
+						failed.push(`${f.file.name}: ${error}`);
+						f.failed = error;
+						continue;
 					}
-					items.push({ storage_path: path, mime_type: f.file.type || null, title: f.title.trim(), captured: f.captured.trim() || null });
+					f.failed = null;
+					f.uploaded = true;
+					items.push({ storage_path: path, mime_type: f.file.type || null, media_type: typeForFile(f.file.type, sharedType), title: f.title.trim(), captured: f.captured.trim() || null });
 				}
+				if (failed.length)
+					uploadError = `${failed.length === 1 ? 'Didn’t upload' : `${failed.length} files didn’t upload`}${items.length ? ` (the other ${items.length} did)` : ''}: ${failed.join(' · ')}`;
+				if (!items.length) {
+					busy = null;
+					return cancel();
+				}
+				// stay on this page (not off to the one new page) so the ones left over can be fixed
+				if (failed.length) formData.set('stay', '1');
 			} else if (link.trim()) {
 				items.push({ external_url: link.trim(), title: linkTitle.trim(), captured: (formData.get('link_captured') as string) || null });
 			} else {
@@ -130,9 +146,10 @@
 			return async ({ result, update }) => {
 				busy = null;
 				await update({ reset: false });
-				if (result.type === 'success') {
-					files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
-					files = [];
+				if (result.type === 'success' || result.type === 'redirect') {
+					// keep only what didn't upload, to try again or leave out
+					files.filter((f) => f.uploaded).forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+					files = files.filter((f) => !f.uploaded);
 					link = '';
 				}
 			};
@@ -152,7 +169,7 @@
 			>
 				<input type="file" multiple accept="image/*,video/*,audio/*,application/pdf" onchange={onpick} />
 				<strong>{files.length ? 'Add more files' : 'Choose files'}</strong>
-				<span class="muted small">or drop them here · images, video, audio, PDF · several at once is fine</span>
+				<span class="muted small">or drop them here · photos, scans, video, audio, PDF · several at once is fine</span>
 			</label>
 
 			{#if files.length}
@@ -166,7 +183,7 @@
 				<ul class="files">
 					{#each files as f, i (f.key)}
 						<li>
-							{#if f.preview}<img src={f.preview} alt="" />{:else}<span class="ftype">{f.file.type.split('/')[0] || 'file'}</span>{/if}
+							{#if f.preview}<span class="fprev"><MediaThumb src={f.preview} mediaType={typeForFile(f.file.type, sharedType)} mime={f.file.type} /></span>{:else}<span class="ftype">{f.file.type.split('/')[0] || 'file'}</span>{/if}
 							<div class="ffields">
 								<label class="sr-only" for="ft-{f.key}">Title of {f.file.name}</label>
 								<input id="ft-{f.key}" bind:value={f.title} required placeholder="Main Street looking north from 7th Ave" />
@@ -179,7 +196,11 @@
 										</button>
 									{/if}
 								</div>
-								<span class="muted small">{f.file.name} · {f.file.size < 1024 * 1024 ? `${Math.max(1, Math.round(f.file.size / 1024))} KB` : `${(f.file.size / 1024 / 1024).toFixed(1)} MB`}</span>
+								<span class="muted small">
+									{f.file.name} · {sizeLabel(f.file.size)}
+									{#if f.failed}<strong class="bad">· didn't upload: {f.failed}</strong>{/if}
+									{#if typeForFile(f.file.type, sharedType) !== sharedType}· added as <strong>{typeForFile(f.file.type, sharedType)}</strong>{/if}
+								</span>
 							</div>
 							<button type="button" class="ghost x" onclick={() => remove(f.key)} aria-label="Leave out {f.file.name}">×</button>
 							{#if i === 0 && many}<span class="sr-only">and {files.length - 1} more</span>{/if}
@@ -203,7 +224,7 @@
 		<div class="fields">
 			<div>
 				<label for="mt">Type</label>
-				<select id="mt" name="media_type">
+				<select id="mt" name="media_type" bind:value={sharedType}>
 					{#each data.mediaTypes as t (t)}<option value={t}>{kindLabel(t)}</option>{/each}
 				</select>
 			</div>
@@ -298,13 +319,16 @@
 		gap: 10px;
 		align-items: start;
 	}
-	.files img,
+	.fprev,
 	.ftype {
 		width: 84px;
 		height: 64px;
-		object-fit: cover;
 		border-radius: 4px;
+		overflow: hidden;
 		background: var(--bg);
+	}
+	.fprev {
+		display: block;
 	}
 	.ftype {
 		display: grid;
@@ -343,6 +367,10 @@
 		cursor: pointer;
 		text-decoration: underline;
 	}
+	.bad {
+		color: var(--danger);
+		font-weight: 500;
+	}
 	.linkbox {
 		margin-top: 10px;
 	}
@@ -375,17 +403,18 @@
 		gap: 4px;
 		font-size: 0.85rem;
 	}
-	.made img {
+	.mthumb {
+		display: block;
 		width: 100%;
 		aspect-ratio: 4 / 3;
-		object-fit: cover;
 		border-radius: 4px;
+		overflow: hidden;
 	}
 	@media (max-width: 560px) {
 		.files li {
 			grid-template-columns: 64px 1fr auto;
 		}
-		.files img,
+		.fprev,
 		.ftype {
 			width: 64px;
 			height: 52px;

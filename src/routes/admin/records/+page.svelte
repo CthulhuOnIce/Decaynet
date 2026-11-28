@@ -9,6 +9,7 @@
 	import { NEW_SOURCE } from '$lib/sources';
 	import { SEARCH_PROPS } from '$lib/advancedSearch';
 	import { mediaSrc } from '$lib/media';
+	import MediaThumb from '$lib/components/MediaThumb.svelte';
 	import { toFuzzyInput } from '$lib/time';
 	import { CONFIDENCES, type Vocabulary } from '$lib/types';
 	import {
@@ -973,8 +974,7 @@
 								{@const t = cellText(r, c)}
 								{#if c.id === 'image' && r.media}
 									{@const src = mediaSrc(r.media.path, r.media.url)}
-									{#if src && (r.media.mime ?? 'image/').startsWith('image/')}<a href="/e/{r.slug}" target="_blank" rel="noopener" class="thumb"><img {src} alt="" loading="lazy" /></a>
-									{:else if src}<a href={src} target="_blank" rel="noopener">{r.media.type} ↗</a>{/if}
+									{#if src}<a href="/e/{r.slug}" target="_blank" rel="noopener" class="thumb" title="Open {r.name}"><MediaThumb {src} mediaType={r.media.type} mime={r.media.mime} /></a>{/if}
 								{:else if c.id === 'banners' && r.banners?.length}
 									{#each r.banners as b (b.id)}<span class="bn tone-{b.tone}" title={b.note ?? ''}>{b.icon ?? ''} {b.label}{b.note ? ' …' : ''}</span>{/each}
 								{:else if c.id === 'parent' && r.parent}<a href="/e/{r.parent.slug}" target="_blank" rel="noopener">{r.parent.name}</a>
@@ -1461,8 +1461,9 @@
 		color: var(--muted);
 		font-weight: 400;
 	}
-	.thumb img {
+	.thumb {
 		display: block;
+		overflow: hidden;
 		width: 72px;
 		height: 54px;
 		object-fit: cover;

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { EntitySnapshot } from '$lib/types';
 	import { formatFuzzy, formatRange } from '$lib/time';
-	import { isImage, mediaSrc } from '$lib/media';
+	import { mediaSrc } from '$lib/media';
+	import MediaThumb from './MediaThumb.svelte';
 	import Badge from './Badge.svelte';
 	import KindBadge from './KindBadge.svelte';
 
@@ -78,11 +79,7 @@
 				{#each snap.media.slice(0, 4) as m (m.id)}
 					{@const src = mediaSrc(m.storage_path, m.external_url)}
 					<a href="/e/{m.slug}" title="{m.name} ({formatFuzzy(m.captured, m.captured_precision)})">
-						{#if src && isImage(m.media_type)}
-							<img {src} alt={m.name} loading="lazy" />
-						{:else}
-							<span class="file">{m.media_type}</span>
-						{/if}
+						<MediaThumb {src} mediaType={m.media_type} alt={m.name} />
 						<span class="cap">{formatFuzzy(m.captured, m.captured_precision)}</span>
 					</a>
 				{/each}
@@ -251,18 +248,8 @@
 		border-radius: 4px;
 		overflow: hidden;
 	}
-	.media img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
+	.media :global(img) {
 		filter: sepia(0.25);
-	}
-	.media .file {
-		display: grid;
-		place-items: center;
-		height: 100%;
-		color: var(--muted);
-		font-size: 0.8rem;
 	}
 	.media .cap {
 		position: absolute;

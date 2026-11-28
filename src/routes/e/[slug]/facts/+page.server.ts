@@ -5,7 +5,7 @@ import { discardSource, madeSource, resolveInlineSource, sourceOptions, type Mad
 import { areaProp, readAreas } from '$lib/geojson';
 import type { RelationRow, Space } from '$lib/types';
 import { isTone, parseBannerLinks } from '$lib/banners';
-import { MEDIA_TYPES } from '$lib/media';
+import { MEDIA_TYPES, typeForFile } from '$lib/media';
 import { bannerTemplates, pageBanners } from '$lib/server/banners';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -149,8 +149,10 @@ export const actions: Actions = {
 	updateMedia: action(async ({ fd, entityId, event }) => {
 		const sb = event.locals.supabase;
 		const { data: old } = await sb.from('media_items').select('storage_path').eq('entity_id', entityId).maybeSingle();
-		const type = str(fd, 'media_type') ?? 'photo';
-		if (!MEDIA_TYPES.includes(type)) throw new FormError('Pick one of the types.');
+		const chosen = str(fd, 'media_type') ?? 'photo';
+		if (!MEDIA_TYPES.includes(chosen)) throw new FormError('Pick one of the types.');
+		// a photo replaced by a video becomes a video (and so on), whatever the box still said
+		const type = str(fd, 'storage_path') ? typeForFile(str(fd, 'mime_type'), chosen) : chosen;
 		const link = str(fd, 'external_url');
 		if (link && !/^https?:\/\//.test(link)) throw new FormError('A link must start with http(s)://');
 		const bearing = str(fd, 'bearing');
