@@ -1,0 +1,3947 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Decaynet API",
+    "version": "1",
+    "description": "The JSON API of a Decaynet site: the time-machine map's data, search, and whole pages in and out (page bundles). Reads are public, and private pages are seen only by those allowed. Writing needs a signed-in user: the browser's session cookie, or `Authorization: Bearer <access token>` from the site's Supabase auth (see docs/agents.md). Every response that depends on who's asking is never publicly cached.",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "url": "https://www.gnu.org/licenses/agpl-3.0.html"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This site"
+    }
+  ],
+  "tags": [
+    {
+      "name": "pages",
+      "description": "Whole pages as page bundles: export, import, and what the site calls things."
+    },
+    {
+      "name": "map",
+      "description": "What the time-machine map shows."
+    },
+    {
+      "name": "search"
+    },
+    {
+      "name": "meta"
+    }
+  ],
+  "paths": {
+    "/api/vocabulary": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "summary": "What this site calls things, and an example bundle",
+        "description": "Kinds of page, conditions, link types (and the kinds they join), facts (and value types), tags, banner templates, event types, article statuses and the other fixed lists, with an example page bundle. Read it once before writing a bundle. Public; cached for 5 minutes.",
+        "responses": {
+          "200": {
+            "description": "The vocabulary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vocabulary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bundle": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "summary": "Export pages",
+        "description": "Pages as a page bundle (JSON, which imports back in), a facts CSV (one row a fact; imports back in) or a pages CSV (one row a page). With no filter: every page you can see, up to 5,000. Every year of every page, with the sources it cites.",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "What to return.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "facts.csv",
+                "pages.csv"
+              ],
+              "default": "json"
+            }
+          },
+          {
+            "name": "slugs",
+            "in": "query",
+            "description": "Pages by slug, comma-separated (also slug).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "Pages by id, comma-separated.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Kinds, comma-separated (also kinds).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "A tag slug (and its sub-traits).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Name contains.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many pages.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000,
+              "default": 5000
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "0: no Content-Disposition (show in the browser).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bundle"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/import": {
+      "post": {
+        "tags": [
+          "pages"
+        ],
+        "summary": "Import pages (dry run first)",
+        "description": "Import a page bundle: each page is matched (id, slug, external id, then any name it's had, spelled loosely, with a compatible kind) or made, and what it says is added, skipping what's already there. A dry run reports the same and changes nothing. An import is one batch that a moderator can undo. Needs the bulk edit and edit content permissions. At most 1,000 pages a request.",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Work it out; change nothing.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true",
+                "0",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "create",
+            "in": "query",
+            "description": "Make pages that aren't found (default true).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true",
+                "0",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "match_names",
+            "in": "query",
+            "description": "Find pages by name (default true).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true",
+                "0",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "private",
+            "in": "query",
+            "description": "New pages are private (default: the site's setting).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true",
+                "0",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "confidence",
+            "in": "query",
+            "description": "For facts that don't say.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "confirmed",
+                "probable",
+                "approximate",
+                "speculative",
+                "disputed"
+              ]
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Cite this source (a library source's title or id) on facts that don't say.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "default_kind",
+            "in": "query",
+            "description": "For new pages that don't say.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Shown in the list of imports.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/bundle"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/page"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "description": "A bundle with options.",
+                    "properties": {
+                      "bundle": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/bundle"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/page"
+                            }
+                          }
+                        ]
+                      },
+                      "dry_run": {
+                        "type": "boolean"
+                      },
+                      "options": {
+                        "$ref": "#/components/schemas/import_options"
+                      }
+                    },
+                    "required": [
+                      "bundle"
+                    ]
+                  }
+                ]
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "type": "string",
+                "description": "The facts CSV (as exported)."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What it matched, made and added (or would).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/import_report"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/snapshot": {
+      "get": {
+        "tags": [
+          "map"
+        ],
+        "summary": "Everything on the map on a date",
+        "description": "GeoJSON of every page standing on the date (each with the name, condition, occupants… it had then), and the ghosts of ones already gone.",
+        "parameters": [
+          {
+            "name": "at",
+            "in": "query",
+            "description": "The date: YYYY-MM-DD.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Kinds, comma-separated.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only pages with this tag (slug).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ghosts",
+            "in": "query",
+            "description": "0: leave out what was gone by then.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "description": "west,south,east,north in degrees.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^-?[0-9.]+,-?[0-9.]+,-?[0-9.]+,-?[0-9.]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The features.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A GeoJSON FeatureCollection.",
+                  "properties": {
+                    "type": {
+                      "const": "FeatureCollection"
+                    },
+                    "features": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/entity/{id}": {
+      "get": {
+        "tags": [
+          "map"
+        ],
+        "summary": "One page as of a date",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "description": "The date: YYYY-MM-DD (default today).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page then.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Its name, condition, address, facts, links and other names then, and whether it existed yet (phase: future, present, past)."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/moments": {
+      "get": {
+        "tags": [
+          "map"
+        ],
+        "summary": "Events and dated media near a date",
+        "parameters": [
+          {
+            "name": "at",
+            "in": "query",
+            "description": "The date: YYYY-MM-DD.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "years",
+            "in": "query",
+            "description": "Within this many years of it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50,
+              "default": 5
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "description": "west,south,east,north in degrees.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^-?[0-9.]+,-?[0-9.]+,-?[0-9.]+,-?[0-9.]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Located events and media.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "A GeoJSON FeatureCollection.",
+                  "properties": {
+                    "type": {
+                      "const": "FeatureCollection"
+                    },
+                    "features": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Find pages by any name they have had",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "At least 2 characters.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2
+            }
+          },
+          {
+            "name": "kinds",
+            "in": "query",
+            "description": "Kinds, comma-separated.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Best first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "slug": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "matched_name": {
+                        "type": "string",
+                        "description": "The name (maybe a former one) that matched."
+                      },
+                      "exists_from": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date"
+                      },
+                      "exists_to": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date"
+                      },
+                      "score": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/search/at": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Find what was there in a year, by the names and addresses of then",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "At least 2 characters.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "description": "The year.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/crossing": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Find a street corner",
+        "description": "Where two streets meet (\"Broadway & 5th Ave\"): the site's own streets first, as they were in a year, then today's map (OpenStreetMap). Signed in.",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "\"Street & Street\".",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "near",
+            "in": "query",
+            "description": "lon,lat to look near.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "description": "A year (YYYY).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "osm",
+            "in": "query",
+            "description": "1: look on today's map even if the wiki has it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where they meet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "lon": {
+                            "type": "number"
+                          },
+                          "lat": {
+                            "type": "number"
+                          },
+                          "a": {
+                            "type": "string"
+                          },
+                          "b": {
+                            "type": "string"
+                          },
+                          "gap_m": {
+                            "type": "number"
+                          },
+                          "from": {
+                            "enum": [
+                              "wiki",
+                              "osm",
+                              "mixed"
+                            ]
+                          },
+                          "then": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "streets": {
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "sides": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "description": "What was found for each street, and suggestions for one not found."
+                    },
+                    "nearest": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Both found but not meeting: the middle of their closest approach."
+                    },
+                    "lines": {
+                      "type": "object",
+                      "description": "A GeoJSON FeatureCollection.",
+                      "properties": {
+                        "type": {
+                          "const": "FeatureCollection"
+                        },
+                        "features": {
+                          "type": "array"
+                        }
+                      }
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schema/bundle.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "The page bundle as JSON Schema",
+        "responses": {
+          "200": {
+            "description": "JSON Schema 2020-12.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "Up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "db": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "{ok, have, need}: whether the database is up to date with this app."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unreachable."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "An access token from the site's Supabase auth: POST {supabase url}/auth/v1/token?grant_type=password with the public anon key as apikey and {email, password}. It lasts an hour. Accepted on /api/* only."
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sb-decaynet-auth-token",
+        "description": "The browser's session (signing in on the site)."
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "What went wrong.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "source": {
+        "type": "object",
+        "description": "A source the bundle's facts cite. Found in the site's library (by id, then URL, then title and author) before one is added.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "What facts in this bundle call it (default: its title). Articles cite it as [cite:key] or [cite:key|p. 3]."
+          },
+          "id": {
+            "type": "string",
+            "description": "A library source's id (uuid).",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "book",
+              "newspaper",
+              "periodical",
+              "website",
+              "archive",
+              "map",
+              "photograph",
+              "public_record",
+              "oral_history",
+              "directory",
+              "film",
+              "other"
+            ]
+          },
+          "author": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "published": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it was published.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `published`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `published`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "archive_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Where it is held: \"Calumet Regional Archives\"."
+          },
+          "call_number": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "title"
+            ]
+          },
+          {
+            "required": [
+              "id"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "name": {
+        "type": "object",
+        "description": "A name the page had, when.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "official",
+              "common",
+              "historic",
+              "alternate",
+              "nickname",
+              "misspelling"
+            ],
+            "default": "official"
+          },
+          "language": {
+            "type": "string",
+            "default": "en"
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "condition": {
+        "type": "object",
+        "description": "The page's condition over a span of time.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "A condition: an id or label from /api/vocabulary (conditions), e.g. \"active\", \"Abandoned\", \"fire damaged\"."
+          },
+          "condition": {
+            "type": "string",
+            "description": "Read as `status`."
+          },
+          "description": {
+            "type": "string",
+            "description": "Public context for it: \"Closed after the 1953 fire.\""
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "fact": {
+        "type": "object",
+        "description": "An attribute of the page over time.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A fact: an id or label from /api/vocabulary (facts), e.g. \"floors\", \"Architect\"."
+          },
+          "fact": {
+            "type": "string",
+            "description": "Read as `key`."
+          },
+          "value": {
+            "description": "Its value: a number for number facts (a numeric string is read as one), else text or a link."
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "address": {
+        "type": "object",
+        "description": "An address the page had, when.",
+        "properties": {
+          "raw": {
+            "type": "string",
+            "description": "The address as written: \"512 Broadway\", \"512 Broadway, Suite 3\". Its house number and street are read from it."
+          },
+          "address": {
+            "type": "string",
+            "description": "Read as `raw`."
+          },
+          "house_number": {
+            "type": "string"
+          },
+          "street": {
+            "type": "string",
+            "description": "The street: a street page's name or slug (found by any name it's had)."
+          },
+          "unit": {
+            "type": "string"
+          },
+          "postal_code": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "link": {
+        "type": "object",
+        "description": "A link from this page to another, over time.",
+        "properties": {
+          "predicate": {
+            "type": "string",
+            "description": "A link type: an id or label (or the reverse label) from /api/vocabulary (link_types): \"occupies\", \"lived at\", \"is on\", \"was designed by\", \"owns\"…"
+          },
+          "type": {
+            "type": "string",
+            "description": "Read as `predicate`."
+          },
+          "relation": {
+            "type": "string",
+            "description": "Read as `predicate`."
+          },
+          "link": {
+            "type": "string",
+            "description": "Read as `predicate`."
+          },
+          "target": {
+            "type": "string",
+            "description": "The page at the other end: a page in this bundle (its name or slug), an existing page (name, slug, id or /e/slug link), or a new one if its kind is known."
+          },
+          "object": {
+            "type": "string",
+            "description": "Read as `target`."
+          },
+          "to": {
+            "type": "string",
+            "description": "Read as `target`."
+          },
+          "subject": {
+            "type": "string",
+            "description": "The other end, with direction \"in\"."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "out",
+              "in"
+            ],
+            "default": "out",
+            "description": "out: this page is the subject (\"this occupies target\"); in: the target is (\"target owns this\")."
+          },
+          "target_kind": {
+            "type": "string",
+            "description": "The other end's kind, to find it, or to make it if it doesn't exist. An id or label from /api/vocabulary (kinds)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Read as `target_kind`."
+          },
+          "qualifiers": {
+            "type": "object",
+            "description": "Extras on the link: { \"office\": \"Mayor\" }."
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "shape": {
+        "type": "object",
+        "description": "Where the page was and what shape, over time.",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "shape",
+              "footprint",
+              "centerline",
+              "point",
+              "boundary",
+              "viewpoint"
+            ],
+            "default": "shape"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "GeoJSON geometry in longitude/latitude (WGS 84, EPSG:4326): Point, LineString, Polygon, Multi*, or a Feature (its geometry is used).",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Point",
+                  "MultiPoint",
+                  "LineString",
+                  "MultiLineString",
+                  "Polygon",
+                  "MultiPolygon",
+                  "GeometryCollection",
+                  "Feature"
+                ]
+              },
+              "coordinates": {
+                "type": "array"
+              },
+              "geometry": {
+                "type": "object"
+              },
+              "geometries": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [
+          "geometry"
+        ],
+        "additionalProperties": false
+      },
+      "tag": {
+        "type": "object",
+        "description": "A tag on the page, over time.",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "A tag: its slug or label (\"soul-food\", \"Restaurant\"). Sub-traits imply their parents."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Read as `tag`."
+          },
+          "label": {
+            "type": "string",
+            "description": "Read as `tag`."
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it became true.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it stopped being true (leave it out if it still is).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year (or date) it was true, as in a directory listing: from and until then.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "How sure. Default: the import's confidence option (probable); a \"c.\" date means approximate."
+          },
+          "source": {
+            "type": "string",
+            "description": "The source it's cited to: a key in the bundle's sources, a source's title, or a library source's id. Default: the import's source option."
+          },
+          "source_detail": {
+            "type": "string",
+            "description": "Where in the source: \"p. 214\", \"frame 12\", \"sheet 5\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "An editor's note."
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "listed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "seen": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "page": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "citation": {
+            "type": "string",
+            "description": "Read as `source_detail`."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Read as `note`."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "external_id": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "wikidata",
+              "osm",
+              "ohm",
+              "wikipedia",
+              "commons",
+              "geonames"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id there: \"Q42\", \"way/123\"."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "source",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "banner": {
+        "type": "object",
+        "description": "A banner: a template from the library (with a note for this page), or one of its own (tone, icon, title, body, links).",
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "A banner template: its id or label from /api/vocabulary (banners): \"stub\", \"unsourced\"."
+          },
+          "note": {
+            "type": "string",
+            "description": "A note for this page, filled into the template's text."
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "notice",
+              "content",
+              "style",
+              "warning",
+              "success",
+              "info",
+              "history"
+            ]
+          },
+          "icon": {
+            "type": "string",
+            "description": "One emoji or symbol.",
+            "maxLength": 16
+          },
+          "title": {
+            "type": "string",
+            "description": "Inline markdown."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "links_title": {
+            "type": "string",
+            "description": "The heading of the box of links beside it."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "href": {
+                  "type": "string",
+                  "description": "A page slug, a /path, an #anchor or an https:// address."
+                }
+              },
+              "required": [
+                "label",
+                "href"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The box of links."
+          }
+        },
+        "additionalProperties": false
+      },
+      "article": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Markdown. [[slug]] or [[slug|label]] links a page; [cite:key] or [cite:key|p. 3] cites a source; {{template}} or {{template|note}} on a line of its own places a banner; ## headings make the Contents."
+          },
+          "status": {
+            "type": "string",
+            "description": "An article status from /api/vocabulary (article_statuses): \"stub\", \"draft\", \"good\"…"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "append",
+              "if_empty"
+            ],
+            "default": "replace",
+            "description": "replace: a new revision (the old text stays in the history); append: added at the end; if_empty: only if the page has no text yet."
+          },
+          "edit_summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "page": {
+        "type": "object",
+        "description": "A page and everything known about it. Only name is required (or the id or slug of a page that exists); a new page also needs a kind (or the import's default_kind).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "An existing page's id.",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string",
+            "description": "An existing page's slug, or the slug for a new one.",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name now. A matched page keeps its own name, and this one is added as another name."
+          },
+          "title": {
+            "type": "string",
+            "description": "Read as `name`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "An id or label from /api/vocabulary (kinds)."
+          },
+          "type": {
+            "type": "string",
+            "description": "Read as `kind`."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line. Filled in on a page that has none."
+          },
+          "description": {
+            "type": "string",
+            "description": "Read as `summary`."
+          },
+          "lede": {
+            "type": "string",
+            "description": "Read as `summary`."
+          },
+          "from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it began (built, founded, born). Filled in where unknown.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "When it ended (demolished, dissolved, died).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ],
+            "description": "Of its lifespan."
+          },
+          "built": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "founded": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "born": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "exists_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "opened": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `from`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "in": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "One year it existed (from and until then).",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "year": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `in`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "demolished": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "dissolved": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "died": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "exists_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "exists_until": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "closed": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Read as `until`.",
+            "examples": [
+              "1926",
+              "1920s",
+              "May 1926",
+              "c. 1926",
+              1926
+            ]
+          },
+          "aka": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other names: used to find the page, and kept as names."
+          },
+          "also_known_as": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Read as `aka`."
+          },
+          "other_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Read as `aka`."
+          },
+          "formerly": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Read as `aka`."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Hidden from the public until published."
+          },
+          "new": {
+            "type": "boolean",
+            "description": "Make it even if a page with a very similar name exists."
+          },
+          "event_type": {
+            "type": "string",
+            "description": "For an event: an id from /api/vocabulary (event_types): \"fire\", \"opening\"…"
+          },
+          "wikidata": {
+            "type": "string",
+            "description": "Its Wikidata id: the same as external_ids { \"wikidata\": … }."
+          },
+          "article": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Markdown (mode replace)."
+              },
+              {
+                "$ref": "#/components/schemas/article"
+              }
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "Read as `article`."
+          },
+          "text": {
+            "type": "string",
+            "description": "Read as `article`."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/name"
+                }
+              ]
+            },
+            "description": "Names over time."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/condition"
+                }
+              ]
+            },
+            "description": "Conditions over time; a string is a condition, undated."
+          },
+          "statuses": {
+            "type": "array",
+            "description": "Read as `conditions`."
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array"
+              },
+              {
+                "type": "object"
+              }
+            ],
+            "description": "Read as `conditions`."
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array"
+              },
+              {
+                "type": "object"
+              }
+            ],
+            "description": "Read as `conditions`."
+          },
+          "facts": {
+            "description": "Facts: { \"floors\": 3, \"capacity\": { \"value\": 2000, \"source\": \"polk-1925\" } }, or a list.",
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/fact"
+                },
+                "description": ""
+              }
+            ]
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ],
+            "description": "Read as `facts`."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/address"
+                }
+              ]
+            },
+            "description": "Addresses over time; a string is an address as written, undated."
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ],
+            "description": "Read as `addresses`."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/link"
+            },
+            "description": "Links to other pages over time."
+          },
+          "relations": {
+            "type": "array",
+            "description": "Read as `links`."
+          },
+          "relationships": {
+            "type": "array",
+            "description": "Read as `links`."
+          },
+          "shapes": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/shape"
+                },
+                {
+                  "type": "object",
+                  "description": "GeoJSON geometry in longitude/latitude (WGS 84, EPSG:4326): Point, LineString, Polygon, Multi*, or a Feature (its geometry is used).",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "Point",
+                        "MultiPoint",
+                        "LineString",
+                        "MultiLineString",
+                        "Polygon",
+                        "MultiPolygon",
+                        "GeometryCollection",
+                        "Feature"
+                      ]
+                    },
+                    "coordinates": {
+                      "type": "array"
+                    },
+                    "geometry": {
+                      "type": "object"
+                    },
+                    "geometries": {
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "description": "Shapes over time (a bare geometry is undated)."
+          },
+          "geometry": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ],
+            "description": "Read as `shapes`."
+          },
+          "geometries": {
+            "type": "array",
+            "description": "Read as `shapes`."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/tag"
+                }
+              ]
+            },
+            "description": "Tags; a string is a tag, undated."
+          },
+          "categories": {
+            "type": "array",
+            "description": "Read as `tags`."
+          },
+          "external_ids": {
+            "description": "Ids elsewhere: { \"wikidata\": \"Q42\" }, or a list.",
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/external_id"
+                },
+                "description": ""
+              }
+            ]
+          },
+          "banners": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "A template id or label."
+                },
+                {
+                  "$ref": "#/components/schemas/banner"
+                }
+              ]
+            },
+            "description": "Banners on the page."
+          },
+          "replace": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "names",
+                "conditions",
+                "facts",
+                "addresses",
+                "links",
+                "shapes",
+                "tags",
+                "banners"
+              ]
+            },
+            "description": "Sections to replace rather than add to: the page's rows of them are removed first (undo puts them back)."
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "name"
+            ]
+          },
+          {
+            "required": [
+              "title"
+            ]
+          },
+          {
+            "required": [
+              "id"
+            ]
+          },
+          {
+            "required": [
+              "slug"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "bundle": {
+        "type": "object",
+        "properties": {
+          "decaynet_bundle": {
+            "type": "integer",
+            "const": 1,
+            "description": "The format version."
+          },
+          "exported": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Written by an export."
+          },
+          "site": {
+            "type": "string",
+            "description": "Written by an export: the site it came from."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/source"
+                },
+                {
+                  "type": "string",
+                  "description": "A title."
+                }
+              ]
+            },
+            "description": "The sources its facts cite."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/page"
+            },
+            "description": "The pages. Repeats of a page (same id, slug, external id, or name and kind of place) are merged."
+          },
+          "articles": {
+            "type": "array",
+            "description": "Read as `pages`."
+          },
+          "entities": {
+            "type": "array",
+            "description": "Read as `pages`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "import_report": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The import, to undo it (null for a dry run)."
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What couldn't be read in the bundle (a date, a confidence…); those values are left out."
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "integer"
+              },
+              "matched": {
+                "type": "integer"
+              },
+              "ambiguous": {
+                "type": "integer"
+              },
+              "similar": {
+                "type": "integer"
+              },
+              "not_found": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "facts_added": {
+                "type": "integer"
+              },
+              "facts_already": {
+                "type": "integer"
+              },
+              "linked_new_pages": {
+                "type": "integer"
+              }
+            }
+          },
+          "new_sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Sources added to the library."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "As written in the bundle."
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "created",
+                    "matched",
+                    "ambiguous",
+                    "similar",
+                    "not_found",
+                    "error"
+                  ],
+                  "description": "ambiguous: several pages could be it; similar: only a very similar name exists (give the slug, or \"new\": true). Both are left out."
+                },
+                "matched_by": {
+                  "type": "string",
+                  "description": "id, slug, wikidata (or another external id source), or name."
+                },
+                "entity_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "page": {
+                  "type": "string",
+                  "description": "The page's own name."
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "slug": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "description": "For ambiguous and similar."
+                },
+                "counts": {
+                  "type": "object",
+                  "description": "Per section (names, conditions, facts, addresses, links, shapes, tags, banners, external_ids, article, identity): how many were added, already there, skipped, replaced; links also count new_pages made to link to; article is written, appended, kept or already.",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What was skipped or made, and why."
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "One for each page of the bundle (after merging repeats), in order."
+          }
+        }
+      },
+      "import_options": {
+        "type": "object",
+        "properties": {
+          "create": {
+            "type": "boolean",
+            "default": true
+          },
+          "match_names": {
+            "type": "boolean",
+            "default": true
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "approximate",
+              "speculative",
+              "disputed"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "default_kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "vocabulary": {
+        "type": "object",
+        "properties": {
+          "kinds": {
+            "type": "array"
+          },
+          "conditions": {
+            "type": "array"
+          },
+          "link_types": {
+            "type": "array"
+          },
+          "facts": {
+            "type": "array"
+          },
+          "tags": {
+            "type": "array"
+          },
+          "banners": {
+            "type": "array"
+          },
+          "event_types": {
+            "type": "array"
+          },
+          "article_statuses": {
+            "type": "array"
+          },
+          "name_types": {
+            "type": "array"
+          },
+          "shape_roles": {
+            "type": "array"
+          },
+          "external_id_sources": {
+            "type": "array"
+          },
+          "source_kinds": {
+            "type": "array"
+          },
+          "confidences": {
+            "type": "array"
+          },
+          "replaceable_sections": {
+            "type": "array"
+          },
+          "dates": {
+            "type": "array"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

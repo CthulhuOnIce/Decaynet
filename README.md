@@ -60,7 +60,7 @@ Also included:
 - maintenance queues computed from the data
 - wiki-style banners (*This page is a stub*, *Needs sources*…), reusable or one-off
 - a table of contents on every long page
-- export of any set of pages as JSON or CSV, and import of whole pages (articles and facts) that won't duplicate what's there: made for scripts and research agents
+- export of any set of pages as JSON or CSV, and import of whole pages (articles and facts) that won't duplicate what's there: made for scripts and research agents, with a JSON Schema and an OpenAPI description ([docs/agents.md](docs/agents.md))
 
 ---
 
@@ -482,7 +482,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 - **Preview first, undo after:** the preview reports, page by page, what it matched (and how) or would make, and what it would add. An import is one batch a moderator can undo whole (pages made, facts added or replaced, articles changed).
 - **From a program:** `POST /api/import` (with `?dry_run=1` first) and `GET /api/bundle`, with `Authorization: Bearer <access token>`.
 
-**[docs/bundles.md](docs/bundles.md)** is the full reference: every field, how matching works, replacing sections, the API, a brief for research agents, and the CSV layout.
+**[docs/bundles.md](docs/bundles.md)** is the full reference: every field, how matching works, replacing sections and the CSV layout. **[docs/agents.md](docs/agents.md)** is for setting up research agents and scripts: an account and role, signing in with a token, the dry-run → import loop, keeping pages up to date, a brief to give an agent, and examples in Python and JavaScript. **[docs/api.md](docs/api.md)** describes every endpoint. Machine-readable: the bundle format as JSON Schema (`/api/schema/bundle.json`, [docs/bundle.schema.json](docs/bundle.schema.json)) and the API as OpenAPI 3.1 (`/api/openapi.json`, [docs/openapi.json](docs/openapi.json)).
 
 ### Records: many pages at once, as of a year
 
@@ -786,7 +786,12 @@ src/lib/server/importers/        OpenHistoricalMap (Overpass) + Wikidata (SPARQL
 src/routes/                      pages, /api endpoints, /workbench, /import, /tip(s), /admin
 docs/images/                     screenshots used in this README
 CSVs.md                          writing and importing spreadsheets
-docs/bundles.md                  page bundles: whole pages as JSON, for export, import and research agents
+docs/bundles.md                  page bundles: whole pages as JSON, for export and import
+docs/agents.md                   research agents and scripts: accounts, tokens, the import loop, examples
+docs/api.md                      the HTTP API, endpoint by endpoint
+docs/bundle.schema.json          the page bundle as JSON Schema (npm run docs:schemas writes it)
+docs/openapi.json                the API as OpenAPI 3.1 (likewise)
+src/lib/apiSchemas.ts            where both come from (also served at /api/schema/bundle.json, /api/openapi.json)
 ROADMAP.md                       long-horizon tracker
 ```
 
@@ -811,7 +816,7 @@ The demo is **optional**: an install without it starts as an empty, neutral site
 The long-horizon plan, open questions and decision log are in **[ROADMAP.md](ROADMAP.md)**. Pull requests should:
 
 1. add new SQL as a **new migration** (never edit an applied one),
-2. pass `npm run check`,
+2. pass `npm run check` (and, if they change the bundle format or the API, update `src/lib/apiSchemas.ts`, the docs, and run `npm run docs:schemas`),
 3. keep the [data model](#how-the-data-model-works) rule: facts are temporal rows, and systems are SQL.
 
 ---

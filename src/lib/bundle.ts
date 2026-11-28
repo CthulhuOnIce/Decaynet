@@ -321,7 +321,7 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 			}),
 			links: arr(pick(p, 'links', 'relations', 'relationships') as Record<string, unknown>[]).map((l, j) => ({
 				predicate: str(pick(l, 'predicate', 'type', 'relation', 'link')),
-				target: str(pick(l, 'target', 'object', 'to', 'page', 'subject')),
+				target: str(pick(l, 'target', 'object', 'to', 'subject')),
 				direction: str(l.direction) === 'in' || (l.subject && !l.object) ? 'in' : 'out',
 				target_kind: str(pick(l, 'target_kind', 'kind'))?.toLowerCase(),
 				qualifiers: l.qualifiers && typeof l.qualifiers === 'object' ? l.qualifiers : undefined,

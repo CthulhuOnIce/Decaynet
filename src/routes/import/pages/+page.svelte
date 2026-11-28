@@ -227,6 +227,10 @@ curl -s -X POST "${origin}/api/import" \\
 curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization: Bearer $TOKEN"`}</code
 			></pre>
 		<p class="hint">The report says, for each page, what it matched (and how) or made, and what it added; an import made this way is listed above and can be undone.</p>
+		<p class="hint">
+			Machine-readable: the bundle's <a href="/api/schema/bundle.json" target="_blank" rel="noopener">JSON Schema</a> and the whole API in
+			<a href="/api/openapi.json" target="_blank" rel="noopener">OpenAPI</a>. Setting up an agent: <code>docs/agents.md</code> in the source code.
+		</p>
 	</section>
 </div>
 

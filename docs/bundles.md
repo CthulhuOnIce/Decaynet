@@ -14,6 +14,10 @@ Bundles are made to be written by a script or a research agent with **very littl
   so the same file can be imported twice without making duplicates.
 - **Preview first** (a dry run changes nothing). An import can be undone as a whole.
 
+Machine-readable: the format as **JSON Schema 2020-12** ([bundle.schema.json](bundle.schema.json), served at
+`/api/schema/bundle.json`), and the API as **OpenAPI 3.1** ([openapi.json](openapi.json), `/api/openapi.json`).
+Setting up a research agent or a script: [agents.md](agents.md). Every endpoint: [api.md](api.md).
+
 Contents: [Quick start](#quick-start) · [A bundle](#a-bundle) · [A page](#a-page) ·
 [Facts and dates](#dates-confidence-and-sources) · [How pages are matched](#how-pages-are-matched) ·
 [Importing again](#importing-again-and-replacing) · [From a program](#from-a-program) ·
@@ -197,7 +201,8 @@ an earlier request made).
 
 ## For research agents
 
-A brief that works:
+The full guide (accounts, tokens, the loop, keeping pages up to date, examples in Python and
+JavaScript) is [agents.md](agents.md). In short:
 
 1. `GET /api/vocabulary` once: the kinds, conditions, link types, facts and tags this site has (use
    their labels or ids; anything else is reported and skipped, not invented), and the banner templates.
