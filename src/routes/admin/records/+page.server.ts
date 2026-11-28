@@ -6,6 +6,7 @@ import { NEW_SOURCE } from '$lib/sources';
 import { parseFuzzyDate } from '$lib/time';
 import { CONTEXT_DEFAULTS, CONFLICTS, MODES, gridQuery, readGrid, type ChangeSet, type GridRow, type RecordsContext } from '$lib/records';
 import { SET_COOKIE, SET_COOKIE_OPTS } from '$lib/server/records';
+import { bannerTemplates } from '$lib/server/banners';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => {
@@ -14,11 +15,12 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 	if (!perms.includes('manage_records')) error(403, 'Records is for admins (the “Manage records” permission).');
 
 	const grid = readGrid(url.searchParams);
-	const [setsRes, sources, tags, views] = await Promise.all([
+	const [setsRes, sources, tags, views, banners] = await Promise.all([
 		locals.supabase.rpc('records_sets', { p_limit: 12 }),
 		librarySources(locals.supabase),
 		loadTags(locals.supabase),
-		locals.supabase.from('records_views').select('*').order('name')
+		locals.supabase.from('records_views').select('*').order('name'),
+		bannerTemplates(locals.supabase)
 	]);
 	const sets = (setsRes.data ?? []) as ChangeSet[];
 	const current = sets.find((s) => s.id === cookies.get(SET_COOKIE) && !s.undone_at) ?? null;
@@ -39,6 +41,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 		atP,
 		sources,
 		tags,
+		banners,
 		grid: { total: g.total ?? 0, listed: g.listed ?? 0, rows: g.rows ?? [] },
 		views: (views.data ?? []) as { id: string; name: string; query: string; owner_id: string; shared: boolean }[],
 		me: user.id as string,

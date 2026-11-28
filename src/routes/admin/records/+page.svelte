@@ -67,6 +67,8 @@
 		for (const st of s.statuses) out.push({ label: `${vocab.statuses.find((x) => x.id === st)?.label ?? st} then`, drop: (u) => dropValue(u, 'status', st) });
 		if (s.statusNone) out.push({ label: 'No condition then', drop: (u) => u.delete('status_none') });
 		for (const t of s.tags) out.push({ label: data.tags.find((x) => x.id === t)?.label ?? 'tag', drop: (u) => dropValue(u, 'tag', t) });
+		for (const b of s.banners) out.push({ label: `Banner: ${bannerLabel(b)}`, drop: (u) => dropValue(u, 'banner', b) });
+		for (const b of s.noBanners) out.push({ label: `No ${bannerLabel(b)} banner`, drop: (u) => dropValue(u, 'nobanner', b) });
 		for (const [k, v] of Object.entries(s.props)) {
 			const p = [...SEARCH_PROPS, { id: 'spaces', label: 'Spaces' }].find((x) => x.id === k);
 			out.push({ label: `${v === 'unset' ? 'No' : 'Has'} ${(p?.label ?? k).toLowerCase()}`, drop: (u) => u.delete(`has_${k}`) });
@@ -75,6 +77,15 @@
 		if (s.from || s.to) out.push({ label: `There ${s.from || '…'}–${s.to || '…'}`, drop: (u) => ['from', 'to'].forEach((k) => u.delete(k)) });
 		return out;
 	});
+	const bannerLabel = (id: string) => (id === 'custom' ? "page's own" : (data.banners.find((b) => b.id === id)?.label ?? id));
+	/** a quick filter: one value for a key (or none), replacing what was there */
+	function setOne(k: string, v: string, also: (u: URLSearchParams) => void = () => {}) {
+		nav((u) => {
+			u.delete(k);
+			also(u);
+			if (v) u.set(k, v);
+		});
+	}
 	function dropValue(u: URLSearchParams, k: string, v: string) {
 		const keep = u.getAll(k).filter((x) => x !== v);
 		u.delete(k);
@@ -500,6 +511,74 @@
 		await openPreview(`Confirm ${r.name_then} as seen in ${year}`, writeCheck(items));
 	}
 
+	// ------------------------------------------------------------ banners on many pages
+	let bn = $state<{ template: string; note: string; remove: boolean } | null>(null);
+	let bnBusy = $state(false);
+	const openBanners = () => (bn = { template: data.banners[0]?.id ?? '', note: '', remove: false });
+	async function doBanners() {
+		if (!bn || !bn.template) return;
+		bnBusy = true;
+		try {
+			const list = targetRows();
+			const r = (await api({ op: 'banners', ids: list.map((x) => x.id), template: bn.template, note: bn.note || null, remove: bn.remove })) as {
+				added: number;
+				updated: number;
+				removed: number;
+				after: number;
+			};
+			const what = bannerLabel(bn.template);
+			const label = bn.remove ? `Took down ${what} from ${r.removed}` : `Put up ${what} on ${r.added}`;
+			undoStack = [...undoStack, { after: r.after, label }];
+			say(
+				bn.remove
+					? `Took the ${what} banner down from ${r.removed} page${r.removed === 1 ? '' : 's'}.`
+					: `Put the ${what} banner on ${r.added} page${r.added === 1 ? '' : 's'}${r.updated ? `, and changed the note on ${r.updated}` : ''}${list.length - r.added - r.updated > 0 ? ` (${list.length - r.added - r.updated} had it already)` : ''}.`
+			);
+			bn = null;
+			await invalidateAll();
+		} catch (e) {
+			say((e as Error).message, 'error');
+		} finally {
+			bnBusy = false;
+		}
+	}
+
+	/** The selected rows (else this page of them) as a page bundle or a facts CSV: in requests of 200. */
+	let exporting = $state(false);
+	async function exportPages(format: 'json' | 'facts.csv') {
+		const ids = targetRows().map((r) => r.id);
+		if (!ids.length || exporting) return;
+		exporting = true;
+		try {
+			const parts: string[] = [];
+			for (let i = 0; i < ids.length; i += 200) {
+				const r = await fetch(`/api/bundle?format=${format}&download=0&ids=${ids.slice(i, i + 200).join(',')}`);
+				if (!r.ok) throw new Error(`The export failed (${r.status}).`);
+				parts.push(await r.text());
+			}
+			let body: string;
+			if (format === 'json') {
+				const all = parts.map((t) => JSON.parse(t));
+				const sources = new Map<string, unknown>();
+				for (const b of all) for (const src of b.sources ?? []) sources.set(src.key ?? src.id, src);
+				body = JSON.stringify({ ...all[0], sources: [...sources.values()], pages: all.flatMap((b) => b.pages) }, null, 2);
+			} else body = parts.map((t, i) => (i ? t.slice(t.indexOf('\n') + 1) : t)).join('');
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(new Blob([body], { type: format === 'json' ? 'application/json' : 'text/csv' }));
+			a.download = `records-${ids.length}-pages${format === 'json' ? '.json' : '-facts.csv'}`;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+		} catch (e) {
+			say((e as Error).message, 'error');
+		} finally {
+			exporting = false;
+		}
+	}
+	let toolsOpen = $state(false);
+	let exportOpen = $state(false);
+	afterNavigate(() => ((toolsOpen = false), (exportOpen = false)));
+	const scope = $derived(sel.size ? `the ${sel.size} selected` : `these ${rows.length}`);
+
 	let del = $state<{ typed: string; spaces: boolean } | null>(null);
 	let deleting = $state(false);
 	async function doDelete() {
@@ -539,6 +618,7 @@
 		if (c.id === 'spaces') return r.spaces ? String(r.spaces) : '';
 		if (c.id === 'shape') return r.shape ? 'yes' : '';
 		if (c.id === 'summary') return r.summary ?? '';
+		if (c.id === 'banners') return (r.banners ?? []).map((b) => (b.note ? `${b.label} (${b.note})` : b.label)).join('; ');
 		return (r.cells[c.id] ?? []).map((f) => f.label).join('; ');
 	}
 
@@ -683,9 +763,53 @@
 		<option value="">All kinds</option>
 		{#each vocab.kinds as k (k.id)}<option value={k.id}>{k.label}</option>{/each}
 	</select>
+	<select
+		aria-label="Condition in {year}"
+		title="Its condition in {year}"
+		value={grid.search.statusNone ? '_none' : grid.search.statuses.length === 1 ? grid.search.statuses[0] : ''}
+		onchange={(e) => {
+			const v = (e.currentTarget as HTMLSelectElement).value;
+			nav((u) => {
+				u.delete('status');
+				u.delete('status_none');
+				if (v === '_none') u.set('status_none', '1');
+				else if (v) u.set('status', v);
+			});
+		}}
+	>
+		<option value="">Any condition</option>
+		{#each vocab.statuses as st (st.id)}<option value={st.id}>{st.label} in {year}</option>{/each}
+		<option value="_none">No condition in {year}</option>
+	</select>
+	<select aria-label="Tag" value={grid.search.tags.length === 1 ? grid.search.tags[0] : ''} onchange={(e) => setOne('tag', (e.currentTarget as HTMLSelectElement).value)}>
+		<option value="">Any tag</option>
+		{#each data.tags as t (t.id)}<option value={t.id}>{t.path}</option>{/each}
+	</select>
+	<select
+		aria-label="Banner"
+		value={grid.search.props.banners === 'set' ? '_any' : grid.search.props.banners === 'unset' ? '_none' : grid.search.banners.length === 1 ? grid.search.banners[0] : ''}
+		onchange={(e) => {
+			const v = (e.currentTarget as HTMLSelectElement).value;
+			nav((u) => {
+				u.delete('banner');
+				u.delete('has_banners');
+				if (v === '_any') u.set('has_banners', 'set');
+				else if (v === '_none') u.set('has_banners', 'unset');
+				else if (v) u.set('banner', v);
+			});
+		}}
+	>
+		<option value="">Any banners</option>
+		<option value="_any">Has a banner</option>
+		<option value="_none">No banner</option>
+		<optgroup label="With this banner">
+			{#each data.banners as b (b.id)}<option value={b.id}>{b.icon ?? ''} {b.label}</option>{/each}
+			<option value="custom">A page's own banner</option>
+		</optgroup>
+	</select>
 	<select aria-label="Missing" value="" onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (v) setParam(`has_${v}`, 'unset'); }}>
 		<option value="">Missing…</option>
-		{#each [...SEARCH_PROPS, { id: 'spaces', label: 'Spaces' }] as p (p.id)}<option value={p.id}>No {p.label.toLowerCase()}</option>{/each}
+		{#each [...SEARCH_PROPS, { id: 'spaces', label: 'Spaces' }].filter((p) => p.id !== 'banners') as p (p.id)}<option value={p.id}>No {p.label.toLowerCase()}</option>{/each}
 	</select>
 	<div class="inside">
 		<EntityPicker name="inside" kinds={['building', 'space', 'site']} placeholder="Inside a building…" onpick={(p) => p && nav((u) => { u.set('inside', p.id); u.set('sort', 'tree'); })} />
@@ -758,12 +882,39 @@
 	<span class="grow"></span>
 	{#if resumeAt && through === null}<button class="ghost" onclick={() => moveThrough(resumeAt.index)}>Resume at {resumeAt.name}</button>{/if}
 	<button class="ghost" onclick={() => moveThrough(focus?.r ?? 0)} disabled={!rows.length || !editing} title="One row at a time: its spaces, what it shows, save and move on">Work through</button>
-	{#if sel.size}<button class="ghost" onclick={openMakeTenant} disabled={!editing} title="Make an organization the tenant of the selected spaces, for the years they carried its name">Make tenant…</button>{/if}
-	<button class="ghost" onclick={openTagSuggestions} disabled={!rows.length || !editing} title="Tags whose names appear in these pages' names, dated like those names">Tags from names…</button>
-	<button class="ghost" onclick={openFill} disabled={!rows.length} title="Number the selected rows in order (house numbers, storefronts…)">Fill series…</button>
 	<button class="ghost" onclick={confirmRows} disabled={!rows.length || !editing} title="Each row's values, seen in {year}: cited and joined up">Confirm {sel.size ? 'selected' : 'page'}</button>
-	{#if sel.size && sel.size <= 300}<a class="btn ghost" href="/admin/records/facts?table=entity_states&ids={[...sel].join(',')}" title="Their conditions, names, addresses, facts, tags and links, one record at a time">Their records</a>{/if}
-	<button class="ghost" onclick={exportCsv} disabled={!rows.length}>CSV</button>
+	<button class="ghost" onclick={openBanners} disabled={!rows.length || !editing || !data.banners.length} title="Put a banner up on {scope} pages, or take one down">Banner…</button>
+	{#if sel.size}<button class="ghost" onclick={openMakeTenant} disabled={!editing} title="Make an organization the tenant of the selected spaces, for the years they carried its name">Make tenant…</button>{/if}
+	<details class="cols menu-btn" bind:open={toolsOpen}>
+		<summary class="btn ghost">Tools ▾</summary>
+		<div class="col-menu action-menu" role="menu">
+			<button role="menuitem" class="ghost" onclick={() => ((toolsOpen = false), openTagSuggestions())} disabled={!rows.length || !editing}>
+				<span>Tags from names…</span><span class="desc">Tags whose names appear in these pages' names, dated like those names</span>
+			</button>
+			<button role="menuitem" class="ghost" onclick={() => ((toolsOpen = false), openFill())} disabled={!rows.length}>
+				<span>Fill series…</span><span class="desc">Number the selected rows in order (house numbers, storefronts…)</span>
+			</button>
+			{#if sel.size && sel.size <= 300}
+				<a role="menuitem" class="btn ghost" href="/admin/records/facts?table=entity_states&ids={[...sel].join(',')}">
+					<span>Their records</span><span class="desc">Their conditions, names, addresses, facts, tags and links, one record at a time</span>
+				</a>
+			{/if}
+		</div>
+	</details>
+	<details class="cols menu-btn" bind:open={exportOpen}>
+		<summary class="btn ghost">{exporting ? 'Exporting…' : 'Export ▾'}</summary>
+		<div class="col-menu action-menu" role="menu">
+			<button role="menuitem" class="ghost" onclick={() => ((exportOpen = false), exportCsv())} disabled={!rows.length}>
+				<span>This table (CSV)</span><span class="desc">The columns shown, as of {year}, for {scope} rows</span>
+			</button>
+			<button role="menuitem" class="ghost" onclick={() => ((exportOpen = false), exportPages('json'))} disabled={!rows.length}>
+				<span>Page bundle (JSON)</span><span class="desc">Everything on {scope} pages, every year: imports back in</span>
+			</button>
+			<button role="menuitem" class="ghost" onclick={() => ((exportOpen = false), exportPages('facts.csv'))} disabled={!rows.length}>
+				<span>Facts (CSV)</span><span class="desc">The same, one row a fact, for a spreadsheet</span>
+			</button>
+		</div>
+	</details>
 	{#if sel.size}<button class="ghost danger-text" onclick={() => (del = { typed: '', spaces: false })} disabled={!editing}>Delete…</button>{/if}
 	{#if sel.size}<button class="ghost" onclick={() => (sel = new Set())}>Untick</button>{/if}
 </div>
@@ -815,7 +966,9 @@
 								{/each}
 							{:else}
 								{@const t = cellText(r, c)}
-								{#if c.id === 'parent' && r.parent}<a href="/e/{r.parent.slug}" target="_blank" rel="noopener">{r.parent.name}</a>
+								{#if c.id === 'banners' && r.banners?.length}
+									{#each r.banners as b (b.id)}<span class="bn tone-{b.tone}" title={b.note ?? ''}>{b.icon ?? ''} {b.label}{b.note ? ' …' : ''}</span>{/each}
+								{:else if c.id === 'parent' && r.parent}<a href="/e/{r.parent.slug}" target="_blank" rel="noopener">{r.parent.name}</a>
 								{:else if c.id === 'spaces' && r.spaces}<a href="?inside={r.id}&sort=tree&cols={encodeURIComponent(grid.cols.join(','))}">{r.spaces}</a>
 								{:else if t}<span class="plain">{t}</span>
 								{:else}<span class="empty">—</span>{/if}
@@ -977,6 +1130,38 @@
 	</div>
 {/if}
 
+{#if bn}
+	<div class="backdrop" role="presentation" onclick={() => (bn = null)}></div>
+	<div class="dialog" role="dialog" aria-modal="true" aria-label="Banner on {scope} pages">
+		<h2>A banner on {scope} page{targetRows().length === 1 ? '' : 's'}</h2>
+		<div class="seg-choice" role="radiogroup" aria-label="Put up or take down">
+			<label class="check"><input type="radio" name="bn-mode" checked={!bn.remove} onchange={() => bn && (bn.remove = false)} /> Put up</label>
+			<label class="check"><input type="radio" name="bn-mode" checked={bn.remove} onchange={() => bn && (bn.remove = true)} /> Take down</label>
+		</div>
+		<label>Banner
+			<select bind:value={bn.template}>
+				{#each data.banners as b (b.id)}<option value={b.id}>{b.icon ?? ''} {b.label}</option>{/each}
+				{#if bn.remove}<option value="custom">Their own banners (written for one page)</option>{/if}
+			</select>
+		</label>
+		{#if !bn.remove}
+			{@const t = data.banners.find((b) => b.id === bn?.template)}
+			{#if t?.description}<p class="hint">{t.description}</p>{/if}
+			<label>Note for these pages (optional) <input bind:value={bn.note} placeholder="the 1950s · from the 1925 directory" /></label>
+			<p class="hint">Pages that have it already keep it; a note given here replaces theirs.</p>
+		{/if}
+		<p class="small muted">It's part of the change set: Ctrl+Z, or undoing the set, takes it back.</p>
+		<div class="spread">
+			<span></span>
+			<span class="row"
+				><button class="ghost" onclick={() => (bn = null)}>Cancel</button><button class="primary" disabled={bnBusy || !bn.template} onclick={doBanners}
+					>{bnBusy ? 'Working…' : bn.remove ? 'Take it down' : 'Put it up'}</button
+				></span
+			>
+		</div>
+	</div>
+{/if}
+
 {#if del}
 	<div class="backdrop" role="presentation" onclick={() => (del = null)}></div>
 	<div class="dialog" role="dialog" aria-modal="true" aria-label="Delete pages">
@@ -1127,6 +1312,8 @@
 	}
 	.filters select {
 		width: auto;
+		max-width: 13rem;
+		flex: 0 1 auto;
 	}
 	.inside {
 		width: 220px;
@@ -1235,6 +1422,67 @@
 	}
 	.bulkbar button {
 		padding: 5px 10px;
+	}
+	.menu-btn summary {
+		padding: 5px 10px;
+	}
+	.action-menu {
+		display: grid;
+		gap: 2px;
+		min-width: 300px;
+		padding: 6px;
+	}
+	.action-menu > :global(button),
+	.action-menu > a {
+		display: grid;
+		gap: 1px;
+		justify-items: start;
+		text-align: left;
+		white-space: normal;
+		border: 0;
+		padding: 6px 8px;
+		width: 100%;
+	}
+	.action-menu > :global(button:hover:not(:disabled)),
+	.action-menu > a:hover {
+		background: var(--line);
+	}
+	.action-menu .desc {
+		font-size: 0.75rem;
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.bn {
+		display: inline-block;
+		margin: 1px 4px 1px 0;
+		padding: 0 6px;
+		border-left: 3px solid var(--tone, #6f9bd1);
+		border-radius: 2px;
+		background: var(--panel-2);
+		font-size: 0.78rem;
+		white-space: nowrap;
+	}
+	.bn.tone-content {
+		--tone: #f28500;
+	}
+	.bn.tone-style {
+		--tone: #e8c547;
+	}
+	.bn.tone-warning {
+		--tone: #d9534f;
+	}
+	.bn.tone-success {
+		--tone: #7fae6a;
+	}
+	.bn.tone-info {
+		--tone: #968a7a;
+	}
+	.bn.tone-history {
+		--tone: #a67fc4;
+	}
+	.seg-choice {
+		display: flex;
+		gap: 16px;
 	}
 	.grid-wrap {
 		position: relative;

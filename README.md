@@ -509,19 +509,21 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 | **Only** | Exactly these years | What overlaps is trimmed, or split around them. |
 | **Correction** | A typo or wrong entry | The record in force then is fixed in place: no new history, no source needed. |
 
-**2. Pick the pages.** Search by any name a page ever had, filter by kind or by what's missing, or pick *Inside a building…*. *More filters…* opens the same filters in Advanced search, and its results have **Open in Records**. In the workbench, Shift-select buildings and choose **Open in Records**: you get those pages as of the year you were looking at, sorted west to east. *Views* has ready-made lists (buildings with no shape, no spaces or no condition, uncited conditions…) and saves your own, for you or for every admin.
+**2. Pick the pages.** Search by any name a page ever had; filter by kind, condition in the year, tag, **banner** (a template, a page's own, any, or none) or what's missing; or pick *Inside a building…*. *More filters…* opens the same filters in Advanced search, and its results have **Open in Records**. In the workbench, Shift-select buildings and choose **Open in Records**: you get those pages as of the year you were looking at, sorted west to east. *Views* has ready-made lists (buildings with no shape, no spaces or no condition, uncited conditions, stubs, pages that need sources, pages drafted by automated research…) and saves your own, for you or for every admin.
 
 **Sorts** include *Address then*, *Buildings, then their spaces* (a tree) and **west → east / north → south**, by where each footprint was that year. Along a street, the two sides are told apart by the widest gap across the run, so each row is labelled *north side* or *south side*.
 
-**Columns:** the name then, condition, address, tags, tenants, lifespan, inside (the building a space is in), spaces, shape, summary, every fact (height, floors, architect…) and every kind of link, both ways. Each value shows ◆ when it's cited and ○ when it isn't; hover for its dates and source.
+**Columns:** the name then, condition, address, tags, tenants, lifespan, inside (the building a space is in), spaces, shape, summary, banners, every fact (height, floors, architect…) and every kind of link, both ways. Each value shows ◆ when it's cited and ○ when it isn't; hover for its dates and source.
 
 **3. Edit.**
 - **One cell:** double-click it, or select it and start typing; Enter saves, Esc cancels. Each kind of column gets its own editor: a condition list, street plus number plus unit (or just type *512 Broadway*), tag and page pickers. The editor can change the mode for that one edit.
 - **Many rows:** tick them (Shift-click for a run, or *Select all N matching*), then edit one cell. It applies to all of them, previewed first: what will change, what's already so, what's skipped and why, and which rows another source disagrees with.
 - **Paste a column** from a spreadsheet into the selected cell: one value per row, downwards.
-- **Fill series** numbers the ticked rows in the order shown: *start 500, step 2*, odd numbers on one side of the street and even on the other. It also fills text (*Storefront {n}*) and numeric facts.
+- **Fill series** (under *Tools*) numbers the ticked rows in the order shown: *start 500, step 2*, odd numbers on one side of the street and even on the other. It also fills text (*Storefront {n}*) and numeric facts.
 - **Confirm** cites what each row shows as seen in the year, and joins it up with the same value either side. This makes a directory pass one click per row.
-- **Delete…** asks you to type the count, and can take the spaces inside too. **CSV** exports what's shown.
+- **Banner…** puts a banner from the library up on the ticked rows (or the whole page of them), with a note, or takes one down; like every edit here it's in the change set, and Ctrl+Z takes it back.
+- **Tools** holds *Tags from names*, *Fill series* and *Their records*; **Export** gives the table as shown (CSV), or the same pages as a page bundle (JSON) or facts CSV, every year of them, to edit elsewhere and import back.
+- **Delete…** asks you to type the count, and can take the spaces inside too.
 - **Ctrl+Z** undoes your last edit.
 
 **4. The workflows it was built for:**

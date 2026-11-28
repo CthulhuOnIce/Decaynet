@@ -43,6 +43,7 @@
 			p.sfrom || p.sto || p.efrom || p.eto,
 			p.statuses.length || p.statusNone,
 			p.tags.length,
+			p.banners.length || p.noBanners.length,
 			p.articleStatuses.length || p.confidences.length,
 			Object.keys(p.props).length,
 			p.facts.some((f) => f.key),
@@ -155,6 +156,25 @@
 					{/each}
 				</select>
 				<p class="hint">Includes its sub-traits.</p>
+			</details>
+
+			<details class="sub" open={used(p.banners, p.noBanners)}>
+				<summary>Banners</summary>
+				<div class="props">
+					<label for="banner-with">With</label>
+					<select id="banner-with" name="banner">
+						<option value="">Any or none</option>
+						{#each data.banners as b (b.id)}<option value={b.id} selected={p.banners.includes(b.id)}>{b.icon ?? ''} {b.label}</option>{/each}
+						<option value="custom" selected={p.banners.includes('custom')}>A page's own banner</option>
+					</select>
+					<label for="banner-without">Without</label>
+					<select id="banner-without" name="nobanner">
+						<option value="">—</option>
+						{#each data.banners as b (b.id)}<option value={b.id} selected={p.noBanners.includes(b.id)}>{b.icon ?? ''} {b.label}</option>{/each}
+						<option value="custom" selected={p.noBanners.includes('custom')}>A page's own banner</option>
+					</select>
+				</div>
+				<p class="hint">Pages with no banner at all: <em>Has or lacks › Banners › Missing</em>.</p>
 			</details>
 
 			<details class="sub" open={used(Object.keys(p.props))}>

@@ -15,7 +15,8 @@ export const SEARCH_PROPS = [
 	{ id: 'article', label: 'Article (60+ words)' },
 	{ id: 'photos', label: 'Photos' },
 	{ id: 'tags', label: 'Tags' },
-	{ id: 'links', label: 'Links to other pages' }
+	{ id: 'links', label: 'Links to other pages' },
+	{ id: 'banners', label: 'Banners' }
 ] as const;
 export type SearchProp = (typeof SEARCH_PROPS)[number]['id'];
 
@@ -69,6 +70,10 @@ export interface SearchParams {
 	tags: string[];
 	articleStatuses: string[];
 	confidences: string[];
+	/** with any of these banners (template ids; "custom": a page's own) */
+	banners: string[];
+	/** with none of these banners */
+	noBanners: string[];
 	props: Partial<Record<SearchProp, 'set' | 'unset'>>;
 	facts: FactFilter[];
 	street: string;
@@ -113,6 +118,8 @@ export function readParams(u: URLSearchParams): SearchParams {
 		tags: all('tag'),
 		articleStatuses: all('astatus'),
 		confidences: all('conf'),
+		banners: all('banner'),
+		noBanners: all('nobanner'),
 		props,
 		facts,
 		street: (u.get('street') ?? '').trim(),
@@ -128,6 +135,7 @@ export function isSearch(p: SearchParams) {
 	return !!(
 		p.q || p.kinds.length || p.from || p.to || p.sfrom || p.sto || p.efrom || p.eto || p.statuses.length || p.statusNone ||
 		p.tags.length || p.articleStatuses.length || p.confidences.length || Object.keys(p.props).length ||
+		p.banners.length || p.noBanners.length ||
 		p.facts.some((f) => f.key) || p.street || p.nfrom || p.nto
 	);
 }
@@ -150,6 +158,8 @@ export function toQuery(p: SearchParams) {
 		tags: p.tags.length ? p.tags : undefined,
 		article_statuses: p.articleStatuses.length ? p.articleStatuses : undefined,
 		confidences: p.confidences.length ? p.confidences : undefined,
+		banners: p.banners.length ? p.banners : undefined,
+		without_banners: p.noBanners.length ? p.noBanners : undefined,
 		props: p.props,
 		facts: p.facts.filter((f) => f.key).map((f) => ({ key: f.key, min: n(f.min), max: n(f.max), text: f.text || undefined, unset: f.unset || undefined })),
 		street: p.street || undefined,

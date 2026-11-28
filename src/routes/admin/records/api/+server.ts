@@ -18,7 +18,8 @@ type Body =
 	| { op: 'progress'; progress: Record<string, unknown> }
 	| { op: 'factUpdate'; table: string; ids: string[]; patch: Record<string, unknown> }
 	| { op: 'factDelete'; table: string; ids: string[] }
-	| { op: 'revert'; log: number };
+	| { op: 'revert'; log: number }
+	| { op: 'banners'; ids: string[]; template: string; note?: string | null; remove?: boolean };
 
 /** Records' edits, as JSON: write (or preview) items, undo the last edit, page fields, delete, list ids. */
 export const POST: RequestHandler = async ({ request, locals, cookies }) => {
@@ -139,6 +140,19 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 
 	if (body.op === 'factDelete') {
 		const { data, error: err } = await sb.rpc('records_fact_delete', { p_set: needSet(), p_table: body.table, p_ids: body.ids });
+		if (err) error(400, dbMessage(err));
+		return json(data);
+	}
+
+	if (body.op === 'banners') {
+		const id = needSet();
+		const { data, error: err } = await sb.rpc('records_banners', {
+			p_set: id,
+			p_ids: body.ids,
+			p_template: body.template,
+			p_note: body.note ?? null,
+			p_remove: !!body.remove
+		});
 		if (err) error(400, dbMessage(err));
 		return json(data);
 	}

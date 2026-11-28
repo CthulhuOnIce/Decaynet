@@ -83,7 +83,8 @@ export const PAGE_COLUMNS: Column[] = [
 	{ id: 'parent', label: 'Inside', type: 'info', input: 'none' },
 	{ id: 'spaces', label: 'Spaces', type: 'info', input: 'none' },
 	{ id: 'shape', label: 'Shape then', type: 'info', input: 'none', short: 'Shape' },
-	{ id: 'summary', label: 'Summary', type: 'page', input: 'text' }
+	{ id: 'summary', label: 'Summary', type: 'page', input: 'text' },
+	{ id: 'banners', label: 'Banners', type: 'info', input: 'none' }
 ];
 
 /** Every column the vocabulary allows: the page's own, each fact, each link both ways. */
@@ -179,7 +180,7 @@ export function gridQuery(g: GridParams, at: string) {
 		// conditions filter on the year you're working in
 		status_year: g.search.statusYear ? Number(g.search.statusYear) : Number(at.slice(0, 4)),
 		at,
-		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary'].includes(c)),
+		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners'].includes(c)),
 		sort: g.sort,
 		limit: g.per,
 		offset: (g.page - 1) * g.per
@@ -221,6 +222,8 @@ export interface GridRow {
 	depth: number;
 	side: string | null;
 	shape: boolean;
+	/** the banners on the page (none before migration 0058) */
+	banners?: { id: string; template: string | null; label: string; icon: string | null; tone: string; note: string | null }[];
 	cells: Record<string, CellFact[]>;
 }
 
@@ -365,6 +368,10 @@ export const PRESET_VIEWS = [
 	{ name: 'Buildings with no shape', href: '/admin/records?kind=building&has_shape=unset&sort=address' },
 	{ name: 'Buildings with no spaces yet', href: '/admin/records?kind=building&has_spaces=unset&sort=address' },
 	{ name: 'Pages with no start date', href: '/admin/records?has_start=unset' },
+	{ name: 'Stubs', href: '/admin/records?banner=stub&cols=name,status,address,tag,banners' },
+	{ name: 'Pages that need sources', href: '/admin/records?banner=unsourced&cols=name,status,address,banners' },
+	{ name: 'Drafted by automated research, to check', href: '/admin/records?banner=researched-by-agent&sort=updated&cols=name,status,address,tag,banners' },
+	{ name: 'Every page with a banner', href: '/admin/records?has_banners=set&cols=name,status,banners' },
 	{ name: 'Buildings with no condition', href: '/admin/records?kind=building&has_condition=unset' },
 	{ name: 'Spaces, building by building', href: '/admin/records?kind=space&sort=tree&cols=name,parent,rel:occupies:in,address,tag' },
 	{ name: 'Conditions nobody cited', href: '/admin/records/facts?table=entity_states&uncited=1' },
