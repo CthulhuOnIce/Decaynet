@@ -12,11 +12,26 @@
 	import TagSelect from '$lib/components/TagSelect.svelte';
 	import Banner from '$lib/components/Banner.svelte';
 	import { BANNER_TONES, bannerLinksText } from '$lib/banners';
+	import { MEDIA_TYPES, isImage, mediaSrc } from '$lib/media';
+	import { browserClient } from '$lib/supabaseBrowser';
 	import { formatRange, toFuzzyInput } from '$lib/time';
 	import { areaProp, readAreas } from '$lib/geojson';
 	import { PRECISIONS, CONFIDENCES, type TemporalFact } from '$lib/types';
 
 	let { data, form } = $props();
+	// replacing a media page's file: its preview until saved
+	let newPreview = $state<string | null>(null);
+	let mediaBusy = $state<string | null>(null);
+	let mediaError = $state<string | null>(null);
+	function pickNew(ev: Event) {
+		const f = (ev.currentTarget as HTMLInputElement).files?.[0];
+		clearNew();
+		if (f?.type.startsWith('image/')) newPreview = URL.createObjectURL(f);
+	}
+	function clearNew() {
+		if (newPreview) URL.revokeObjectURL(newPreview);
+		newPreview = null;
+	}
 	// the banner to add: a template's id, or '' for one written for this page
 	let bannerPick = $state(untrack(() => data.bannerLibrary.find((t) => !data.banners.some((b) => b.row.template_id === t.id))?.id ?? ''));
 	const e = $derived(data.entity);
@@ -160,10 +175,99 @@
 	</p>
 
 	<nav class="toc row">
-		<a href="#banners">Banners</a><a href="#identity">Identity</a><a href="#names">Names</a><a href="#states">Condition</a>
+		{#if data.media}<a href="#media">Media</a>{/if}<a href="#banners">Banners</a><a href="#identity">Identity</a><a href="#names">Names</a><a href="#states">Condition</a>
 		<a href="#addresses">Addresses</a><a href="#attributes">Attributes</a><a href="#relations">Relations</a><a href="#tags">Tags</a>
 		<a href="#geometry">Location & shape</a>{#if isContainer}<a href="#spaces">Spaces</a>{/if}
 	</nav>
+
+	<!-- Media ----------------------------------------------------------- -->
+	{#if data.media}
+		{@const m = data.media}
+		{@const src = mediaSrc(m.storage_path, m.external_url)}
+		<section id="media" class="card">
+			<h2>Media</h2>
+			{@render status('media')}
+			<div class="media-edit">
+				<div class="media-preview">
+					{#if newPreview}
+						<img src={newPreview} alt="The new file" />
+						<span class="muted small">The new file (saved when you press Save)</span>
+					{:else if src && isImage(m.media_type) && !(m.mime_type ?? '').includes('pdf')}
+						<a href={src} target="_blank" rel="noopener"><img {src} alt={e.name} /></a>
+					{:else if src && m.media_type === 'video'}
+						<!-- svelte-ignore a11y_media_has_caption -->
+						<video {src} controls></video>
+					{:else if src && m.media_type === 'audio'}
+						<audio {src} controls></audio>
+					{:else if src}
+						<a class="btn" href={src} target="_blank" rel="noopener">Open the file</a>
+					{/if}
+					{#if m.storage_path}<span class="muted small">Stored here{m.mime_type ? ` · ${m.mime_type}` : ''}</span>{/if}
+				</div>
+				<form
+					method="post"
+					action="?/updateMedia"
+					enctype="multipart/form-data"
+					class="stack"
+					use:enhance={async ({ formData, cancel }) => {
+						mediaError = null;
+						const file = formData.get('file');
+						formData.delete('file');
+						if (file instanceof File && file.size > 0) {
+							mediaBusy = 'Uploading…';
+							const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin';
+							const path = `${new Date().getFullYear()}/${crypto.randomUUID()}.${ext}`;
+							const { error } = await browserClient().storage.from('media').upload(path, file, { contentType: file.type || undefined, upsert: false });
+							if (error) {
+								mediaBusy = null;
+								mediaError = error.message;
+								return cancel();
+							}
+							formData.set('storage_path', path);
+							formData.set('mime_type', file.type);
+						}
+						mediaBusy = 'Saving…';
+						return async ({ update }) => {
+							mediaBusy = null;
+							await update({ reset: false });
+							clearNew();
+						};
+					}}
+				>
+					<input type="hidden" name="section" value="media" />
+					{#if mediaError}<p class="notice error small">Upload failed: {mediaError}</p>{/if}
+					<div class="fields">
+						<div>
+							<label for="m-type">Type</label>
+							<select id="m-type" name="media_type">
+								{#each MEDIA_TYPES as t (t)}<option value={t} selected={m.media_type === t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>{/each}
+							</select>
+						</div>
+						<div><label for="m-creator">Creator</label><input id="m-creator" name="creator" value={m.creator ?? ''} placeholder="Photographer, studio, publisher" /></div>
+						<div><label for="m-rights">Rights / license</label><input id="m-rights" name="rights" value={m.rights ?? ''} placeholder="Public domain · CC BY 4.0" /></div>
+						<div><label for="m-bearing">Facing (° from north)</label><input id="m-bearing" name="bearing" type="number" min="0" max="359" value={m.bearing ?? ''} /></div>
+					</div>
+					<div class="field">
+						<label for="m-link">Link {m.storage_path ? '(optional, besides the stored file)' : ''}</label>
+						<input id="m-link" name="external_url" type="url" value={m.external_url ?? ''} placeholder="https://" />
+					</div>
+					<div class="field">
+						<label for="m-file">{m.storage_path ? 'Replace the file' : 'Upload a file'}</label>
+						<input id="m-file" name="file" type="file" accept="image/*,video/*,audio/*,application/pdf" onchange={pickNew} />
+						{#if m.storage_path && m.external_url}
+							<label class="check small"><input type="checkbox" name="drop_file" value="1" /> Take the stored file off (keep only the link)</label>
+						{/if}
+					</div>
+					<p class="hint">
+						When it was captured is under <a href="#identity">Identity</a> ({kind?.start_verb ?? 'Began'}); what it shows is under
+						<a href="#relations">Relations</a> (<em>depicts</em>), and where the camera stood under <a href="#geometry">Location</a> (a viewpoint).
+						<a href="/media/new?depicts={data.relations.filter((r) => r.predicate === 'depicts' && r.direction === 'out').map((r) => r.other_slug).join(',')}">Add another of the same →</a>
+					</p>
+					<div><button class="primary" disabled={!!mediaBusy}>{mediaBusy ?? 'Save media details'}</button></div>
+				</form>
+			</div>
+		</section>
+	{/if}
 
 	<!-- Banners --------------------------------------------------------- -->
 	<section id="banners" class="card">
@@ -750,5 +854,26 @@
 		margin-top: 14px;
 		padding-top: 12px;
 		border-top: 1px solid var(--line);
+	}
+	.media-edit {
+		display: grid;
+		grid-template-columns: minmax(0, 220px) 1fr;
+		gap: 16px;
+		align-items: start;
+	}
+	.media-preview {
+		display: grid;
+		gap: 4px;
+	}
+	.media-preview img,
+	.media-preview video {
+		width: 100%;
+		border-radius: var(--radius);
+		background: var(--bg);
+	}
+	@media (max-width: 640px) {
+		.media-edit {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>

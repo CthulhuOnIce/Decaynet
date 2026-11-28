@@ -11,3 +11,6 @@ export function mediaSrc(storagePath: string | null | undefined, externalUrl?: s
 
 export const isImage = (mediaType: string) =>
 	['photo', 'postcard', 'map', 'aerial', 'drawing', 'newspaper', 'document'].includes(mediaType);
+
+/** What a media item can be. */
+export const MEDIA_TYPES = ['photo', 'postcard', 'map', 'aerial', 'document', 'newspaper', 'video', 'audio', 'drawing', 'other'];

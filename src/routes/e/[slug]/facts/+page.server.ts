@@ -5,6 +5,7 @@ import { discardSource, madeSource, resolveInlineSource, sourceOptions, type Mad
 import { areaProp, readAreas } from '$lib/geojson';
 import type { RelationRow, Space } from '$lib/types';
 import { isTone, parseBannerLinks } from '$lib/banners';
+import { MEDIA_TYPES } from '$lib/media';
 import { bannerTemplates, pageBanners } from '$lib/server/banners';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
@@ -132,6 +133,37 @@ function bannerFields(fd: FormData, custom: boolean) {
 }
 
 export const actions: Actions = {
+	/** A media page's file and details: its type, who made it, rights, link, which way the camera faced, or a new file. */
+	updateMedia: action(async ({ fd, entityId, event }) => {
+		const sb = event.locals.supabase;
+		const { data: old } = await sb.from('media_items').select('storage_path').eq('entity_id', entityId).maybeSingle();
+		const type = str(fd, 'media_type') ?? 'photo';
+		if (!MEDIA_TYPES.includes(type)) throw new FormError('Pick one of the types.');
+		const link = str(fd, 'external_url');
+		if (link && !/^https?:\/\//.test(link)) throw new FormError('A link must start with http(s)://');
+		const bearing = str(fd, 'bearing');
+		if (bearing && !/^\d{1,3}(\.\d+)?$/.test(bearing)) throw new FormError('Facing is degrees from north: 0 to 359.');
+		const newPath = str(fd, 'storage_path');
+		const row = {
+			entity_id: entityId,
+			media_type: type,
+			creator: str(fd, 'creator'),
+			rights: str(fd, 'rights'),
+			external_url: link,
+			bearing: bearing ? Math.round(Number(bearing)) % 360 : null,
+			...(newPath ? { storage_path: newPath, mime_type: str(fd, 'mime_type') } : {}),
+			...(fd.get('drop_file') === '1' && !newPath ? { storage_path: null, mime_type: null } : {})
+		};
+		if (!newPath && fd.get('drop_file') === '1' && !link) throw new FormError('Give it a link before taking the file off: a media page needs one or the other.');
+		// an update (an insert-or-update checks the insert, which may have no file, first)
+		const res = await sb.from('media_items').update(row).eq('entity_id', entityId).select('entity_id');
+		check(res);
+		if (!res.data?.length) check(await sb.from('media_items').insert(row));
+		// the file it replaced, from storage (best effort: a moderator can tidy up what's left)
+		if (old?.storage_path && (newPath || fd.get('drop_file') === '1') && old.storage_path !== newPath) await sb.storage.from('media').remove([old.storage_path]);
+		return newPath ? 'File replaced.' : 'Saved.';
+	}),
+
 	/** Put a banner on the page: a template (with a note for this page), or one written for it. */
 	addBanner: action(async ({ fd, entityId, event }) => {
 		const sb = event.locals.supabase;

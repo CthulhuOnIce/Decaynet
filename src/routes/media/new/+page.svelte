@@ -4,21 +4,63 @@
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
 	import GeometryPicker from '$lib/components/GeometryPicker.svelte';
 	import TemporalFields from '$lib/components/TemporalFields.svelte';
-	import TagSelect from '$lib/components/TagSelect.svelte';
+	import TagChooser from '$lib/components/TagChooser.svelte';
 	import { browserClient } from '$lib/supabaseBrowser';
+	import { exifDate } from '$lib/exif';
+	import { mediaSrc } from '$lib/media';
 
 	let { data, form } = $props();
-	let busy = $state(false);
-	let uploadError = $state<string | null>(null);
-	let preview = $state<string | null>(null);
-	let title = $state(untrack(() => data.title ?? ''));
 
-	function pickFile(e: Event) {
-		const f = (e.currentTarget as HTMLInputElement).files?.[0];
-		if (preview) URL.revokeObjectURL(preview);
-		preview = f && f.type.startsWith('image/') ? URL.createObjectURL(f) : null;
-		if (f && !title) title = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+	/** a file to add: its preview, and its own title and date */
+	type Pick = { key: number; file: File; preview: string | null; title: string; captured: string; fileDate: string | null };
+	let files = $state<Pick[]>([]);
+	let seq = 0;
+	let link = $state('');
+	let linkTitle = $state(untrack(() => data.title ?? ''));
+	let tags = $state<string[]>([]);
+	let busy = $state<string | null>(null);
+	let uploadError = $state<string | null>(null);
+	let dragging = $state(false);
+	const many = $derived(files.length > 1);
+	const titleOf = (f: File) => f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+
+	async function add(list: FileList | File[] | null | undefined) {
+		for (const file of [...(list ?? [])]) {
+			if (files.some((x) => x.file.name === file.name && x.file.size === file.size)) continue;
+			const p: Pick = {
+				key: ++seq,
+				file,
+				preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+				title: files.length === 0 && data.title ? data.title : titleOf(file),
+				captured: '',
+				fileDate: null
+			};
+			files.push(p);
+			const d = await exifDate(file);
+			const live = files.find((x) => x.key === p.key);
+			if (live) live.fileDate = d;
+		}
 	}
+	function remove(key: number) {
+		const f = files.find((x) => x.key === key);
+		if (f?.preview) URL.revokeObjectURL(f.preview);
+		files = files.filter((x) => x.key !== key);
+	}
+	function onpick(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		add(input.files);
+		input.value = '';
+	}
+	function ondrop(e: DragEvent) {
+		e.preventDefault();
+		dragging = false;
+		add(e.dataTransfer?.files);
+	}
+	/** the same date for every file */
+	let allDate = $state('');
+	const setAllDates = () => files.forEach((f) => (f.captured = allDate));
+
+	const kindLabel = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 </script>
 
 <svelte:head><title>Add media · {data.settings.site_name}</title></svelte:head>
@@ -26,11 +68,31 @@
 <div class="page narrow">
 	<h1>Add media</h1>
 	<p class="muted">
-		Photos, postcards, Sanborn sheets, clippings, video, oral-history audio. A media item has three times:
-		when it was <strong>captured</strong>, the period it <strong>depicts</strong>, and when it was added here.
+		Photos, postcards, Sanborn sheets, clippings, video, oral-history audio: one file or a whole box of them. Each becomes a page of its own, with
+		when it was <strong>captured</strong>, what it <strong>shows</strong>, and who made it.
 	</p>
-	{#if form?.error}<p class="notice error">{form.error}</p>{/if}
-	{#if uploadError}<p class="notice error">Upload failed: {uploadError}</p>{/if}
+	<div aria-live="polite">
+		{#if form?.error}<p class="notice error">{form.error}</p>{/if}
+		{#if uploadError}<p class="notice error">Upload failed: {uploadError}</p>{/if}
+	</div>
+
+	{#if form && 'made' in form && form.made?.length && !form.error}
+		<section class="card done" aria-labelledby="done-h">
+			<h2 id="done-h">Added {form.made.length} page{form.made.length === 1 ? '' : 's'}</h2>
+			<ul class="made">
+				{#each form.made as m (m.slug)}
+					{@const src = mediaSrc(m.storage_path, m.external_url)}
+					<li>
+						<a href="/e/{m.slug}">
+							{#if src && (m.mime_type ?? 'image/').startsWith('image/')}<img {src} alt="" loading="lazy" />{/if}
+							<span>{m.name}</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
+			<p class="small">Open one to write its caption or fix a detail (<em>Edit facts › Media</em>); or add more below.</p>
+		</section>
+	{/if}
 
 	<form
 		method="post"
@@ -38,103 +100,295 @@
 		class="stack"
 		use:enhance={async ({ formData, cancel }) => {
 			uploadError = null;
-			const file = formData.get('file');
 			formData.delete('file');
-			if (file instanceof File && file.size > 0) {
-				busy = true;
-				const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin';
-				const path = `${new Date().getFullYear()}/${crypto.randomUUID()}.${ext}`;
-				const { error } = await browserClient().storage.from('media').upload(path, file, {
-					contentType: file.type || undefined,
-					upsert: false
-				});
-				if (error) {
-					busy = false;
-					uploadError = error.message;
-					cancel();
-					return;
+			const items: Record<string, unknown>[] = [];
+			if (files.length) {
+				if (files.some((f) => !f.title.trim())) {
+					uploadError = 'Every file needs a title.';
+					return cancel();
 				}
-				formData.set('storage_path', path);
-				formData.set('mime_type', file.type);
+				for (const [i, f] of files.entries()) {
+					busy = files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : 'Uploading…';
+					const ext = f.file.name.includes('.') ? f.file.name.split('.').pop()!.toLowerCase() : 'bin';
+					const path = `${new Date().getFullYear()}/${crypto.randomUUID()}.${ext}`;
+					const { error } = await browserClient().storage.from('media').upload(path, f.file, { contentType: f.file.type || undefined, upsert: false });
+					if (error) {
+						busy = null;
+						uploadError = `${f.file.name}: ${error.message}`;
+						return cancel();
+					}
+					items.push({ storage_path: path, mime_type: f.file.type || null, title: f.title.trim(), captured: f.captured.trim() || null });
+				}
+			} else if (link.trim()) {
+				items.push({ external_url: link.trim(), title: linkTitle.trim(), captured: (formData.get('link_captured') as string) || null });
+			} else {
+				uploadError = 'Choose a file (or several), or give a link.';
+				return cancel();
 			}
-			busy = true;
-			return async ({ update }) => {
-				busy = false;
+			formData.set('items', JSON.stringify(items));
+			busy = 'Saving…';
+			return async ({ result, update }) => {
+				busy = null;
 				await update({ reset: false });
+				if (result.type === 'success') {
+					files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+					files = [];
+					link = '';
+				}
 			};
 		}}
 	>
+		<!-- the files -->
 		<div class="card">
-			<div class="fields">
-				<div style="grid-column: span 2">
-					<label for="file">File</label>
-					<input id="file" name="file" type="file" accept="image/*,video/*,audio/*,application/pdf" onchange={pickFile} />
-				</div>
-				<div>
-					<label for="url">…or external URL</label>
-					<input id="url" name="external_url" type="url" placeholder="https://" />
-				</div>
-			</div>
-			{#if preview}<img class="preview" src={preview} alt="Preview" />{/if}
+			<label
+				class="drop"
+				class:dragging
+				ondragover={(e) => {
+					e.preventDefault();
+					dragging = true;
+				}}
+				ondragleave={() => (dragging = false)}
+				{ondrop}
+			>
+				<input type="file" multiple accept="image/*,video/*,audio/*,application/pdf" onchange={onpick} />
+				<strong>{files.length ? 'Add more files' : 'Choose files'}</strong>
+				<span class="muted small">or drop them here · images, video, audio, PDF · several at once is fine</span>
+			</label>
+
+			{#if files.length}
+				{#if many}
+					<div class="row all-date">
+						<label class="small" for="all-date">Same date for all:</label>
+						<input id="all-date" bind:value={allDate} placeholder="1952 · c. 1950 · 1950s" />
+						<button type="button" class="ghost" onclick={setAllDates} disabled={!allDate.trim()}>Set</button>
+					</div>
+				{/if}
+				<ul class="files">
+					{#each files as f, i (f.key)}
+						<li>
+							{#if f.preview}<img src={f.preview} alt="" />{:else}<span class="ftype">{f.file.type.split('/')[0] || 'file'}</span>{/if}
+							<div class="ffields">
+								<label class="sr-only" for="ft-{f.key}">Title of {f.file.name}</label>
+								<input id="ft-{f.key}" bind:value={f.title} required placeholder="Main Street looking north from 7th Ave" />
+								<div class="row">
+									<label class="small" for="fc-{f.key}">Captured</label>
+									<input id="fc-{f.key}" class="date" bind:value={f.captured} placeholder="1952 · c. 1950 · 1950s" />
+									{#if f.fileDate && !f.captured}
+										<button type="button" class="linkish small" onclick={() => (f.captured = f.fileDate!)} title="The date the file records: when it was taken, or when it was scanned">
+											The file says {f.fileDate}: use it
+										</button>
+									{/if}
+								</div>
+								<span class="muted small">{f.file.name} · {f.file.size < 1024 * 1024 ? `${Math.max(1, Math.round(f.file.size / 1024))} KB` : `${(f.file.size / 1024 / 1024).toFixed(1)} MB`}</span>
+							</div>
+							<button type="button" class="ghost x" onclick={() => remove(f.key)} aria-label="Leave out {f.file.name}">×</button>
+							{#if i === 0 && many}<span class="sr-only">and {files.length - 1} more</span>{/if}
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<details class="linkbox">
+					<summary class="small">…or link to a file somewhere else</summary>
+					<div class="fields">
+						<div style="grid-column: span 2"><label for="url">Link</label><input id="url" bind:value={link} type="url" placeholder="https://" /></div>
+						<div><label for="url-cap">Captured</label><input id="url-cap" name="link_captured" placeholder="1952" /></div>
+						<div style="grid-column: span 3"><label for="url-title">Title</label><input id="url-title" bind:value={linkTitle} placeholder="Main Street looking north" /></div>
+					</div>
+				</details>
+			{/if}
 		</div>
 
+		<!-- shared -->
+		<h2 class="sub">{many ? `For all ${files.length} files` : 'About it'}</h2>
 		<div class="fields">
-			<div style="grid-column: span 2">
-				<label for="title">Title</label>
-				<input id="title" name="title" bind:value={title} required placeholder="Main Street looking north from 7th Ave" />
-			</div>
 			<div>
 				<label for="mt">Type</label>
 				<select id="mt" name="media_type">
-					{#each data.mediaTypes as t (t)}<option>{t}</option>{/each}
+					{#each data.mediaTypes as t (t)}<option value={t}>{kindLabel(t)}</option>{/each}
 				</select>
 			</div>
+			<div><label for="cr">Creator</label><input id="cr" name="creator" placeholder="Photographer, studio, publisher" /></div>
+			<div><label for="rt">Rights / license</label><input id="rt" name="rights" placeholder="Public domain · CC BY 4.0 · used with permission" /></div>
 		</div>
 		<div class="field">
-			<label for="summary">Caption / description</label>
-			<input id="summary" name="summary" />
-		</div>
-		<div class="fields">
-			<div><label for="cap">Captured</label><input id="cap" name="captured" placeholder="1952 · c. 1950 · 1950s" /></div>
-			<div><label for="cr">Creator</label><input id="cr" name="creator" /></div>
-			<div><label for="rt">Rights / license</label><input id="rt" name="rights" placeholder="Public domain, CC BY 4.0, used with permission…" /></div>
+			<label for="summary">Caption{many ? ' (the same on each; change one later)' : ''}</label>
+			<input id="summary" name="summary" placeholder="Looking north on Broadway from 7th Avenue, after the 1950 fire" />
 		</div>
 
-		<div>
-			<label for="tags">Tags <span class="muted">(Ctrl/⌘-click for several)</span></label>
-			<TagSelect id="tags" name="tags" multiple tags={data.tags} facets={['media_subject', 'topic', 'era', 'architecture']} />
-		</div>
+		<TagChooser tags={data.tags} bind:value={tags} facets={['media_subject', 'topic', 'era', 'architecture']} label="Tags" />
 
 		<div class="card">
-			<h3>What it shows</h3>
+			<h3>What {many ? 'they show' : 'it shows'}</h3>
 			<div class="field">
 				<label for="dep">Depicts <span class="muted">(one or more pages)</span></label>
 				<EntityPicker id="dep" name="depicts_id" multiple values={data.depicts} placeholder="Search for a page it shows…" />
 			</div>
-			<p class="hint">Add as many as the image shows. The depicted period defaults to the capture date; override it for e.g. a 1990s photo of a 1926 cornerstone.</p>
-			<TemporalFields sources={data.sources} fromLabel="Depicts from" toLabel="Depicts until" idPrefix="dep" />
+			<details class="when">
+				<summary class="small">The period it shows, if not when it was captured</summary>
+				<p class="hint">For a 1990s photo of a 1926 cornerstone, say. Left empty, it's the capture date.</p>
+				<TemporalFields sources={data.sources} fromLabel="Shows from" toLabel="Shows until" idPrefix="dep" />
+			</details>
 		</div>
 
-		<div class="card">
-			<h3>Where the camera stood <span class="muted small">(optional)</span></h3>
-			<GeometryPicker mode="point" height={280} />
-			<div class="fields" style="margin-top: 8px">
-				<div><label for="bearing">Bearing (degrees, 0 = north)</label><input id="bearing" name="bearing" type="number" min="0" max="359" /></div>
-			</div>
-		</div>
+		{#if files.length <= 1}
+			<details class="card camera">
+				<summary><h3>Where the camera stood <span class="muted small">(optional)</span></h3></summary>
+				<GeometryPicker mode="point" height={280} />
+				<div class="fields" style="margin-top: 8px">
+					<div><label for="bearing">Facing (degrees, 0 = north)</label><input id="bearing" name="bearing" type="number" min="0" max="359" /></div>
+				</div>
+			</details>
+		{/if}
 
-		<button class="primary" disabled={busy}>{busy ? 'Saving…' : 'Add media'}</button>
+		<div class="row">
+			<button class="primary" disabled={!!busy || (!files.length && !link.trim())}>
+				{busy ?? (files.length > 1 ? `Add ${files.length} files` : 'Add media')}
+			</button>
+			{#if files.length > 1}<span class="muted small">Each becomes its own page, with the details above.</span>{/if}
+		</div>
 	</form>
 </div>
 
 <style>
-	.preview {
-		max-width: 100%;
-		max-height: 300px;
-		margin-top: 10px;
-		border-radius: var(--radius);
-	}
 	h3 {
 		margin-top: 0;
+	}
+	h2.sub {
+		font-size: 1rem;
+		margin: 4px 0 -4px;
+	}
+	.drop {
+		position: relative;
+		display: grid;
+		place-items: center;
+		gap: 4px;
+		padding: 22px 12px;
+		border: 2px dashed var(--line-2);
+		border-radius: var(--radius);
+		text-align: center;
+		cursor: pointer;
+		margin: 0;
+		color: var(--ink);
+	}
+	.drop.dragging,
+	.drop:hover {
+		border-color: var(--rust);
+		background: color-mix(in srgb, var(--rust) 6%, transparent);
+	}
+	.drop:focus-within {
+		outline: 2px solid var(--amber);
+		outline-offset: 2px;
+	}
+	.drop input {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.files {
+		list-style: none;
+		margin: 12px 0 0;
+		padding: 0;
+		display: grid;
+		gap: 10px;
+	}
+	.files li {
+		display: grid;
+		grid-template-columns: 84px 1fr auto;
+		gap: 10px;
+		align-items: start;
+	}
+	.files img,
+	.ftype {
+		width: 84px;
+		height: 64px;
+		object-fit: cover;
+		border-radius: 4px;
+		background: var(--bg);
+	}
+	.ftype {
+		display: grid;
+		place-items: center;
+		font-size: 0.75rem;
+		color: var(--muted);
+		border: 1px solid var(--line);
+	}
+	.ffields {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+	}
+	.ffields .row,
+	.all-date {
+		gap: 6px;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.ffields label,
+	.all-date label {
+		margin: 0;
+	}
+	input.date,
+	#all-date {
+		width: 12em;
+	}
+	.all-date {
+		margin-top: 12px;
+	}
+	.linkish {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: var(--rust-2);
+		cursor: pointer;
+		text-decoration: underline;
+	}
+	.linkbox {
+		margin-top: 10px;
+	}
+	.linkbox summary,
+	.when summary {
+		cursor: pointer;
+		color: var(--ink-2);
+	}
+	.camera summary {
+		cursor: pointer;
+		list-style: none;
+	}
+	.camera summary h3 {
+		display: inline;
+	}
+	.done h2 {
+		margin-top: 0;
+		font-size: 1.1rem;
+	}
+	.made {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+		gap: 10px;
+	}
+	.made a {
+		display: grid;
+		gap: 4px;
+		font-size: 0.85rem;
+	}
+	.made img {
+		width: 100%;
+		aspect-ratio: 4 / 3;
+		object-fit: cover;
+		border-radius: 4px;
+	}
+	@media (max-width: 560px) {
+		.files li {
+			grid-template-columns: 64px 1fr auto;
+		}
+		.files img,
+		.ftype {
+			width: 64px;
+			height: 52px;
+		}
 	}
 </style>

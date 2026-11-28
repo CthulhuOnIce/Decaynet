@@ -66,6 +66,10 @@
 		// a short page doesn't need one
 		return items.length >= 4 || (data.toc ?? []).length >= 2 ? items : [];
 	});
+	const isMedia = $derived(e.kind === 'media');
+	const mediaLabel = $derived(data.media ? data.media.media_type.charAt(0).toUpperCase() + data.media.media_type.slice(1) : 'Media');
+	/** the pages a media item depicts */
+	const shows = $derived(data.relations.filter((r) => r.predicate === 'depicts' && r.direction === 'out'));
 	const mainMedia = $derived(data.media ? mediaSrc(data.media.storage_path, data.media.external_url) : null);
 	// Carry the current position so "View on map" lands on it without waiting for a lookup
 	const mapHref = $derived.by(() => {
@@ -147,9 +151,13 @@
 	{#if form && 'error' in form && form.error}<p class="notice error">{form.error}</p>{/if}
 	<header class="head">
 		<div class="eyebrow">
-			{kind?.label ?? e.kind}
-			{#if e.exists_from || e.exists_to}
-				· {formatRange(e.exists_from, e.exists_from_precision, e.exists_to, e.exists_to_precision)}
+			{#if isMedia}
+				{mediaLabel}{#if e.exists_from}{' · captured '}{formatFuzzy(e.exists_from, e.exists_from_precision)}{/if}
+			{:else}
+				{kind?.label ?? e.kind}
+				{#if e.exists_from || e.exists_to}
+					· {formatRange(e.exists_from, e.exists_from_precision, e.exists_to, e.exists_to_precision)}
+				{/if}
 			{/if}
 			<ConfidenceMark confidence={e.lifespan_confidence} />
 		</div>
@@ -183,10 +191,10 @@
 					Timeline: {data.timelineFixes} fix{data.timelineFixes === 1 ? '' : 'es'}
 				</a>
 			{/if}
-			<a class="btn ghost" href={mapHref}>View on map</a>
+			{#if !isMedia || snap.location}<a class="btn ghost" href={mapHref}>{isMedia ? 'Where it was taken' : 'View on map'}</a>{/if}
 			{#if canEdit}
 				<a class="btn" href="/e/{e.slug}/edit">Edit article</a>
-				<a class="btn" href="/e/{e.slug}/facts">Edit facts</a>
+				<a class="btn" href="/e/{e.slug}/facts{isMedia ? '#media' : ''}">{isMedia ? 'Edit details' : 'Edit facts'}</a>
 			{/if}
 			{#if exportFormats.length}
 				<details class="more" ontoggle={placeMenu}>
@@ -291,8 +299,13 @@
 				<article class="prose">{@html data.html}</article>
 			{:else}
 				<div class="notice">
-					This article is a stub. The structured facts below are all we know so far.
-					{#if canEdit}<a href="/e/{e.slug}/edit">Write the first draft →</a>{:else}<a href="/login">Sign in to write it →</a>{/if}
+					{#if isMedia}
+						Nothing written about this {mediaLabel.toLowerCase()} yet: what it shows, who's in it, where it came from.
+						{#if canEdit}<a href="/e/{e.slug}/edit">Write about it →</a>{:else}<a href="/login">Sign in to write about it →</a>{/if}
+					{:else}
+						This article is a stub. The structured facts below are all we know so far.
+						{#if canEdit}<a href="/e/{e.slug}/edit">Write the first draft →</a>{:else}<a href="/login">Sign in to write it →</a>{/if}
+					{/if}
 				</div>
 			{/if}
 
@@ -390,6 +403,37 @@
 		</div>
 
 		<aside class="side stack">
+			{#if isMedia && data.media}
+				{@const m = data.media}
+				<div class="card infobox">
+					<div class="eyebrow">About this {mediaLabel.toLowerCase()}</div>
+					<table>
+						<tbody>
+							<tr><th>Captured</th><td>{e.exists_from ? formatFuzzy(e.exists_from, e.exists_from_precision) : 'unknown'}</td></tr>
+							<tr><th>Type</th><td>{mediaLabel}</td></tr>
+							{#if m.creator}<tr><th>By</th><td>{m.creator}</td></tr>{/if}
+							<tr><th>Rights</th><td>{m.rights ?? 'not stated'}</td></tr>
+							{#if m.source_id && sourceIndex[m.source_id]}
+								<tr><th>Source</th><td><a href="#source-{sourceIndex[m.source_id]}">{data.sources.find((x) => x.id === m.source_id)?.title}</a></td></tr>
+							{/if}
+							{#if shows.length}
+								<tr>
+									<th>Shows</th>
+									<td>
+										{#each shows as r, i (r.id)}{i ? ', ' : ''}<a href="/e/{r.other_slug}">{r.other_name_then}</a>{#if r.valid_from}
+												<span class="date"> {formatRange(r.valid_from, r.valid_from_precision, r.valid_to, r.valid_to_precision)}</span>{/if}{/each}
+									</td>
+								</tr>
+							{/if}
+						</tbody>
+					</table>
+					<div class="row media-actions">
+						{#if mainMedia}<a class="btn ghost" href={mainMedia} target="_blank" rel="noopener">Full size ↗</a>{/if}
+						{#if canEdit}<a class="btn ghost" href="/e/{e.slug}/facts#media">Edit details</a>{/if}
+					</div>
+					{#if !shows.length && canEdit}<p class="hint">What does it show? <a href="/e/{e.slug}/facts#relations">Link the pages it depicts →</a></p>{/if}
+				</div>
+			{:else}
 			<div class="card infobox">
 				<div class="spread">
 					<div class="eyebrow">Snapshot</div>
@@ -430,14 +474,15 @@
 					</tbody>
 				</table>
 			</div>
+			{/if}
 
 			{#if data.geomFeatures.length}
 				<div class="card">
-					<div class="eyebrow">Footprint over time</div>
+					<div class="eyebrow">{isMedia ? 'Where the camera stood' : 'Footprint over time'}</div>
 					<MiniMap features={data.geomFeatures} />
-					<p class="hint">Solid: the shape valid in {data.year}. Dashed: other recorded shapes.</p>
+					{#if !isMedia}<p class="hint">Solid: the shape valid in {data.year}. Dashed: other recorded shapes.</p>{/if}
 				</div>
-			{:else if kind?.geometry_hint}
+			{:else if kind?.geometry_hint && !isMedia}
 				<div class="notice small">
 					No location mapped yet.
 					{#if canEdit}<a href="/e/{e.slug}/facts#geometry">Add one →</a>{/if}
@@ -719,5 +764,10 @@
 		font-family: var(--sans);
 		font-size: 0.85rem;
 		font-weight: 400;
+	}
+	.media-actions {
+		gap: 6px;
+		margin-top: 8px;
+		flex-wrap: wrap;
 	}
 </style>
