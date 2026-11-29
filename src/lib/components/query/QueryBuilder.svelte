@@ -75,13 +75,21 @@
 			textOpen = true;
 		}
 	}
+	// the outer level is always "all of these", so "+ Condition" there adds an AND: a query that's
+	// an OR (or a NOT) at the top is shown as one bracket inside it
+	$effect.pre(() => {
+		if (tree.join === 'or' || tree.not) tree = { t: 'g', join: 'and', items: [untrack(() => $state.snapshot(tree)) as Group] };
+	});
 	/** "New criteria": another whole set of conditions, ORed with what's there */
 	function newCriteria() {
 		const f = fields.find((x) => x.id === 'kind') ?? fields[0];
 		const fresh: Group = { t: 'g', join: 'and', items: [newCond(f)] };
-		if (!tree.items.length) tree.items.push(newCond(f));
-		else if (tree.join === 'or' && !tree.not) tree.items.push(fresh);
-		else tree = { t: 'g', join: 'or', items: [untrack(() => $state.snapshot(tree)) as Group, fresh] };
+		if (!tree.items.length) return tree.items.push(newCond(f));
+		const only = tree.items.length === 1 ? tree.items[0] : null;
+		// already sets of criteria: add one more
+		if (only && only.t === 'g' && only.join === 'or' && !only.not) return only.items.push(fresh);
+		const current = untrack(() => $state.snapshot(tree)) as Group;
+		tree = { t: 'g', join: 'and', items: [{ t: 'g', join: 'or', items: [current.items.length === 1 ? current.items[0] : current, fresh] }] };
 	}
 	function run() {
 		if (typed !== null) useText();
@@ -100,7 +108,7 @@
 
 	{#if issues.length}
 		<ul class="issues" aria-live="polite">
-			{#each issues as m (m)}<li>{m}</li>{/each}
+			{#each [...new Set(issues)] as m (m)}<li>{m}</li>{/each}
 		</ul>
 	{/if}
 

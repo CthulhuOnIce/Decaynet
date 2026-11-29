@@ -20,9 +20,13 @@ AND (tenants.name contains "Kresge" OR tenants (any time) count >= 3)
 | `NOT a`, `NOT (a OR b)` | the opposite of a condition or a bracket |
 | `( … )` | a group |
 
-In the builder: each group is **All of these** (AND) or **Any of these** (OR), and can be NOT. On a row,
-**AND** adds a condition that must also hold and **OR** adds an alternative: in a group of the other
-kind it puts the two in brackets, as ServiceNow's row buttons do. **+ Group ( )** adds brackets, and
+In the builder: each group is **All of these** (AND) or **Any of these** (OR), and can be NOT.
+- **The outer level is always *all of these*.** Its *+ AND condition* adds one that must also hold. A
+  query that's an OR at the top shows as one bracket inside it.
+- **On a row or a group:** **AND** adds a condition that must also hold, and **OR** adds an
+  alternative. In a group joined the other way, the two go in brackets of their own, as ServiceNow's
+  row buttons do: OR on a row among ANDs makes *(that row OR the new one)*, and the rest stay ANDed.
+- **A group's footer button** says how it joins (*+ AND condition* / *+ OR condition*). **+ Group ( )** adds brackets, and
 **New criteria (OR)** starts a whole other set of conditions: pages matching either set.
 
 Keywords (`AND`, `OR`, `NOT`, `where`) are any case.

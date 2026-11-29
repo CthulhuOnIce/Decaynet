@@ -166,7 +166,7 @@
 			</span>
 		</div>
 		{#if fileNote}<p class="hint">{fileNote}</p>{/if}
-		{#each fileNotes as n (n)}<p class="notice small">{n}</p>{/each}
+		{#each [...new Set(fileNotes)] as n (n)}<p class="notice small">{n}</p>{/each}
 		<input type="hidden" name="choices" value={encoded} />
 		<textarea
 			id="bundle"

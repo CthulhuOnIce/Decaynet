@@ -6,7 +6,18 @@
 	import GroupEditor from './GroupEditor.svelte';
 	import { builder } from './context';
 
-	let { group = $bindable(), depth = 0, onremove }: { group: Group; depth?: number; onremove?: () => void } = $props();
+	let {
+		group = $bindable(),
+		depth = 0,
+		onremove,
+		onadd
+	}: {
+		group: Group;
+		depth?: number;
+		onremove?: () => void;
+		/** AND / OR after this group, in the group it's in */
+		onadd?: (join: 'and' | 'or') => void;
+	} = $props();
 	const cx = builder();
 
 	const blank = (like?: Cond): Cond => {
@@ -15,16 +26,16 @@
 		if (like?.when) c.when = { ...like.when };
 		return c;
 	};
-	/** AND / OR on a row: the same join adds a row after it; the other wraps the two in brackets */
+	/**
+	 * AND / OR on a row (or a group): the same join as this group adds the new condition after it;
+	 * the other puts the two in brackets of their own ("a OR b" inside an AND), so the rest of the
+	 * group keeps its join and "+ Condition" still adds to it.
+	 */
 	function addAfter(i: number, join: 'and' | 'or') {
 		const it = group.items[i];
 		const next = blank(it.t === 'c' ? it : undefined);
-		if (join === group.join || group.items.length === 1) {
-			if (group.items.length === 1) group.join = join;
-			group.items.splice(i + 1, 0, next);
-		} else {
-			group.items[i] = { t: 'g', join, items: [it, next] };
-		}
+		if (join === group.join) group.items.splice(i + 1, 0, next);
+		else group.items[i] = { t: 'g', join, items: [it, next] };
 	}
 	function remove(i: number) {
 		group.items.splice(i, 1);
@@ -45,7 +56,13 @@
 			{#if !cx.simple}
 				<button type="button" class="not" class:on={group.not} aria-pressed={!!group.not} title="NOT: pages this group doesn't match" onclick={() => (group.not = !group.not)}>NOT</button>
 			{/if}
-			{#if onremove}<button type="button" class="ghost small x" aria-label="Remove this group" title="Remove the group" onclick={onremove}>×</button>{/if}
+			<span class="acts">
+				{#if onadd}
+					<button type="button" class="ghost small" title="Add a condition after this group that must also hold" onclick={() => onadd('and')}>AND</button>
+					<button type="button" class="ghost small" title="Add an alternative to this group: (this group) OR that" onclick={() => onadd('or')}>OR</button>
+				{/if}
+				{#if onremove}<button type="button" class="ghost small x" aria-label="Remove this group" title="Remove the group" onclick={onremove}>×</button>{/if}
+			</span>
 		</div>
 	{/if}
 	<ul class="items">
@@ -55,13 +72,13 @@
 				{#if isCond(item)}
 					<ConditionRow bind:cond={group.items[i] as Cond} {depth} onremove={() => remove(i)} onadd={(j) => addAfter(i, j)} />
 				{:else}
-					<GroupEditor bind:group={group.items[i] as Group} depth={depth + 1} onremove={() => remove(i)} />
+					<GroupEditor bind:group={group.items[i] as Group} depth={depth + 1} onremove={() => remove(i)} onadd={(j) => addAfter(i, j)} />
 				{/if}
 			</li>
 		{/each}
 	</ul>
 	<div class="foot">
-		<button type="button" class="ghost small" onclick={addCond}>+ Condition</button>
+		<button type="button" class="ghost small" onclick={addCond} title={group.join === 'and' ? 'A condition that must also hold' : 'Another alternative'}>+ {group.join === 'and' ? 'AND' : 'OR'} condition</button>
 		{#if !cx.simple}<button type="button" class="ghost small" onclick={addGroup} title="A bracketed group: (a or b), inside this one">+ Group ( )</button>{/if}
 	</div>
 </div>
@@ -121,8 +138,14 @@
 		border-color: var(--danger);
 		color: #fff;
 	}
-	.x {
+	.acts {
+		display: inline-flex;
+		gap: 2px;
 		margin-left: auto;
+	}
+	.acts button {
+		padding: 3px 7px;
+		font-size: 0.75rem;
 	}
 	.items {
 		list-style: none;
