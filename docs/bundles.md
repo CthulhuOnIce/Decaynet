@@ -94,7 +94,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 | `facts` | `attributes` | `{ "floors": 3, "architect": "Rapp and Rapp" }`, or `[{ "key", "value", …dates }]` |
 | `addresses` | `address` | `["512 Broadway"]`, or `[{ "raw", "house_number", "street", "unit", "postal_code", …dates }]` |
 | `links` | `relations`, `relationships` | `[{ "predicate": "occupies", "target": "Hotel Gary", …dates }]` (below) |
-| `shapes` | `geometry` | `[{ "role": "footprint", "geometry": { GeoJSON in lon/lat }, …dates }]` |
+| `shapes` | `geometry` | `[{ "role": "footprint", "geometry": { GeoJSON in lon/lat }, …dates }]`; `geometry` can also be KML text (a `<Placemark>` or a whole `<kml>` file) |
 | `tags` | `categories` | `["Restaurant", "soul-food"]`, or `[{ "tag", …dates }]` |
 | `external_ids` | `wikidata` | `{ "wikidata": "Q42", "nrhp": "78000123" }` or `[{ "source", "id", "url" }]`. Any source with a short name (`wikidata`, `osm`, `nrhp`, `loc`; "Find A Grave" is kept as `find-a-grave`); Wikidata and OpenStreetMap ids also find the page |
 | `banners` | | `["stub", { "template": "unsourced", "note": "the 1950s" }]`, or one of its own: `{ "tone", "icon", "title", "body", "links_title", "links" }` |

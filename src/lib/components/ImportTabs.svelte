@@ -10,7 +10,7 @@
 		{ id: 'open', href: '/import', label: 'Open data', what: 'OpenHistoricalMap, Wikidata and more, for an area' },
 		{ id: 'sheet', href: '/import/spreadsheet', label: 'Spreadsheet', what: 'A list: a directory’s businesses at their addresses' },
 		{ id: 'pages', href: '/import/pages', label: 'Whole pages', what: 'JSON: articles and facts, from a script or an agent' },
-		{ id: 'gis', href: '/workbench?tool=import', label: 'GIS file', what: 'GeoJSON footprints, parcels or streets' }
+		{ id: 'gis', href: '/workbench?tool=import', label: 'GIS file', what: 'GeoJSON or KML footprints, parcels or streets' }
 	];
 </script>
 

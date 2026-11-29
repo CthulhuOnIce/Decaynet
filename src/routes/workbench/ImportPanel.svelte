@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { parseGeoText } from '$lib/geojson';
+	import { kmzText } from '$lib/kml';
 	// Import: a GeoJSON FeatureCollection, previewed on the map, then each feature made a page.
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
@@ -28,11 +30,12 @@
 		const file = (e.currentTarget as HTMLInputElement).files?.[0];
 		if (!file) return;
 		try {
-			const text = await file.text();
-			const json = JSON.parse(text);
-			if (json.type !== 'FeatureCollection') throw new Error('Expected a GeoJSON FeatureCollection (EPSG:4326 lon/lat).');
+			// GeoJSON, or KML / KMZ (Google Earth, My Maps, QGIS), turned into GeoJSON
+			const text = /\.kmz$/i.test(file.name) ? await kmzText(await file.arrayBuffer()) : await file.text();
+			const json = parseGeoText(text) as GeoJSON.FeatureCollection;
+			if (json?.type !== 'FeatureCollection') throw new Error('Expected a GeoJSON FeatureCollection (EPSG:4326 lon/lat), or a KML file.');
 			importFc = json;
-			importText = text;
+			importText = JSON.stringify(json);
 			onpreview(json);
 		} catch (err) {
 			importFc = null;
@@ -51,11 +54,12 @@
 
 <ImportTabs current="gis" />
 <p class="hint">
-	Footprints, parcels, digitized street grids: a GeoJSON FeatureCollection in lon/lat (EPSG:4326). Each feature becomes a page with a dated shape,
-	previewed on the map first.
+	Footprints, parcels, digitized street grids: a GeoJSON FeatureCollection in lon/lat (EPSG:4326), or a KML or KMZ file (Google Earth, My Maps,
+	QGIS). Each feature becomes a page with a dated shape, previewed on the map first. A KML placemark's name, description and extended data
+	become properties.
 </p>
-<label class="sr-only" for="import-file">GeoJSON file</label>
-<input id="import-file" type="file" accept=".geojson,.json,application/geo+json,application/json" onchange={readImport} />
+<label class="sr-only" for="import-file">GeoJSON, KML or KMZ file</label>
+<input id="import-file" type="file" accept=".geojson,.json,.kml,.kmz,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" onchange={readImport} />
 {#if importError}<p class="notice error small" role="alert">{importError}</p>{/if}
 {#if importFc}
 	<p class="small">{importFc.features.length} features · previewed in blue <button class="ghost" onclick={clearImport}>clear</button></p>

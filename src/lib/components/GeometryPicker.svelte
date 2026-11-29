@@ -193,14 +193,14 @@
 	<div class="map" style:height="{height}px" bind:this={el}></div>
 	<input type="hidden" {name} {value} />
 	<details open={!!pasteText || !!pasteNote || !!pasteError}>
-		<summary class="muted small">…or paste GeoJSON (a shape copied from the workbench, or any GeoJSON file's contents)</summary>
+		<summary class="muted small">…or paste GeoJSON or KML (a shape copied from the workbench, or a GeoJSON or KML file's contents)</summary>
 		<textarea
 			name="{name}_text"
 			rows="4"
 			bind:value={pasteText}
 			oninput={onPaste}
 			class:bad={!!pasteError}
-			placeholder={'{"type":"Polygon","coordinates":[[[-87.33,41.60],…]]}  or a Feature / FeatureCollection'}
+			placeholder={'{"type":"Polygon","coordinates":[[[-87.33,41.60],…]]}  or a Feature / FeatureCollection, or KML (<kml>…</kml> or a <Placemark>)'}
 		></textarea>
 		{#if pasteError}<p class="small paste-error">{pasteError}</p>{:else if pasteNote}<p class="small paste-ok">{pasteNote}</p>{/if}
 	</details>

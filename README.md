@@ -347,7 +347,7 @@ Buildings are polygons, not dots. To record who occupied which part:
 2. Under **Edit facts → Spaces**, draw each storefront, suite or hall *inside* the footprint. Corners snap to the footprint, and a space that pokes out of every footprint the building has had by more than 2 m is rejected.
    - **Without dates**, a space takes them from the first footprint (in time) that holds it. A storefront in a wing added in 1955 starts in 1955; one in the original block starts with the building. If a later footprint leaves it out (the wing was torn down), the space ends with the last one that held it.
    - **With a From date**, the space has to fit the footprint standing then. If it only fits another one, the message says which.
-   Or paste GeoJSON: with several polygons (a FeatureCollection of storefronts traced in the workbench, or a MultiPolygon) **each polygon becomes its own space**. The areas are numbered on the map, with a row each to fill in:
+   Or paste GeoJSON or KML: with several polygons (a FeatureCollection of storefronts traced in the workbench, or a MultiPolygon) **each polygon becomes its own space**. The areas are numbered on the map, with a row each to fill in:
    - **Page title**: if left blank, the space goes by its first name, then its address, then a number after the name you typed ("Storefront 3").
    - **First name** *(if different)*: recorded as the space's official name from its start. A later rename (the workbench's *Name from*) takes over from it, so the map shows each name in its own years.
    - **Address** *(its own)*: a storefront's own number, matched to the street. It lets the spreadsheet import find the storefront by address.
@@ -428,7 +428,11 @@ The modern grid is a poor guide to the past. The lakefront was filled for the mi
 
 ### Importing GIS data
 
-**Workbench → Import** accepts a GeoJSON FeatureCollection in lon/lat (EPSG:4326), for example footprints from a city GIS, digitized parcels or a street grid.
+**Workbench → Import** accepts a GeoJSON FeatureCollection in lon/lat (EPSG:4326), or a **KML or KMZ** file (Google Earth, Google My Maps, QGIS), for example footprints from a city GIS, digitized parcels or a street grid. A KML placemark's name, description and extended data become its properties, along with the folder it's in.
+
+**KML anywhere GeoJSON goes.** Every box you can paste GeoJSON into also takes KML, and converts it: a page's shape, the spaces in a building, a new page's location, a tip's location, the spreadsheet import's GeoJSON column, and a bundle's `shapes`. Paste the whole file (`<kml>…</kml>`) or just a `<Placemark>`:
+- **What converts:** points, lines, areas (with their holes), multi-geometries and tracks; a ground overlay becomes its box.
+- **Heights** are dropped.
 
 1. Choose the file. Features are previewed in blue.
 2. Pick the kind and role, which property holds the **name**, and optionally which properties hold the **start** and **end year** (e.g. `built`, `razed`).

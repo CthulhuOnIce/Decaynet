@@ -9,6 +9,7 @@
  * written into the canonical form the database's import_pages() reads, merging repeats of a page,
  * and lists what it couldn't read.
  */
+import { readGeometry } from './geojson';
 import { parseFuzzyDate, toFuzzyInput } from './time';
 import type { Precision } from './types';
 
@@ -389,8 +390,17 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 			})),
 			shapes: arr(pick(p, 'shapes', 'geometry', 'geometries') as Record<string, unknown>[]).flatMap((g, j) => {
 				const o = (g && (g as { type?: string }).type && (g as { coordinates?: unknown }).coordinates ? { geometry: g } : g) as Record<string, unknown>;
-				let geom = (o.geometry ?? null) as { type?: string; geometry?: unknown; features?: { geometry: unknown }[] } | null;
-				if (geom?.type === 'Feature') geom = geom.geometry as typeof geom;
+				let geom = (o.geometry ?? o.kml ?? null) as { type?: string; geometry?: unknown; features?: { geometry: unknown }[] } | string | null;
+				// a shape given as KML (or GeoJSON text): read into one geometry, as pasted shapes are
+				if (typeof geom === 'string') {
+					const r = readGeometry(geom);
+					if ('error' in r) {
+						problems.add(`${where} shape ${j + 1}`, r.error);
+						return [];
+					}
+					geom = r.geometry as unknown as typeof geom;
+				}
+				if (geom && typeof geom === 'object' && geom.type === 'Feature') geom = geom.geometry as typeof geom;
 				if (!geom || typeof geom !== 'object' || !geom.type) {
 					problems.add(`${where} shape ${j + 1}`, 'needs a GeoJSON geometry (lon/lat)');
 					return [];

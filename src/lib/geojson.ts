@@ -1,5 +1,5 @@
 /**
- * Read pasted GeoJSON into the one geometry the database stores.
+ * Read pasted GeoJSON (or KML, converted) into the one geometry the database stores.
  *
  * Accepts a bare geometry, a Feature, a FeatureCollection (what the workbench's
  * Copy and Download produce, and what most tools export) or a GeometryCollection.
@@ -8,6 +8,28 @@
  * and coordinates that aren't longitude/latitude are explained instead of
  * reaching PostGIS as "invalid GeoJSON representation".
  */
+
+import { KmlError, kmlToGeoJSON, looksLikeKml } from './kml';
+
+/**
+ * Pasted text as GeoJSON: GeoJSON as it is, or KML (Google Earth, My Maps, QGIS…) converted.
+ * Throws an Error with a message for people.
+ */
+export function parseGeoText(text: string): unknown {
+	const t = text.replace(/^\uFEFF/, '').trim();
+	if (looksLikeKml(t)) {
+		try {
+			return kmlToGeoJSON(t);
+		} catch (e) {
+			throw new Error(e instanceof KmlError ? e.message : 'That KML could not be read.');
+		}
+	}
+	try {
+		return JSON.parse(t);
+	} catch {
+		throw new Error('That isn’t GeoJSON or KML. Paste the whole thing: GeoJSON including the outer { }, or KML from <kml> to </kml>.');
+	}
+}
 
 export type GeometryResult = { geometry: GeoJSON.Geometry; parts: number; note?: string } | { error: string };
 
@@ -95,9 +117,9 @@ export function readGeometry(input: string | unknown): GeometryResult {
 		const t = input.trim();
 		if (!t) return { error: 'Nothing was pasted.' };
 		try {
-			obj = JSON.parse(t);
-		} catch {
-			return { error: 'That isn’t valid JSON. Paste the whole GeoJSON, including the outer { }.' };
+			obj = parseGeoText(t);
+		} catch (e) {
+			return { error: (e as Error).message };
 		}
 	}
 	const parts: Part[] = [];
@@ -130,9 +152,9 @@ export function readAreas(input: string | unknown): { areas: { geometry: GeoJSON
 	let obj = input;
 	if (typeof input === 'string') {
 		try {
-			obj = JSON.parse(input.trim());
-		} catch {
-			return { error: 'That isn’t valid JSON. Paste the whole GeoJSON, including the outer { }.' };
+			obj = parseGeoText(input);
+		} catch (e) {
+			return { error: (e as Error).message };
 		}
 	}
 	const parts: Part[] = [];
