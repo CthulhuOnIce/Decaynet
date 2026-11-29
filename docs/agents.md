@@ -178,6 +178,13 @@ already there.
 
 ## Keeping pages up to date
 
+To find what needs work, ask `GET /api/query` ([docs/query.md](query.md)). For example:
+- `where=kind is building AND condition (any time) is empty`
+- `where=banners has researched-by-agent AND updated in the last 7 days`
+- `where=uncited > 0`
+
+Then fetch those pages as bundles.
+
 Bundles are idempotent: import the same file twice and the second changes nothing. So an agent can
 re-run its research and import everything it found each time; only what's new is added.
 

@@ -4,7 +4,11 @@
 	import KindBadge from '$lib/components/KindBadge.svelte';
 	import { formatRange } from '$lib/time';
 	import { CONFIDENCES, type Precision } from '$lib/types';
-	import { MATCH_MODES, PER_PAGE, SEARCH_IN, SEARCH_PROPS, SORTS, TIME_WINDOW, readParams, type SearchResult } from '$lib/advancedSearch';
+	import { MATCH_MODES, PER_PAGE, SEARCH_IN, SORTS, TIME_WINDOW, readParams, type SearchResult } from '$lib/advancedSearch';
+	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import QueryBuilder from '$lib/components/query/QueryBuilder.svelte';
+	import { buildChoices, buildFields, legacyToQuery, serializeQuery, simplify, type Group } from '$lib/query';
 
 	let { data } = $props();
 	// the form shows the search in the address bar: a reload of the page's data with the same search
@@ -35,27 +39,34 @@
 		if (data.searched && matchMedia('(max-width: 800px)').matches) filtersOpen = false;
 	});
 
-	const used = (...xs: unknown[]) => xs.some((x) => (Array.isArray(x) ? x.length > 0 : !!x));
-	const nFilters = $derived(
-		[
-			p.kinds.length,
-			p.from || p.to,
-			p.sfrom || p.sto || p.efrom || p.eto,
-			p.statuses.length || p.statusNone,
-			p.tags.length,
-			p.banners.length || p.noBanners.length,
-			p.articleStatuses.length || p.confidences.length,
-			Object.keys(p.props).length,
-			p.facts.some((f) => f.key),
-			p.street || p.nfrom || p.nto
-		].filter(Boolean).length
-	);
+	// the conditions: the same builder as Records, in its simpler form
+	const fields = $derived(buildFields(vocab));
+	const choices = $derived(buildChoices(vocab, { tags: data.tags, banners: data.banners, sources: data.sources.map((x) => ({ id: x.id, title: x.title })) }));
+	let draft = $state<Group>(untrack(() => structuredClone(data.tree)));
+	let names = $state<Record<string, string>>(untrack(() => ({ ...data.pageNames })));
+	$effect(() => {
+		const t = data.tree;
+		untrack(() => {
+			draft = structuredClone(t);
+			Object.assign(names, data.pageNames);
+		});
+	});
+	const whereText = $derived.by(() => {
+		const c = simplify($state.snapshot(draft) as Group);
+		return c ? serializeQuery(c, fields) : '';
+	});
+	let formEl = $state<HTMLFormElement | null>(null);
+	const nFilters = $derived([p.kinds.length, p.from || p.to].filter(Boolean).length + data.tree.items.length);
 	const pages = $derived(Math.ceil(data.total / PER_PAGE));
 	// the same filters, opened as a grid (its own sorts aside, and the year searched as the year to work in)
 	const recordsQuery = $derived.by(() => {
-		const u = new URLSearchParams(page.url.search);
-		u.delete('page');
-		if (u.get('to')) u.set('y', u.get('to') as string);
+		// Records takes it all as one query: the kinds and years too
+		const extra = legacyToQuery({ ...p, statuses: [], statusNone: false, tags: [], articleStatuses: [], confidences: [], banners: [], noBanners: [], props: {}, facts: [], street: '', nfrom: '', nto: '', sfrom: '', sto: '', efrom: '', eto: '' });
+		const all = simplify({ t: 'g', join: 'and', items: [...extra.items, ...(data.tree.items.length ? [data.tree] : [])] });
+		const u = new URLSearchParams();
+		if (p.q) u.set('q', p.q);
+		if (all) u.set('where', serializeQuery(all, fields));
+		if (p.to) u.set('y', p.to);
 		return u.toString();
 	});
 	function pageHref(n: number) {
@@ -71,11 +82,6 @@
 	}
 	const range = (r: SearchResult) =>
 		formatRange(r.exists_from, r.exists_from_precision as Precision, r.exists_to, r.exists_to_precision as Precision) || 'undated';
-	const tagGroups = $derived(
-		Object.entries(
-			data.tags.reduce<Record<string, typeof data.tags>>((acc, t) => ((acc[t.facet_label] ??= []).push(t), acc), {})
-		)
-	);
 </script>
 
 <svelte:head><title>Advanced search · {page.data.settings.site_name}</title></svelte:head>
@@ -84,7 +90,7 @@
 	<div class="eyebrow"><a href="/search">Search</a> · Advanced</div>
 	<h1>Advanced search</h1>
 
-	<form method="get" class="layout">
+	<form method="get" class="layout" bind:this={formEl}>
 		<details class="filters card" bind:open={filtersOpen}>
 			<summary>
 				<strong>Filters</strong>{#if nFilters}<span class="muted small"> · {nFilters} in use</span>{/if}
@@ -124,112 +130,24 @@
 					<label>and <input name="to" class="year" bind:value={toBox} placeholder="1960" /></label>
 				</div>
 				<p class="hint">Names, addresses and conditions are read as they were then; a later name doesn't match.</p>
-				<div class="pair">
-					<label>Started between <input name="sfrom" class="year" value={p.sfrom} /></label>
-					<label>and <input name="sto" class="year" value={p.sto} /></label>
-				</div>
-				<div class="pair">
-					<label>Ended between <input name="efrom" class="year" value={p.efrom} /></label>
-					<label>and <input name="eto" class="year" value={p.eto} /></label>
-				</div>
 			</fieldset>
 
-			<details class="sub" open={used(p.statuses, p.statusNone, p.statusYear)}>
-				<summary>Condition</summary>
-				<label class="inline">In <input name="status_year" class="year" value={p.statusYear} placeholder={p.to || 'today'} /></label>
-				<div class="checks two">
-					{#each vocab.statuses as s (s.id)}
-						<label class="check"><input type="checkbox" name="status" value={s.id} checked={p.statuses.includes(s.id)} /><span class="dot" style:background={s.color}></span>{s.label}</label>
-					{/each}
-					<label class="check"><input type="checkbox" name="status_none" value="1" checked={p.statusNone} /> None recorded</label>
-				</div>
-			</details>
-
-			<details class="sub" open={used(p.tags)}>
-				<summary>Tag</summary>
-				<select name="tag" aria-label="Tag">
-					<option value="">Any</option>
-					{#each tagGroups as [facet, list] (facet)}
-						<optgroup label={facet}>
-							{#each list as t (t.id)}<option value={t.id} selected={p.tags.includes(t.id)}>{t.path}</option>{/each}
-						</optgroup>
-					{/each}
-				</select>
-				<p class="hint">Includes its sub-traits.</p>
-			</details>
-
-			<details class="sub" open={used(p.banners, p.noBanners)}>
-				<summary>Banners</summary>
-				<div class="props">
-					<label for="banner-with">With</label>
-					<select id="banner-with" name="banner">
-						<option value="">Any or none</option>
-						{#each data.banners as b (b.id)}<option value={b.id} selected={p.banners.includes(b.id)}>{b.icon ?? ''} {b.label}</option>{/each}
-						<option value="custom" selected={p.banners.includes('custom')}>A page's own banner</option>
-					</select>
-					<label for="banner-without">Without</label>
-					<select id="banner-without" name="nobanner">
-						<option value="">—</option>
-						{#each data.banners as b (b.id)}<option value={b.id} selected={p.noBanners.includes(b.id)}>{b.icon ?? ''} {b.label}</option>{/each}
-						<option value="custom" selected={p.noBanners.includes('custom')}>A page's own banner</option>
-					</select>
-				</div>
-				<p class="hint">Pages with no banner at all: <em>Has or lacks › Banners › Missing</em>.</p>
-			</details>
-
-			<details class="sub" open={used(Object.keys(p.props))}>
-				<summary>Has or lacks</summary>
-				<div class="props">
-					{#each SEARCH_PROPS as pr (pr.id)}
-						<label for="has-{pr.id}">{pr.label}</label>
-						<select id="has-{pr.id}" name="has_{pr.id}">
-							<option value="">Any</option>
-							<option value="set" selected={p.props[pr.id] === 'set'}>Has</option>
-							<option value="unset" selected={p.props[pr.id] === 'unset'}>Missing</option>
-						</select>
-					{/each}
-				</div>
-			</details>
-
-			<details class="sub" open={p.facts.some((f) => f.key)}>
-				<summary>Facts</summary>
-				{#each p.facts as f, i (i)}
-					{@const n = i + 1}
-					<div class="fact">
-						<select name="fact{n}" aria-label="Fact {n}">
-							<option value="">—</option>
-							{#each vocab.attributeKeys as a (a.id)}<option value={a.id} selected={f.key === a.id}>{a.label}</option>{/each}
-						</select>
-						<input name="fact{n}_min" value={f.min} placeholder="min" aria-label="Fact {n} at least" class="num" />
-						<input name="fact{n}_max" value={f.max} placeholder="max" aria-label="Fact {n} at most" class="num" />
-						<input name="fact{n}_text" value={f.text} placeholder="text" aria-label="Fact {n} text" />
-						<label class="check small"><input type="checkbox" name="fact{n}_unset" value="1" checked={f.unset} /> not recorded</label>
-					</div>
-				{/each}
-			</details>
-
-			<details class="sub" open={used(p.street, p.nfrom, p.nto)}>
-				<summary>Address</summary>
-				<input name="street" value={p.street} placeholder="Street (any of its names, close spellings)" aria-label="Street" />
-				<div class="pair">
-					<label>Numbers from <input name="nfrom" class="year" value={p.nfrom} /></label>
-					<label>to <input name="nto" class="year" value={p.nto} /></label>
-				</div>
-			</details>
-
-			<details class="sub" open={used(p.articleStatuses, p.confidences)}>
-				<summary>Article and certainty</summary>
-				<div class="checks two">
-					{#each vocab.articleStatuses as s (s.id)}
-						<label class="check"><input type="checkbox" name="astatus" value={s.id} checked={p.articleStatuses.includes(s.id)} /> {s.label}</label>
-					{/each}
-				</div>
-				<div class="checks two">
-					{#each CONFIDENCES as c (c)}
-						<label class="check"><input type="checkbox" name="conf" value={c} checked={p.confidences.includes(c)} /> dates {c}</label>
-					{/each}
-				</div>
-			</details>
+			<fieldset class="more">
+				<legend>More conditions</legend>
+				<input type="hidden" name="where" value={whereText} />
+				<QueryBuilder
+					bind:tree={draft}
+					bind:names
+					{fields}
+					{choices}
+					simple
+					thenLabel={p.to || 'today'}
+					onrun={() => formEl?.requestSubmit()}
+					onclear={() => goto('/search/advanced')}
+				/>
+				<p class="hint">Condition, address, tags, facts, links… A blank <em>When</em> means {p.to ? p.to : 'this year'}; or type a year, a range or “any time”.</p>
+				{#if data.queryError}<p class="notice error small">{data.queryError}</p>{/if}
+			</fieldset>
 
 			<div class="row actions">
 				<label class="inline">Sort
@@ -312,8 +230,7 @@
 		padding: 0;
 		border: 0;
 	}
-	legend,
-	.sub > summary {
+	legend {
 		padding: 0;
 		margin-bottom: 4px;
 		font-size: 0.78rem;
@@ -321,15 +238,6 @@
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
 		color: var(--ink-2);
-	}
-	.sub > summary {
-		cursor: pointer;
-	}
-	.sub {
-		display: grid;
-		gap: 6px;
-		padding-top: 6px;
-		border-top: 1px solid var(--line);
 	}
 	.checks {
 		display: grid;
@@ -370,33 +278,6 @@
 	}
 	input.year {
 		width: 5.5em;
-	}
-	input.num {
-		width: 4.5em;
-	}
-	.props {
-		display: grid;
-		grid-template-columns: 1fr auto;
-		gap: 4px 8px;
-		align-items: center;
-		font-size: 0.85rem;
-	}
-	.props label {
-		margin: 0;
-		font-weight: normal;
-	}
-	.fact {
-		display: flex;
-		gap: 4px;
-		flex-wrap: wrap;
-		align-items: center;
-	}
-	.fact select {
-		flex: 1 1 100%;
-	}
-	.fact input:not(.num) {
-		flex: 1;
-		min-width: 5em;
 	}
 	.dot {
 		display: inline-block;

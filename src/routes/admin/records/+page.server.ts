@@ -163,7 +163,7 @@ export const actions: Actions = {
 		await requirePermission(locals, 'manage_records');
 		const fd = await request.formData();
 		const name = (str(fd, 'name') ?? '').slice(0, 120);
-		if (!name) return fail(400, { error: 'Give the view a name.' });
+		if (!name) return fail(400, { error: 'Give the filter a name.' });
 		const query = new URLSearchParams(str(fd, 'query') ?? '');
 		query.delete('page');
 		const { error: err } = await locals.supabase.from('records_views').insert({ name, query: `?${query}`, shared: fd.get('shared') === 'on' });

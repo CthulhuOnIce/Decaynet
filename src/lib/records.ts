@@ -193,7 +193,11 @@ export const dropLegacy = (u: URLSearchParams) => {
 export function gridTree(g: GridParams, cx: { fields: QField[]; choices: Choices; tags: TagRow[] }): { tree: Group; error: { message: string; at: number } | null } {
 	if (g.where) {
 		try {
-			return { tree: parseQuery(g.where, cx), error: null };
+			const asked = parseQuery(g.where, cx);
+			// old-style filters in the same link are kept too
+			const legacy = legacyToQuery(g.search, cx.tags);
+			if (!legacy.items.length) return { tree: asked, error: null };
+			return { tree: { t: 'g', join: 'and', items: [...legacy.items, ...(asked.join === 'and' && !asked.not ? asked.items : [asked])] }, error: null };
 		} catch (e) {
 			if (e instanceof QueryError) return { tree: { t: 'g', join: 'and', items: [] }, error: { message: e.message, at: e.at } };
 			throw e;
@@ -400,19 +404,26 @@ export interface FactRow {
 }
 
 /** Ready-made views: the usual clean-up lists. */
+/** A Records link for a query (and other parameters). */
+const rq = (where: string, extra = '') => `/admin/records?where=${encodeURIComponent(where)}${extra ? `&${extra}` : ''}`;
+
+/** Ready-made filters, written as queries (open one, then change it in the builder). */
 export const PRESET_VIEWS = [
-	{ name: 'Buildings with no shape', href: '/admin/records?kind=building&has_shape=unset&sort=address' },
-	{ name: 'Buildings with no spaces yet', href: '/admin/records?kind=building&has_spaces=unset&sort=address' },
-	{ name: 'Pages with no start date', href: '/admin/records?has_start=unset' },
-	{ name: 'Stubs', href: '/admin/records?banner=stub&cols=name,status,address,tag,banners' },
-	{ name: 'Pages that need sources', href: '/admin/records?banner=unsourced&cols=name,status,address,banners' },
-	{ name: 'Drafted by automated research, to check', href: '/admin/records?banner=researched-by-agent&sort=updated&cols=name,status,address,tag,banners' },
-	{ name: 'Every page with a banner', href: '/admin/records?has_banners=set&cols=name,status,banners' },
-	{ name: 'Media, newest first', href: '/admin/records?kind=media&sort=updated' },
-	{ name: 'Media with no tags', href: '/admin/records?kind=media&has_tags=unset' },
-	{ name: 'Media that shows nothing yet', href: '/admin/records?kind=media&has_links=unset' },
-	{ name: 'Buildings with no condition', href: '/admin/records?kind=building&has_condition=unset' },
-	{ name: 'Spaces, building by building', href: '/admin/records?kind=space&sort=tree&cols=name,parent,rel:occupies:in,address,tag' },
+	{ name: 'Buildings with no shape', href: rq('kind is building AND shape (any time) is empty', 'sort=address') },
+	{ name: 'Buildings with no spaces yet', href: rq('kind is building AND parts (any time) is empty', 'sort=address') },
+	{ name: 'Buildings with no condition', href: rq('kind is building AND condition (any time) is empty') },
+	{ name: 'Vacant or abandoned in the year you’re working in', href: rq('condition is one of vacant, abandoned', 'group=status') },
+	{ name: 'Pages with no start date', href: rq('start is empty') },
+	{ name: 'Stubs', href: rq('banners has stub', 'cols=name,status,address,tag,banners') },
+	{ name: 'Pages that need sources', href: rq('banners has unsourced', 'cols=name,status,address,banners') },
+	{ name: 'Drafted by automated research, to check', href: rq('banners has researched-by-agent', 'sort=updated&cols=name,status,address,tag,banners') },
+	{ name: 'Every page with a banner', href: rq('banners is not empty', 'cols=name,status,banners&group=banners') },
+	{ name: 'Pages with uncited records', href: rq('uncited > 0') },
+	{ name: 'What I edited this week', href: rq('edited_by is me AND updated in the last 7 days', 'sort=updated') },
+	{ name: 'Media, newest first', href: rq('kind is media', 'sort=updated') },
+	{ name: 'Media with no tags', href: rq('kind is media AND tags (any time) is empty') },
+	{ name: 'Media that shows nothing yet', href: rq('kind is media AND depicts (any time) is empty') },
+	{ name: 'Spaces, building by building', href: rq('kind is space', 'sort=tree&cols=name,parent,rel:occupies:in,address,tag') },
 	{ name: 'Conditions nobody cited', href: '/admin/records/facts?table=entity_states&uncited=1' },
 	{ name: 'Addresses nobody cited', href: '/admin/records/facts?table=addresses&uncited=1' },
 	{ name: 'Tenancies nobody cited', href: '/admin/records/facts?table=relations&predicate=occupies&uncited=1' },

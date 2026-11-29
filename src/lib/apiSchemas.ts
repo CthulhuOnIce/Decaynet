@@ -501,6 +501,82 @@ export const OPENAPI: Schema = {
 				responses: { 200: jsonBody(FEATURES, 'Located events and media.'), 400: ERR }
 			}
 		},
+		'/api/query': (() => {
+			const result = jsonBody(
+				{
+					type: 'object',
+					properties: {
+						query: { type: 'string', description: 'The query as the site reads it (canonical text).' },
+						year: { type: 'integer', description: 'What a blank When meant.' },
+						total: { type: 'integer' },
+						offset: { type: 'integer' },
+						results: {
+							type: 'array',
+							items: {
+								type: 'object',
+								properties: {
+									id: { type: 'string', format: 'uuid' },
+									slug: { type: 'string' },
+									kind: { type: 'string' },
+									name: { type: 'string' },
+									name_then: { type: ['string', 'null'] },
+									exists_from: { type: ['string', 'null'], format: 'date' },
+									exists_to: { type: ['string', 'null'], format: 'date' },
+									status: { type: ['string', 'null'], description: 'Its condition in `year`.' },
+									address: { type: ['string', 'null'], description: 'Its address in `year`.' },
+									lon: { type: ['number', 'null'] },
+									lat: { type: ['number', 'null'] }
+								}
+							}
+						}
+					}
+				},
+				'Matching pages.'
+			);
+			const desc =
+				'Filter pages with AND / OR / NOT on any field: names, condition, addresses, tags, facts, links (and the linked pages’ own fields), banners, dates, who edited it. A field with a history takes a When: (1950), (1945-1960) or (any time); blank means `year`. The language is in docs/query.md.';
+			return {
+				get: {
+					tags: ['search'],
+					summary: 'Pages matching a query',
+					description: desc,
+					parameters: [
+						q('where', 'The query as text: kind is building AND condition (1950) is one of vacant, abandoned', { type: 'string' }, true),
+						q('year', 'What a blank When means (default: this year).', { type: 'integer' }),
+						q('q', 'Text to search names for too.'),
+						q('sort', '', { type: 'string', enum: ['name', 'start', 'end', 'updated', 'relevance'], default: 'name' }),
+						q('limit', '', { type: 'integer', minimum: 1, maximum: 200, default: 50 }),
+						q('offset', '', { type: 'integer', minimum: 0, default: 0 })
+					],
+					responses: { 200: result, 400: ERR }
+				},
+				post: {
+					tags: ['search'],
+					summary: 'Pages matching a query (JSON body)',
+					description: desc,
+					requestBody: {
+						required: true,
+						content: {
+							'application/json': {
+								schema: {
+									type: 'object',
+									required: ['where'],
+									properties: {
+										where: { description: 'The query: text, or its JSON tree ({"t":"g","join":"and","items":[{"t":"c","field":"kind","op":"eq","value":"building"}]}).', oneOf: [{ type: 'string' }, { type: 'object' }] },
+										year: { type: 'integer' },
+										q: { type: 'string' },
+										sort: { type: 'string', enum: ['name', 'start', 'end', 'updated', 'relevance'] },
+										limit: { type: 'integer', minimum: 1, maximum: 200 },
+										offset: { type: 'integer', minimum: 0 }
+									}
+								}
+							}
+						}
+					},
+					responses: { 200: result, 400: ERR }
+				}
+			};
+		})(),
 		'/api/search': {
 			get: {
 				tags: ['search'],

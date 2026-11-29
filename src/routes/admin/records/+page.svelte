@@ -211,6 +211,19 @@
 		return out;
 	});
 	let viewsOpen = $state(false);
+	/** a drop-down menu opens to whichever side of its button has room */
+	function alignMenu(d: HTMLDetailsElement) {
+		if (!d.open) return;
+		const m = d.querySelector('.col-menu') as HTMLElement | null;
+		if (!m) return;
+		m.style.left = '';
+		m.style.right = '';
+		const r = m.getBoundingClientRect();
+		if (r.left < 8) {
+			m.style.right = 'auto';
+			m.style.left = '0';
+		}
+	}
 	afterNavigate(() => (viewsOpen = false));
 	let qText = $state(untrack(() => grid.search.q));
 	$effect(() => {
@@ -907,8 +920,8 @@
 			{#each SORTS as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
 		</select>
 	</label>
-	<details class="cols views" bind:open={viewsOpen}>
-		<summary class="btn ghost">Views</summary>
+	<details class="cols views" bind:open={viewsOpen} ontoggle={(e) => alignMenu(e.currentTarget)}>
+		<summary class="btn ghost">Saved filters</summary>
 		<div class="col-menu view-menu">
 			<div class="col-group">
 				<div class="eyebrow">Ready-made</div>
@@ -918,7 +931,7 @@
 				<div class="eyebrow">Saved</div>
 				{#each data.views as v (v.id)}
 					<div class="view-row">
-						<a class="view" href="/admin/records{v.query}">{v.name}{v.shared ? ' · shared' : ''}</a>
+						<a class="view" href="/admin/records{v.query}">{v.name}<span class="muted small">{v.owner_id === data.me ? (v.shared ? ' · everyone' : ' · me') : ' · shared with you'}</span></a>
 						{#if v.owner_id === data.me}
 							<form method="post" action="?/deleteView" use:enhance><input type="hidden" name="id" value={v.id} /><button class="x" aria-label="Delete {v.name}" title="Delete">×</button></form>
 						{/if}
@@ -926,14 +939,19 @@
 				{:else}<p class="muted small">None yet.</p>{/each}
 				<form method="post" action="?/saveView" use:enhance={() => async ({ update }) => update()} class="save-view">
 					<input type="hidden" name="query" value={page.url.search} />
-					<input name="name" placeholder="Name this view…" aria-label="View name" required />
-					<label class="check small"><input type="checkbox" name="shared" /> Share with the other admins</label>
-					<button class="ghost">Save</button>
+					<input name="name" placeholder="Name this filter…" aria-label="Filter name" required />
+					<fieldset class="vis">
+						<legend class="small">Who sees it</legend>
+						<label class="check small"><input type="radio" name="shared" value="" checked /> Me</label>
+						<label class="check small"><input type="radio" name="shared" value="on" /> Everyone (all admins)</label>
+					</fieldset>
+					<p class="muted small">Saves the conditions, columns, sort and grouping.</p>
+					<button class="ghost">Save filter</button>
 				</form>
 			</div>
 		</div>
 	</details>
-	<details class="cols">
+	<details class="cols" ontoggle={(e) => alignMenu(e.currentTarget)}>
 		<summary class="btn ghost">Columns ({shown.length})</summary>
 		<div class="col-menu">
 			{#each [['On the page', columns.filter((c) => !c.id.includes(':'))], ['Facts', columns.filter((c) => c.id.startsWith('attr:'))], ['Links', columns.filter((c) => c.id.startsWith('rel:'))]] as [label, list] (label)}
@@ -1489,7 +1507,10 @@
 		box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
 	}
 	.view-menu {
-		min-width: 420px;
+		min-width: min(420px, calc(100vw - 32px));
+	}
+	.col-menu {
+		max-width: calc(100vw - 32px);
 	}
 	.view {
 		display: block;
@@ -1609,6 +1630,18 @@
 	}
 	.btn.on {
 		border-color: var(--amber);
+	}
+	.vis {
+		border: 0;
+		padding: 0;
+		margin: 0;
+		display: flex;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+	.vis legend {
+		padding: 0;
+		margin-bottom: 2px;
 	}
 	.chips {
 		display: flex;

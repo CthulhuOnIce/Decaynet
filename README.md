@@ -267,14 +267,9 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
 - **Advanced search** (`/search/advanced`, linked from the search page) combines any of these filters. The whole search is in the URL, so a link brings it back:
   - **Text** in names (every name a page had), addresses, summaries or article text. It can match *fuzzy* (close spellings and parts of words: "Hotl Gary"), *contains*, *starts with* or *exactly*. An address with a house number only matches that number.
   - **Kind**.
-  - **When:** *existed between* two years (with a *time machine* shortcut: a year and the five before), *started between*, *ended between*. Within the years, names and addresses are matched as they were then, and each result shows its name and condition then.
-  - **Condition** in a year, or *none recorded*.
-  - **Tag**, including its sub-traits.
-  - **Has or lacks**, for each of: start or end date, a shape on the map, an address, a condition, other names, citations, an article of 60+ words, photos, tags, links. For example, every building with no condition yet.
-  - **Facts:** in a range (floors ≥ 3, employees 50–200), matching text, or *not recorded*.
-  - **Address:** a street, by any of its names and allowing close spellings, between house numbers.
-  - **Article status** and how certain the dates are.
-  - **Sort** by best match, name, oldest, gone first or recently edited. Results come 50 a page, each with a link to it on the map in that year. On a phone the filters fold away once there are results.
+  - **When:** *existed between* two years, with a *time machine* shortcut (a year and the five before). Within the years, names and addresses are matched as they were then, and each result shows its name and condition then.
+  - **More conditions:** the same condition builder as Records, in a simpler form (no NOT or brackets in the builder, though the text form takes them). Each row is a field, a When, an operator and a value: condition in a year, tags, banners, what a page lacks, facts in a range, an address on a street between house numbers, article status, links (*tenants › name contains Kresge*)… See [docs/query.md](docs/query.md).
+  - **Sort** by best match, name, oldest, gone first or recently edited. Results come 50 a page, each with a link to it on the map in that year, and **Open in Records** takes the whole search to Records as one query. On a phone the filters fold away once there are results.
 - **Search** matches historic names too: "Genesis Towers" finds Hotel Gary. It also finds street addresses: "577 Washington St" lists the buildings at that address, links to their pages and jumps to them on the map. Addresses the wiki doesn't know yet are geocoded from OpenStreetMap, with a *Create a page here* shortcut that carries the address and map point onto the new page. The map's *Find* box does the same under *Where it is today*. Highway addresses work however they're written (*326 E US Highway 20* is looked up as OSM names it, *US 20*), places near the site come first, and where OpenStreetMap has the road but not the number, as along most highways, you get the road, marked *the number isn't mapped*. When the address can't be found at all, search for its **coordinates** instead, in the search bar or the map's *Find* box: decimal degrees (`41.7123, -86.8912`), degrees with minutes and seconds (`41°42'44"N 86°53'28"W`, `N 41° 42.738 W 86° 53.472`), WKT or GeoJSON points, or a link copied from Google Maps, OpenStreetMap or Apple Maps. It goes to the spot and drops a pin, with *Create a page here*. A bare pair is read latitude first; if the other way round would also land near the site, both are offered.
 
 ### Adding and editing pages
@@ -515,7 +510,15 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 | **Only** | Exactly these years | What overlaps is trimmed, or split around them. |
 | **Correction** | A typo or wrong entry | The record in force then is fixed in place: no new history, no source needed. |
 
-**2. Pick the pages.** Search by any name a page ever had; filter by kind, condition in the year, tag, **banner** (a template, a page's own, any, or none) or what's missing; or pick *Inside a building…*. *More filters…* opens the same filters in Advanced search, and its results have **Open in Records**. In the workbench, Shift-select buildings and choose **Open in Records**: you get those pages as of the year you were looking at, sorted west to east. *Views* has ready-made lists (buildings with no shape, no spaces or no condition, uncited conditions, stubs, pages that need sources, pages drafted by automated research…) and saves your own, for you or for every admin.
+**2. Pick the pages: queries.** Filter on any field with AND, OR and NOT, as in ServiceNow's condition builder. Each row is **field ▾ · when · operator ▾ · value**, and the operators follow the field: *is one of*, *contains*, *matches*, *matches pattern*, *=* / *<* / *between*, *before* / *after* / *in the last N days*, *has any / all / none of*, *how many*. Anything with a history (names, condition, addresses, tags, facts, links) has a **When**: blank is the year you're working in, or type a year, a range (1945-1960) or *any time*.
+- **Building it:** *Filter on…* adds a row for any field and *Missing…* one for anything a page can lack. On a row, **AND** adds a condition that must also hold and **OR** an alternative; **NOT** flips a row or a group; *+ Group ( )* adds brackets; *New criteria (OR)* starts a second set of conditions. **Run** applies it.
+- **Links look into the linked pages:** *Tenants › any of them where name contains Kresge*, or *Parts: at least 3 where condition is vacant*.
+- **As text:** the same query is in the link (`?where=kind is building AND condition (1950) is vacant`). *Copy query* copies it, and you can type or paste one under *Show as text*. **[docs/query.md](docs/query.md)** is the language reference.
+- **Breadcrumbs** above the grid show the query. Click one to keep the conditions up to it, × drops just that one, and *All* clears them.
+- **Right-click a cell** (or Shift+F10): *Show matching*, *Filter out*, *Show before / after*, *Group by*. **Click a column heading** to sort, group by, filter on it, find what's missing, or hide it.
+- **Group by** a column (or by kind) lists every matching page under its value then, with a count for each group.
+- **Saved filters** keep the query, columns, sort and grouping, for you or for everyone. The ready-made ones are queries you can open and change: buildings with no shape, spaces or condition, vacant or abandoned that year, stubs, pages that need sources, agent drafts to check, what I edited this week, media with no tags…
+- **Also:** the search box searches by any name a page ever had, and *Inside a building…* lists a building's spaces. In the workbench, Shift-select buildings and choose **Open in Records**: you get those pages as of the year you were looking at, sorted west to east. Old links (`?kind=building&has_tags=unset`) still work and are shown as their query.
 
 **Sorts** include *Address then*, *Buildings, then their spaces* (a tree) and **west → east / north → south**, by where each footprint was that year. Along a street, the two sides are told apart by the widest gap across the run, so each row is labelled *north side* or *south side*.
 
@@ -529,7 +532,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 - **Confirm** cites what each row shows as seen in the year, and joins it up with the same value either side. This makes a directory pass one click per row.
 - **Banner…** puts a banner from the library up on the ticked rows (or the whole page of them), with a note, or takes one down; like every edit here it's in the change set, and Ctrl+Z takes it back.
 - **Tools** holds *Tags from names*, *Fill series* and *Their records*; **Export** gives the table as shown (CSV), or the same pages as a page bundle (JSON) or facts CSV, every year of them, to edit elsewhere and import back.
-- **Media:** filter by *kind: media* to get a thumbnail of each, with what it depicts, its tags, and its type, creator and rights, which can be edited like any cell (tick several to set them all). *Views* has *Media, newest first*, *Media with no tags* and *Media that shows nothing yet*. A tag put on by mistake: open the tags cell, choose *Correction* and press ×. That removes it outright, where the other modes only end it as of the year.
+- **Media:** filter by *kind: media* to get a thumbnail of each, with what it depicts, its tags, and its type, creator and rights, which can be edited like any cell (tick several to set them all). *Saved filters* has *Media, newest first*, *Media with no tags* and *Media that shows nothing yet*. A tag put on by mistake: open the tags cell, choose *Correction* and press ×. That removes it outright, where the other modes only end it as of the year.
 - **Delete…** asks you to type the count, and can take the spaces inside too.
 - **Ctrl+Z** undoes your last edit.
 
@@ -792,7 +795,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

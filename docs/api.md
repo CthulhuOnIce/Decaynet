@@ -15,6 +15,7 @@ start with [agents.md](agents.md).
 | [`GET /api/entity/{id}`](#get-apientityid) | one page as of a date | no |
 | [`GET /api/moments`](#get-apimoments) | events and dated media near a date | no |
 | [`GET /api/search`](#get-apisearch) | pages by any name they've had | no |
+| [`GET` / `POST /api/query`](#get--post-apiquery) | pages matching a query (AND / OR / NOT on any field) | no |
 | [`GET /api/search/at`](#get-apisearchat) | what was there in a year, by the names and addresses of then | no |
 | [`GET /api/geocode`](#get-apigeocode) | where an address is today (OpenStreetMap) | no |
 | [`GET /api/crossing`](#get-apicrossing) | where two streets meet | yes |
@@ -165,6 +166,28 @@ Events and dated media within `years` (0–50, default 5) of `at`, located on th
 ---
 
 ## Search
+
+### `GET` / `POST /api/query`
+
+Pages matching a query, in the language Records and Advanced search use ([docs/query.md](query.md)):
+
+```
+GET /api/query?where=kind is building AND condition (1950) is one of vacant, abandoned&year=1950
+POST /api/query  {"where": "tenants (any time).name contains Kresge", "limit": 100}
+POST /api/query  {"where": {"t": "c", "field": "tags", "op": "has", "value": ["art-deco"], "when": {"ever": true}}}
+```
+
+- `where`: the query as text, or as its JSON tree.
+- `year`: what a blank *When* means (default: this year).
+- `q`: text to search names for too.
+- `sort`: `name` (default), `start`, `end`, `updated` or `relevance`.
+- `limit` (up to 200, default 50) and `offset`.
+
+Returns `{query, year, total, offset, results}`:
+- `query`: the query as the site reads it, in its canonical form.
+- `results`: each with `id`, `slug`, `kind`, `name`, `exists_from`/`exists_to`, its condition and address in `year`, and a point.
+
+A query that doesn't work is a 400 that says what's wrong and at which character. Private pages appear only to those who may see them.
 
 ### `GET /api/search`
 
