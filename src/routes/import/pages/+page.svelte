@@ -5,6 +5,7 @@
 	import { can } from '$lib/perms';
 	import { CONFIDENCES } from '$lib/types';
 	import SourcePicker from '$lib/components/SourcePicker.svelte';
+	import { mergeBundles } from '$lib/bundle';
 
 	let { data, form } = $props();
 
@@ -40,13 +41,52 @@
 	}
 	const restart = () => (choices = {});
 
-	async function readFile(e: Event) {
-		const f = (e.currentTarget as HTMLInputElement).files?.[0];
-		if (!f) return;
-		text = await f.text();
-		restart();
-		fileNote = `${f.name}, ${(f.size / 1024).toFixed(0)} KB`;
+	let fileNotes = $state<string[]>([]);
+	let dragging = $state(false);
+	const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`;
+	/** a file's bundle: JSON, or JSON lines (one page a line) */
+	function parseJson(t: string, name: string): unknown {
+		const s = t.replace(/^\uFEFF/, '').trim();
+		try {
+			return JSON.parse(s);
+		} catch (e) {
+			const lines = s.split(/\r?\n/).filter((l) => l.trim());
+			if (lines.length > 1 && lines.every((l) => l.trim().startsWith('{'))) return lines.map((l) => JSON.parse(l));
+			throw new Error(`${name} isn't valid JSON: ${(e as Error).message}`);
+		}
 	}
+	/** one file or several: several are combined into one bundle (the same page or source in two files becomes one) */
+	async function readFiles(list: FileList | File[] | null | undefined) {
+		const files = [...(list ?? [])];
+		if (!files.length) return;
+		fileNotes = [];
+		restart();
+		if (files.length === 1) {
+			text = await files[0].text();
+			fileNote = `${files[0].name}, ${kb(files[0].size)}`;
+			return;
+		}
+		const csv = files.filter((f) => /\.csv$/i.test(f.name) || f.type === 'text/csv');
+		if (csv.length) {
+			fileNote = null;
+			fileNotes = [`A facts CSV goes in on its own (${csv.map((f) => f.name).join(', ')}): choose it by itself, or the JSON files without it.`];
+			return;
+		}
+		try {
+			const docs = await Promise.all(files.map(async (f) => parseJson(await f.text(), f.name)));
+			const { bundle, notes } = mergeBundles(docs);
+			text = JSON.stringify(bundle, null, 2);
+			fileNote = `${files.length} files combined (${files.map((f) => f.name).join(', ')}): ${bundle.pages.length} page${bundle.pages.length === 1 ? '' : 's'}, ${bundle.sources.length} source${bundle.sources.length === 1 ? '' : 's'}.`;
+			fileNotes = notes;
+		} catch (e) {
+			fileNote = null;
+			fileNotes = [(e as Error).message];
+		}
+	}
+	const readFile = (e: Event) => {
+		const input = e.currentTarget as HTMLInputElement;
+		readFiles(input.files).then(() => (input.value = ''));
+	};
 	async function loadExample() {
 		const r = await fetch('/api/vocabulary');
 		text = JSON.stringify((await r.json()).example, null, 2);
@@ -102,7 +142,8 @@
 		<ul class="hint points">
 			<li><strong>Write things by name.</strong> A link's other end is <code>"Broadway"</code>, a condition <code>"Abandoned"</code>, a tag <code>"Restaurant"</code>, a source its title. Dates as people write them: <code>1926</code>, <code>1920s</code>, <code>May 1926</code>, <code>c. 1926</code>.</li>
 			<li><strong>Pages aren't duplicated.</strong> Each is matched first, by id, slug, Wikidata or another external id, then by any name it's had (and a compatible kind), spelled loosely (<em>The Palace Theatre</em> is <em>Palace Theater</em>, <em>Fifth Ave.</em> is <em>5th Avenue</em>). Two equally good matches, or only a very similar name: it's left out and the candidates are listed.</li>
-			<li><strong>Facts aren't either.</strong> One already on the page (same value and dates) is skipped, so importing the same file again changes nothing.</li>
+			<li><strong>Facts aren't either.</strong> One already on the page (the same value at an overlapping time) isn't added again; if the bundle knows more (an end date, a finer date, a citation), the page's record takes it. Importing the same file again changes nothing.</li>
+			<li><strong>Several files at once:</strong> choose or drop them together and they're combined into one bundle. A page or source that's in two files becomes one.</li>
 			<li><strong>Preview first.</strong> It works it all out and changes nothing. An import can be undone as a whole.</li>
 		</ul>
 		<p class="hint">
@@ -118,15 +159,32 @@
 
 	<form method="post" action="?/preview" class="card stack" use:enhance={running}>
 		<div class="spread">
-			<label for="bundle"><strong>The bundle</strong> (JSON, JSON lines, or the facts CSV from an export)</label>
+			<label for="bundle"><strong>The bundle</strong> (JSON or JSON lines, one file or several; or the facts CSV from an export)</label>
 			<span class="row">
-				<label class="btn ghost filebtn">Choose a file…<input type="file" accept=".json,.jsonl,.ndjson,.csv,application/json,text/csv" onchange={readFile} /></label>
+				<label class="btn ghost filebtn">Choose files…<input type="file" multiple accept=".json,.jsonl,.ndjson,.csv,application/json,text/csv" onchange={readFile} /></label>
 				<button type="button" class="ghost" onclick={loadExample}>Load the example</button>
 			</span>
 		</div>
 		{#if fileNote}<p class="hint">{fileNote}</p>{/if}
+		{#each fileNotes as n (n)}<p class="notice small">{n}</p>{/each}
 		<input type="hidden" name="choices" value={encoded} />
-		<textarea id="bundle" name="bundle" rows="14" bind:value={text} oninput={restart} spellcheck="false" placeholder={'{\n  "pages": [\n    { "name": "Palace Theater", "kind": "building", "from": "1925",\n      "conditions": [{ "status": "abandoned", "from": "1980s" }],\n      "links": [{ "predicate": "located_on", "target": "Broadway" }] }\n  ]\n}'}></textarea>
+		<textarea
+			id="bundle"
+			name="bundle"
+			rows="14"
+			class:dragging
+			ondragover={(e) => {
+				e.preventDefault();
+				dragging = true;
+			}}
+			ondragleave={() => (dragging = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				dragging = false;
+				readFiles(e.dataTransfer?.files);
+			}}
+			bind:value={text}
+			oninput={restart} spellcheck="false" placeholder={'{\n  "pages": [\n    { "name": "Palace Theater", "kind": "building", "from": "1925",\n      "conditions": [{ "status": "abandoned", "from": "1980s" }],\n      "links": [{ "predicate": "located_on", "target": "Broadway" }] }\n  ]\n}'}></textarea>
 		<div class="fields">
 			<div>
 				<label for="confidence">Confidence, where a fact doesn't say</label>
@@ -298,6 +356,10 @@ curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization
 </div>
 
 <style>
+	textarea.dragging {
+		outline: 2px dashed var(--rust);
+		outline-offset: 2px;
+	}
 	.how {
 		margin: -4px 0 16px;
 	}

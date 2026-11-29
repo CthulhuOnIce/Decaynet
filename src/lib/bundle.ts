@@ -190,12 +190,72 @@ function dated(o: Record<string, unknown>, where: string, problems: BundleProble
 }
 
 /**
+ * Several bundles (files) as one: their pages listed together (the same page in two files is
+ * merged by normalizeBundle, as within one), and their sources: the same source in two files
+ * (by title) becomes one, and two different sources that share a key are told apart, with the
+ * facts that cite them rewritten to match. Returns notes on what it renamed.
+ */
+export function mergeBundles(inputs: unknown[]): { bundle: { pages: unknown[]; sources: unknown[] }; notes: string[] } {
+	const pages: unknown[] = [];
+	const sources: Record<string, unknown>[] = [];
+	const notes: string[] = [];
+	const keys = new Set<string>();
+	const byTitle = new Map<string, string>();
+	const normTitle = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+	/** a source reference (any "source" in a page) renamed */
+	const rewrite = (v: unknown, rename: Map<string, string>): unknown => {
+		if (Array.isArray(v)) return v.map((x) => rewrite(x, rename));
+		if (!v || typeof v !== 'object') return v;
+		const o: Record<string, unknown> = {};
+		for (const [k, x] of Object.entries(v as Record<string, unknown>)) o[k] = k === 'source' && typeof x === 'string' && rename.has(x) ? rename.get(x) : rewrite(x, rename);
+		return o;
+	};
+	inputs.forEach((input, i) => {
+		const root = (Array.isArray(input) ? { pages: input } : input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+		const raw = arr((root.pages ?? root.articles ?? root.entities ?? (root.name || root.slug ? [root] : [])) as unknown[]);
+		const rename = new Map<string, string>();
+		for (const s0 of arr(root.sources as unknown[])) {
+			const s = (typeof s0 === 'string' ? { title: s0 } : { ...(s0 as Record<string, unknown>) }) as Record<string, unknown>;
+			const title = str(s.title);
+			const key = str(s.key) ?? str(s.id) ?? title;
+			if (!key) {
+				sources.push(s);
+				continue;
+			}
+			const same = title ? byTitle.get(normTitle(title)) : undefined;
+			if (same) {
+				// the same source, in an earlier file
+				if (same !== key) rename.set(key, same);
+				continue;
+			}
+			let k = key;
+			if (keys.has(k)) {
+				let n = 2;
+				while (keys.has(`${key}-${n}`)) n++;
+				k = `${key}-${n}`;
+				rename.set(key, k);
+				notes.push(`File ${i + 1}: its source “${key}” (${title ?? 'untitled'}) is another one than an earlier file’s “${key}”, so it’s “${k}” here.`);
+			}
+			keys.add(k);
+			if (title) byTitle.set(normTitle(title), k);
+			sources.push({ ...s, key: k });
+		}
+		pages.push(...(rename.size ? raw.map((p) => rewrite(p, rename)) : raw));
+	});
+	return { bundle: { pages, sources }, notes };
+}
+
+/**
  * What was written → what import_pages reads. Accepts a bundle, a list of pages, or one page.
  * Pages that are the same page (same id, slug, external id, or the same name and kind of place)
  * are merged into one.
  */
 export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; problems: string[] } {
 	const problems = new BundleProblems();
+	// several bundles at once: {"bundles": [bundle, bundle, …]}
+	if (input && typeof input === 'object' && !Array.isArray(input) && Array.isArray((input as Record<string, unknown>).bundles)) {
+		input = mergeBundles((input as { bundles: unknown[] }).bundles).bundle;
+	}
 	const root = (Array.isArray(input) ? { pages: input } : input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
 	const rawPages = arr((root.pages ?? root.articles ?? root.entities ?? (root.name || root.slug ? [root] : [])) as Record<string, unknown>[]);
 	if (!rawPages.length) problems.add('bundle', 'no pages: expected {"pages": [...]}, a list of pages, or one page');

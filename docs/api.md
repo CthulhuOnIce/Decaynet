@@ -92,6 +92,8 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
 **Body**, one of:
 
 - a bundle (`{"sources": […], "pages": […]}`), a list of pages, or one page (`application/json`);
+- several bundles at once, `{"bundles": [bundle, bundle, …]}`: combined into one, with a page or
+  source that's in two of them becoming one (also inside `{"bundle": …}`);
 - `{"bundle": …, "options": {…}, "dry_run": true, "choices": {…}}` (`application/json`): `choices`
   settle pages a preview couldn't place, by their `key`: `{"kind": "building"}` (a new page of that
   kind), `{"use": "<slug>"}` (that existing page) or `{"skip": true}`;

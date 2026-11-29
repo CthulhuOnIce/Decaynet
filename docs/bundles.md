@@ -28,7 +28,10 @@ Contents: [Quick start](#quick-start) · [A bundle](#a-bundle) · [A page](#a-pa
 ## Quick start
 
 1. **Import › Pages (JSON)** (`/import/pages`, needs the *bulk edit* and *edit content* permissions).
-2. Paste a bundle or choose a file (*Load the example* fills in a complete one).
+2. Paste a bundle, or choose or drop one file or several (*Load the example* fills in a complete one). Several JSON or JSON-lines files are combined into one bundle:
+   - **pages:** listed together, and a page that's in two files becomes one.
+   - **sources:** the same source in two files (by title) becomes one; two different sources that use the same key are told apart, and the facts citing them follow.
+   - **CSV:** a facts CSV goes in on its own.
 3. **Preview.** The report says, for each page, which existing page it matched (and how), or that it's new,
    and what it would add. Nothing has changed yet.
 4. **Import it.** It's listed under *Recent page imports*; a moderator can **Undo** it.
@@ -153,6 +156,11 @@ place) are merged into one first.
 
 **Something wrong with one fact** (a broken shape, an id another page already has) skips that fact,
 with a warning; the rest of the page goes in.
+
+## Several bundles at once
+
+From a program, send `{"bundles": [bundle, bundle, …]}` as the bundle; they're combined the same
+way as several files on the import page.
 
 ## Importing again, and replacing
 
