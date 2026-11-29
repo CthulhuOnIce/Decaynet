@@ -242,6 +242,7 @@ const DEFS: Record<string, Schema> = {
 			private: { type: 'boolean', description: 'Hidden from the public until published.' },
 			new: { type: 'boolean', description: 'Make it a new page without looking for it by name (an id, slug or external id still finds it).' },
 			event_type: text('For an event: an id from /api/vocabulary (event_types): "fire", "opening"…'),
+			district_type: text('For a district: an id or name from /api/vocabulary (district_types): "city", "historic_district", "neighborhood"…'),
 			wikidata: text('Its Wikidata id: the same as external_ids { "wikidata": … }.'),
 			article: { anyOf: [{ type: 'string', description: 'Markdown (mode replace).' }, ref('article')] },
 			body: alias('article', { type: 'string' }),
@@ -725,7 +726,7 @@ export const OPENAPI: Schema = {
 			vocabulary: {
 				type: 'object',
 				properties: Object.fromEntries(
-					['kinds', 'conditions', 'link_types', 'facts', 'tags', 'banners', 'event_types', 'article_statuses', 'name_types', 'shape_roles', 'external_id_sources', 'source_kinds', 'confidences', 'replaceable_sections', 'dates'].map((k) => [
+					['kinds', 'conditions', 'link_types', 'facts', 'tags', 'banners', 'event_types', 'district_types', 'article_statuses', 'name_types', 'shape_roles', 'external_id_sources', 'source_kinds', 'confidences', 'replaceable_sections', 'dates'].map((k) => [
 						k,
 						{ type: 'array' }
 					])

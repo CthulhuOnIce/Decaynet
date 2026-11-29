@@ -2380,6 +2380,10 @@
           "type": "string",
           "description": "For an event: an id from /api/vocabulary (event_types): \"fire\", \"opening\"…"
         },
+        "district_type": {
+          "type": "string",
+          "description": "For a district: an id or name from /api/vocabulary (district_types): \"city\", \"historic_district\", \"neighborhood\"…"
+        },
         "wikidata": {
           "type": "string",
           "description": "Its Wikidata id: the same as external_ids { \"wikidata\": … }."

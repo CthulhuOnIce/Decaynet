@@ -43,4 +43,8 @@ t('lists of pages, single pages, and {"bundles": [...]}', () => {
 	assert.equal(norm.pages.length, 2);
 	assert.equal(norm.sources.length, 2);
 });
+t('a district type comes through', () => {
+	const { bundle } = normalizeBundle({ pages: [{ name: 'Horace Mann', kind: 'district', district_type: 'Historic district' }] });
+	assert.equal(bundle.pages[0].district_type, 'Historic district');
+});
 console.log(`${n} bundle tests passed${process.exitCode ? ', some failed' : ''}`);

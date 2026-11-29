@@ -88,6 +88,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 | `private` | | `true`: hidden from the public until published |
 | `new` | | `true`: make it a new page without looking for it by name (an id, slug or external id still finds it) |
 | `event_type` | | for an event: `fire`, `opening`, `demolition`… |
+| `district_type` | | for a district: `city`, `historic_district`, `neighborhood`, `ward`, `subdivision` (or the type's name, *Historic district*); see `district_types` in `/api/vocabulary`. Setting it on a district that has another replaces it, and undoing the import puts the old one back |
 | `article` | `body`, `text` | markdown, or `{ "body", "status", "mode", "edit_summary" }` |
 | `names` | | `[{ "name", "type", "language", …dates }]`; `type` is `official`, `common`, `historic`, `alternate`, `nickname` |
 | `conditions` | `statuses`, `status` | `[{ "status": "Abandoned", "description": "Roof collapsed", …dates }]`, or just `"abandoned"` |
@@ -263,7 +264,7 @@ The facts CSV's columns:
 |---|---|
 | `page` | the page's slug (or name, for a new page); rows with the same `page` are one page |
 | `name`, `kind` | the page's (on a `name` row, the name) |
-| `section` | `page`, `article`, `name`, `condition`, `fact`, `address`, `link`, `shape`, `tag`, `external_id`, `banner`, `event_type` |
+| `section` | `page`, `article`, `name`, `condition`, `fact`, `address`, `link`, `shape`, `tag`, `external_id`, `banner`, `event_type`, `district_type` |
 | `field` | name type · fact key · link type · shape role · external id source · banner template · article status · unit (address) |
 | `value` | the name, condition, fact value, address, `out`/`in` (link), GeoJSON (shape), tag, id, article text |
 | `target` | the other page (link) · the street (address) · URL (external id) |

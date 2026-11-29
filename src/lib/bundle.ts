@@ -59,6 +59,8 @@ export interface BundlePage extends When {
 	aka?: string[];
 	private?: boolean;
 	event_type?: string;
+	/** for a district: city, historic_district, neighborhood… (its id or its name) */
+	district_type?: string;
 	article?: string | { body: string; status?: string; mode?: 'replace' | 'append' | 'if_empty'; edit_summary?: string };
 	names?: ({ name: string; type?: string; language?: string } & When)[];
 	conditions?: ({ status: string; description?: string } & When)[];
@@ -351,6 +353,7 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 			private: typeof p.private === 'boolean' ? p.private : undefined,
 			new: p.new === true ? true : undefined,
 			event_type: str(p.event_type)?.toLowerCase(),
+			district_type: str(pick(p, 'district_type', 'district_kind')),
 			aka,
 			article: article && typeof article.body === 'string' ? { body: article.body, status: str(article.status)?.toLowerCase(), mode: str(article.mode) ?? 'replace', edit_summary: str(article.edit_summary) } : undefined,
 			names: [

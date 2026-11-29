@@ -10,7 +10,7 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = async ({ locals, setHeaders }) => {
 	const sb = locals.supabase;
-	const [kinds, statuses, rels, attrs, tags, banners, events, articles] = await Promise.all([
+	const [kinds, statuses, rels, attrs, tags, banners, events, articles, districts] = await Promise.all([
 		sb.from('entity_kinds').select('id, label, description, geometry_hint').order('sort'),
 		sb.from('lifecycle_statuses').select('id, label, description, is_extant').order('sort'),
 		sb.from('relation_types').select('id, label, inverse_label, subject_kinds, object_kinds, description').order('sort'),
@@ -18,7 +18,8 @@ export const GET: RequestHandler = async ({ locals, setHeaders }) => {
 		sb.from('tag_tree').select('id, ancestor_id, depth, path_labels').eq('depth', 0),
 		sb.from('banner_templates').select('id, label, description, tone').order('sort'),
 		sb.from('event_types').select('id, label').order('sort'),
-		sb.from('article_statuses').select('id, label, moderator_only').order('sort')
+		sb.from('article_statuses').select('id, label, moderator_only').order('sort'),
+		sb.from('district_types').select('id, label, description').order('sort')
 	]);
 	const { data: tagRows } = await sb.from('tags').select('id, slug, label, facet');
 	const path = new Map(((tags.data ?? []) as { id: string; path_labels: string[] }[]).map((t) => [t.id, t.path_labels]));
@@ -41,6 +42,8 @@ export const GET: RequestHandler = async ({ locals, setHeaders }) => {
 		})),
 		banners: banners.data ?? [],
 		event_types: events.data ?? [],
+		// for districts: city, historic district, neighborhood… (none before migration 0065)
+		district_types: districts.error ? [] : (districts.data ?? []),
 		article_statuses: articles.data ?? [],
 		name_types: ['official', 'common', 'historic', 'alternate', 'nickname', 'misspelling'],
 		shape_roles: ['shape', 'footprint', 'centerline', 'point', 'boundary', 'viewpoint'],

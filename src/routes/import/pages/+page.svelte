@@ -111,11 +111,12 @@
 		tags: 'tags',
 		banners: 'banners',
 		external_ids: 'external ids',
+		district_type: 'district type',
 		article: 'article'
 	};
 	const countText = (c: Record<string, Record<string, number>>) =>
 		Object.entries(c)
-			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
+			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated', 'set'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
 			.join(' · ');
 	const ACTION: Record<string, { label: string; cls: string }> = {
 		created: { label: 'new page', cls: 'new' },

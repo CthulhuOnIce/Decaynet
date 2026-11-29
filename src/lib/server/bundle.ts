@@ -70,7 +70,7 @@ const when = (r: Row) => ({
 /** The pages as a bundle: everything on them, with the sources they cite. */
 export async function exportBundle(sb: SupabaseClient, ids: string[], site?: string): Promise<Bundle> {
 	if (!ids.length) return { decaynet_bundle: BUNDLE_VERSION, exported: new Date().toISOString(), site, sources: [], pages: [] };
-	const [entities, articles, names, states, attrs, addresses, out, inc, geoms, tags, ext, banners, events] = await Promise.all([
+	const [entities, articles, names, states, attrs, addresses, out, inc, geoms, tags, ext, banners, events, districts] = await Promise.all([
 		rowsFor(sb, 'entities', 'id, slug, name, kind, summary, exists_from, exists_from_precision, exists_to, exists_to_precision, lifespan_confidence, is_private', ids, 'id'),
 		rowsFor(sb, 'articles', 'entity_id, body, status', ids),
 		rowsFor(sb, 'entity_names', '*', ids),
@@ -83,9 +83,12 @@ export async function exportBundle(sb: SupabaseClient, ids: string[], site?: str
 		rowsFor(sb, 'entity_tags', '*, tags(slug)', ids),
 		rowsFor(sb, 'entity_external_ids', 'entity_id, source, external_id, url', ids),
 		rowsFor(sb, 'page_banners', '*', ids).catch(() => [] as Row[]),
-		rowsFor(sb, 'event_details', 'entity_id, event_type', ids)
+		rowsFor(sb, 'event_details', 'entity_id, event_type', ids),
+		// none before migration 0065
+		rowsFor(sb, 'district_details', 'entity_id, district_type', ids).catch(() => [] as Row[])
 	]);
 	const inSet = new Set(ids);
+	const districtType = new Map(districts.map((r) => [r.entity_id as string, r.district_type as string]));
 	const group = (rows: Row[], col = 'entity_id') => {
 		const m = new Map<string, Row[]>();
 		for (const r of rows) m.set(r[col] as string, [...(m.get(r[col] as string) ?? []), r]);
@@ -125,6 +128,7 @@ export async function exportBundle(sb: SupabaseClient, ids: string[], site?: str
 			...(e.lifespan_confidence !== 'probable' ? { confidence: e.lifespan_confidence as string } : {}),
 			...(e.is_private ? { private: true } : {}),
 			...(ev?.event_type ? { event_type: ev.event_type as string } : {}),
+			...(districtType.get(id) ? { district_type: districtType.get(id) } : {}),
 			...(art && ((art.body as string)?.trim() || art.status !== 'stub') ? { article: { body: (art.body as string) ?? '', status: art.status as string } } : {}),
 			names: (gNames.get(id) ?? []).map((r) => ({ name: r.name as string, ...(r.name_type !== 'official' ? { type: r.name_type as string } : {}), ...(r.language !== 'en' ? { language: r.language as string } : {}), ...when(r) })),
 			conditions: (gStates.get(id) ?? []).map((r) => ({ status: r.status as string, ...(r.description ? { description: r.description as string } : {}), ...when(r) })),
@@ -255,6 +259,7 @@ export function factsCsv(b: Bundle): string {
 			rows.push({ ...base, section, ...r, source: src(r.source) });
 		add('page', { value: p.name, from: p.from, until: p.until, confidence: p.confidence, description: p.summary, field: p.private ? 'private' : undefined });
 		if (p.event_type) add('event_type', { value: p.event_type });
+		if (p.district_type) add('district_type', { value: p.district_type });
 		if (p.article && typeof p.article === 'object') add('article', { field: p.article.status, value: p.article.body });
 		for (const n of p.names ?? []) add('name', { field: n.type, value: n.name, ...n, name: p.name });
 		for (const c of p.conditions ?? []) add('condition', { value: c.status, ...c });
@@ -305,6 +310,9 @@ export function factsCsvToBundle(text: string): Bundle {
 				break;
 			case 'event_type':
 				p.event_type = g('value');
+				break;
+			case 'district_type':
+				p.district_type = g('value');
 				break;
 			case 'article':
 				p.article = { body: cells[col('value')] ?? '', status: g('field') };
