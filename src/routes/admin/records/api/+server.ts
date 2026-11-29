@@ -2,7 +2,8 @@ import { error, json } from '@sveltejs/kit';
 import { requirePermission } from '$lib/server/db';
 import { dbMessage } from '$lib/server/forms';
 import { SET_COOKIE } from '$lib/server/records';
-import { gridQuery, readGrid, type WriteItem, type WriteResult, type WriteSummary } from '$lib/records';
+import { gridQuery, gridTree, readGrid, type WriteItem, type WriteResult, type WriteSummary } from '$lib/records';
+import { queryContext } from '$lib/server/query';
 import type { RequestHandler } from './$types';
 
 type Body =
@@ -34,7 +35,9 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 
 	if (body.op === 'ids') {
 		const g = readGrid(new URLSearchParams(body.search));
-		const { data, error: err } = await sb.rpc('records_grid', { p: { ...gridQuery(g, body.at), ids_only: true } });
+		const { tree, error: bad } = gridTree(g, await queryContext(sb));
+		if (bad) error(400, bad.message);
+		const { data, error: err } = await sb.rpc('records_grid', { p: { ...gridQuery(g, body.at, tree), ids_only: true } });
 		if (err) error(400, dbMessage(err));
 		return json(data);
 	}

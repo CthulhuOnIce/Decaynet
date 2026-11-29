@@ -7,7 +7,9 @@
 	import SourceFields from '$lib/components/SourceFields.svelte';
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
 	import { NEW_SOURCE } from '$lib/sources';
-	import { SEARCH_PROPS } from '$lib/advancedSearch';
+	import QueryBuilder from '$lib/components/query/QueryBuilder.svelte';
+	import Breadcrumbs from '$lib/components/query/Breadcrumbs.svelte';
+	import { buildChoices, buildFields, newCond, opsFor, serializeQuery, type Group, type QField } from '$lib/query';
 	import { mediaSrc } from '$lib/media';
 	import MediaThumb from '$lib/components/MediaThumb.svelte';
 	import { toFuzzyInput } from '$lib/time';
@@ -19,6 +21,8 @@
 		PRESET_VIEWS,
 		SORTS,
 		allColumns,
+		dropLegacy,
+		LEGACY_KEYS,
 		readGrid,
 		type Column,
 		type ConflictRule,
@@ -58,41 +62,67 @@
 		setCols(grid.cols.includes(id) ? grid.cols.filter((c) => c !== id) : [...grid.cols, id]);
 	}
 
-	// filter chips: what's being asked for, each removable
-	const chips = $derived.by(() => {
-		const s = grid.search;
+	// ------------------------------------------------------------ the query
+	const fields = $derived(buildFields(vocab));
+	const choices = $derived(buildChoices(vocab, { tags: data.tags, banners: data.banners, sources: data.sources.map((x) => ({ id: x.id, title: x.title })) }));
+	let draft = $state<Group>(untrack(() => structuredClone(data.tree)));
+	let names = $state<Record<string, string>>(untrack(() => ({ ...data.pageNames })));
+	let filterOpen = $state(untrack(() => !!data.queryError));
+	$effect(() => {
+		const t = data.tree;
+		const n = data.pageNames;
+		untrack(() => {
+			draft = structuredClone(t);
+			Object.assign(names, n);
+		});
+	});
+	/** run a query: it goes in the URL as text (?where=…), replacing the old filter parameters */
+	function applyQuery(tree: Group | null) {
+		const text = tree ? serializeQuery(tree, fields) : '';
+		nav((u) => {
+			dropLegacy(u);
+			if (text) u.set('where', text);
+			else u.delete('where');
+		});
+	}
+	/** a row for a field, from the "Filter on…" and "Missing…" menus */
+	function addRow(f: QField, empty = false) {
+		const c = newCond(f);
+		if (empty) {
+			c.op = 'empty';
+			delete c.value;
+			if (f.history) c.when = { ever: true };
+		}
+		if (draft.join === 'or' && draft.items.length > 1) draft = { t: 'g', join: 'and', items: [draft, c] };
+		else draft.items.push(c);
+		filterOpen = true;
+	}
+	const canBeEmpty = $derived(fields.filter((f) => opsFor(f).some((o) => o.id === 'empty') && f.type !== 'number'));
+	const fieldGroups = (list: QField[]) => {
+		const m = new Map<string, QField[]>();
+		for (const f of list) (m.get(f.group) ?? m.set(f.group, []).get(f.group)!).push(f);
+		return [...m.entries()];
+	};
+	// old links (?kind=…&has_tags=unset) are shown as the query they mean
+	$effect(() => {
+		const u = new URLSearchParams(page.url.search);
+		if (u.get('where') || !data.tree.items.length || ![...u.keys()].some((k) => LEGACY_KEYS.includes(k) || k.startsWith('has_') || /^fact\d/.test(k))) return;
+		const text = serializeQuery(data.tree, fields);
+		untrack(() => {
+			dropLegacy(u);
+			u.set('where', text);
+			goto(`?${u}`, { replaceState: true, keepFocus: true, noScroll: true });
+		});
+	});
+	const bannerLabel = (id: string) => (id === 'custom' ? "page's own" : (data.banners.find((b) => b.id === id)?.label ?? id));
+	// what isn't part of the query: picked pages, "inside", the search box
+	const extras = $derived.by(() => {
 		const out: { label: string; drop: (u: URLSearchParams) => void }[] = [];
 		if (grid.ids.length) out.push({ label: `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}`, drop: (u) => u.delete('ids') });
 		if (grid.inside) out.push({ label: 'Inside a building', drop: (u) => u.delete('inside') });
-		if (s.q) out.push({ label: `“${s.q}”`, drop: (u) => u.delete('q') });
-		for (const k of s.kinds) out.push({ label: vocab.kinds.find((x) => x.id === k)?.label ?? k, drop: (u) => dropValue(u, 'kind', k) });
-		for (const st of s.statuses) out.push({ label: `${vocab.statuses.find((x) => x.id === st)?.label ?? st} then`, drop: (u) => dropValue(u, 'status', st) });
-		if (s.statusNone) out.push({ label: 'No condition then', drop: (u) => u.delete('status_none') });
-		for (const t of s.tags) out.push({ label: data.tags.find((x) => x.id === t)?.label ?? 'tag', drop: (u) => dropValue(u, 'tag', t) });
-		for (const b of s.banners) out.push({ label: `Banner: ${bannerLabel(b)}`, drop: (u) => dropValue(u, 'banner', b) });
-		for (const b of s.noBanners) out.push({ label: `No ${bannerLabel(b)} banner`, drop: (u) => dropValue(u, 'nobanner', b) });
-		for (const [k, v] of Object.entries(s.props)) {
-			const p = [...SEARCH_PROPS, { id: 'spaces', label: 'Spaces' }].find((x) => x.id === k);
-			out.push({ label: `${v === 'unset' ? 'No' : 'Has'} ${(p?.label ?? k).toLowerCase()}`, drop: (u) => u.delete(`has_${k}`) });
-		}
-		if (s.street || s.nfrom || s.nto) out.push({ label: `On ${s.street || 'a street'}${s.nfrom || s.nto ? ` ${s.nfrom || '…'}–${s.nto || '…'}` : ''}`, drop: (u) => ['street', 'nfrom', 'nto'].forEach((k) => u.delete(k)) });
-		if (s.from || s.to) out.push({ label: `There ${s.from || '…'}–${s.to || '…'}`, drop: (u) => ['from', 'to'].forEach((k) => u.delete(k)) });
+		if (grid.search.q) out.push({ label: `Search: “${grid.search.q}”`, drop: (u) => u.delete('q') });
 		return out;
 	});
-	const bannerLabel = (id: string) => (id === 'custom' ? "page's own" : (data.banners.find((b) => b.id === id)?.label ?? id));
-	/** a quick filter: one value for a key (or none), replacing what was there */
-	function setOne(k: string, v: string, also: (u: URLSearchParams) => void = () => {}) {
-		nav((u) => {
-			u.delete(k);
-			also(u);
-			if (v) u.set(k, v);
-		});
-	}
-	function dropValue(u: URLSearchParams, k: string, v: string) {
-		const keep = u.getAll(k).filter((x) => x !== v);
-		u.delete(k);
-		keep.forEach((x) => u.append(k, x));
-	}
 	let viewsOpen = $state(false);
 	afterNavigate(() => (viewsOpen = false));
 	let qText = $state(untrack(() => grid.search.q));
@@ -765,62 +795,20 @@
 	<form class="q" onsubmit={(e) => (e.preventDefault(), setParam('q', qText.trim() || null))}>
 		<input type="search" bind:value={qText} placeholder="Find by name, any name it had…" aria-label="Search" />
 	</form>
-	<select aria-label="Kind" value={grid.search.kinds.length === 1 ? grid.search.kinds[0] : ''} onchange={(e) => nav((u) => { u.delete('kind'); const v = (e.currentTarget as HTMLSelectElement).value; if (v) u.set('kind', v); if (!u.get('cols')) u.delete('cols'); })}>
-		<option value="">All kinds</option>
-		{#each vocab.kinds as k (k.id)}<option value={k.id}>{k.label}</option>{/each}
+	<button type="button" class="btn ghost" class:on={filterOpen} aria-expanded={filterOpen} aria-controls="query-panel" onclick={() => (filterOpen = !filterOpen)}>
+		Filter{data.tree.items.length ? ` (${data.tree.items.length})` : ''} {filterOpen ? '▴' : '▾'}
+	</button>
+	<select aria-label="Filter on a field" value="" onchange={(e) => { const f = fields.find((x) => x.id === (e.currentTarget as HTMLSelectElement).value); if (f) addRow(f); (e.currentTarget as HTMLSelectElement).value = ''; }}>
+		<option value="">Filter on…</option>
+		{#each fieldGroups(fields) as [g, list] (g)}<optgroup label={g}>{#each list as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</optgroup>{/each}
 	</select>
-	<select
-		aria-label="Condition in {year}"
-		title="Its condition in {year}"
-		value={grid.search.statusNone ? '_none' : grid.search.statuses.length === 1 ? grid.search.statuses[0] : ''}
-		onchange={(e) => {
-			const v = (e.currentTarget as HTMLSelectElement).value;
-			nav((u) => {
-				u.delete('status');
-				u.delete('status_none');
-				if (v === '_none') u.set('status_none', '1');
-				else if (v) u.set('status', v);
-			});
-		}}
-	>
-		<option value="">Any condition</option>
-		{#each vocab.statuses as st (st.id)}<option value={st.id}>{st.label} in {year}</option>{/each}
-		<option value="_none">No condition in {year}</option>
-	</select>
-	<select aria-label="Tag" value={grid.search.tags.length === 1 ? grid.search.tags[0] : ''} onchange={(e) => setOne('tag', (e.currentTarget as HTMLSelectElement).value)}>
-		<option value="">Any tag</option>
-		{#each data.tags as t (t.id)}<option value={t.id}>{t.path}</option>{/each}
-	</select>
-	<select
-		aria-label="Banner"
-		value={grid.search.props.banners === 'set' ? '_any' : grid.search.props.banners === 'unset' ? '_none' : grid.search.banners.length === 1 ? grid.search.banners[0] : ''}
-		onchange={(e) => {
-			const v = (e.currentTarget as HTMLSelectElement).value;
-			nav((u) => {
-				u.delete('banner');
-				u.delete('has_banners');
-				if (v === '_any') u.set('has_banners', 'set');
-				else if (v === '_none') u.set('has_banners', 'unset');
-				else if (v) u.set('banner', v);
-			});
-		}}
-	>
-		<option value="">Any banners</option>
-		<option value="_any">Has a banner</option>
-		<option value="_none">No banner</option>
-		<optgroup label="With this banner">
-			{#each data.banners as b (b.id)}<option value={b.id}>{b.icon ?? ''} {b.label}</option>{/each}
-			<option value="custom">A page's own banner</option>
-		</optgroup>
-	</select>
-	<select aria-label="Missing" value="" onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; if (v) setParam(`has_${v}`, 'unset'); }}>
+	<select aria-label="Missing" value="" onchange={(e) => { const f = fields.find((x) => x.id === (e.currentTarget as HTMLSelectElement).value); if (f) addRow(f, true); (e.currentTarget as HTMLSelectElement).value = ''; }}>
 		<option value="">Missing…</option>
-		{#each [...SEARCH_PROPS, { id: 'spaces', label: 'Spaces' }].filter((p) => p.id !== 'banners') as p (p.id)}<option value={p.id}>No {p.label.toLowerCase()}</option>{/each}
+		{#each fieldGroups(canBeEmpty) as [g, list] (g)}<optgroup label={g}>{#each list as f (f.id)}<option value={f.id}>No {f.label.toLowerCase()}</option>{/each}</optgroup>{/each}
 	</select>
 	<div class="inside">
 		<EntityPicker name="inside" kinds={['building', 'space', 'site']} placeholder="Inside a building…" onpick={(p) => p && nav((u) => { u.set('inside', p.id); u.set('sort', 'tree'); })} />
 	</div>
-	<a class="btn ghost" href={searchLink}>More filters…</a>
 	<span class="grow"></span>
 	<label class="inline small">Sort
 		<select value={grid.sort} onchange={(e) => setParam('sort', (e.currentTarget as HTMLSelectElement).value)}>
@@ -867,10 +855,21 @@
 		</div>
 	</details>
 </section>
-{#if chips.length}
-	<div class="chips" aria-label="Filters">
-		{#each chips as ch, i (i)}<button class="chip" onclick={() => nav(ch.drop)} title="Remove this filter">{ch.label} ×</button>{/each}
-		<button class="linkish small" onclick={() => goto('?', { invalidateAll: true })}>Clear all</button>
+{#if filterOpen}
+	<section id="query-panel" class="query card" aria-label="Conditions">
+		<QueryBuilder bind:tree={draft} bind:names {fields} {choices} thenLabel={year} onrun={(t) => applyQuery(t)} onclear={() => applyQuery(null)} />
+		<p class="hint">A blank <em>When</em> means {year}, the year you're working in{editing ? ' (the change set’s)' : ''}; type a year, a range (1945-1960) or “any time”.</p>
+	</section>
+{/if}
+{#if data.queryError}
+	<p class="notice error small" role="alert">This query doesn't work: {data.queryError.message}</p>
+{/if}
+{#if data.tree.items.length || extras.length}
+	<div class="crumbs-row">
+		{#if data.tree.items.length}
+			<Breadcrumbs tree={data.tree} {fields} {choices} names={data.pageNames} thenLabel={year} onchange={applyQuery} />
+		{/if}
+		{#each extras as ch, i (i)}<button class="chip" onclick={() => nav(ch.drop)} title="Remove">{ch.label} ×</button>{/each}
 	</div>
 {/if}
 
@@ -1397,6 +1396,19 @@
 		font-size: 0.88rem;
 		margin: 2px 0;
 		white-space: nowrap;
+	}
+	.query {
+		margin: 8px 0;
+	}
+	.crumbs-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: center;
+		margin: 6px 0;
+	}
+	.btn.on {
+		border-color: var(--amber);
 	}
 	.chips {
 		display: flex;

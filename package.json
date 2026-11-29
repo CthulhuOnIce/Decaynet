@@ -13,7 +13,8 @@
     "db:start": "supabase start",
     "db:reset": "supabase db reset",
     "db:types": "supabase gen types typescript --local > src/lib/database.types.ts",
-    "docs:schemas": "node scripts/write-schemas.ts"
+    "docs:schemas": "node scripts/write-schemas.ts",
+    "test:query": "node --import ./scripts/ts-register.mjs scripts/test-query.ts"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^5.5.7",

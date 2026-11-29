@@ -3,8 +3,9 @@
  * the grid's state in the URL (filters are advanced search's own parameters, so a search can
  * be opened in Records as it is).
  */
-import { readParams, toQuery, type SearchParams } from '$lib/advancedSearch';
-import type { Vocabulary } from '$lib/types';
+import { readParams, type SearchParams } from '$lib/advancedSearch';
+import type { TagRow, Vocabulary } from '$lib/types';
+import { QueryError, forSql, isEmptyQuery, legacyToQuery, parseQuery, type Choices, type Group, type QField } from '$lib/query';
 
 export type WriteMode = 'seen' | 'starting' | 'only' | 'correct';
 export type ConflictRule = 'skip' | 'trim' | 'dispute';
@@ -147,6 +148,8 @@ export const PER_PAGE = [100, 250, 500];
 
 export interface GridParams {
 	search: SearchParams;
+	/** the query, in its readable form (?where=…); empty: the old filter parameters, if any */
+	where: string;
 	ids: string[];
 	inside: string;
 	cols: string[];
@@ -166,6 +169,7 @@ export function readGrid(u: URLSearchParams): GridParams {
 	const cols = (u.get('cols') ?? '').split(',').filter(Boolean);
 	return {
 		search,
+		where: (u.get('where') ?? '').trim(),
 		ids,
 		inside: UUID.test(u.get('inside') ?? '') ? (u.get('inside') as string) : '',
 		cols: cols.length ? cols : defaultColumns(search.kinds),
@@ -176,18 +180,35 @@ export function readGrid(u: URLSearchParams): GridParams {
 	};
 }
 
+/** The old filter parameters, which a query replaces (?where= is written instead). */
+export const LEGACY_KEYS = ['kind', 'status', 'status_none', 'status_year', 'tag', 'astatus', 'conf', 'banner', 'nobanner', 'street', 'nfrom', 'nto', 'from', 'to', 'sfrom', 'sto', 'efrom', 'eto', 'match_in'];
+export const dropLegacy = (u: URLSearchParams) => {
+	for (const k of [...u.keys()]) if (LEGACY_KEYS.includes(k) || k.startsWith('has_') || /^fact\d/.test(k)) u.delete(k);
+};
+
+/** The grid's query: parsed from ?where=, else made from the old parameters. */
+export function gridTree(g: GridParams, cx: { fields: QField[]; choices: Choices; tags: TagRow[] }): { tree: Group; error: { message: string; at: number } | null } {
+	if (g.where) {
+		try {
+			return { tree: parseQuery(g.where, cx), error: null };
+		} catch (e) {
+			if (e instanceof QueryError) return { tree: { t: 'g', join: 'and', items: [] }, error: { message: e.message, at: e.at } };
+			throw e;
+		}
+	}
+	return { tree: legacyToQuery(g.search, cx.tags), error: null };
+}
+
 /** The JSON records_grid() takes. */
-export function gridQuery(g: GridParams, at: string) {
-	const q = toQuery({ ...g.search, sort: 'name', page: 1 }) as Record<string, unknown>;
-	delete q.limit;
-	delete q.offset;
-	delete q.sort;
+export function gridQuery(g: GridParams, at: string, tree: Group) {
 	return {
-		...q,
+		// the search box: a quick search by name (or what it's set to look in), ANDed with the query
+		q: g.search.q || undefined,
+		match: g.search.match,
+		in: g.search.in,
+		where: isEmptyQuery(tree) ? undefined : forSql(tree),
 		ids: g.ids.length ? g.ids : undefined,
 		inside: g.inside || undefined,
-		// conditions filter on the year you're working in
-		status_year: g.search.statusYear ? Number(g.search.statusYear) : Number(at.slice(0, 4)),
 		at,
 		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),
 		sort: g.sort,

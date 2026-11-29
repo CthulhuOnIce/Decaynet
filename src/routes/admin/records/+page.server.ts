@@ -4,13 +4,15 @@ import { FormError, dbMessage, str } from '$lib/server/forms';
 import { createPageSource, librarySources, madeSource, type MadeSource } from '$lib/server/sources';
 import { NEW_SOURCE } from '$lib/sources';
 import { parseFuzzyDate } from '$lib/time';
-import { CONTEXT_DEFAULTS, CONFLICTS, MODES, gridQuery, readGrid, type ChangeSet, type GridRow, type RecordsContext } from '$lib/records';
+import { CONTEXT_DEFAULTS, CONFLICTS, MODES, gridQuery, gridTree, readGrid, type ChangeSet, type GridRow, type RecordsContext } from '$lib/records';
+import { pageRefs } from '$lib/query';
+import { queryContext } from '$lib/server/query';
 import { SET_COOKIE, SET_COOKIE_OPTS } from '$lib/server/records';
 import { bannerTemplates } from '$lib/server/banners';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => {
-	const { user, perms } = await parent();
+	const { user, perms, vocab } = await parent();
 	if (!user) redirect(303, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
 	if (!perms.includes('manage_records')) error(403, 'Records is for admins (the “Manage records” permission).');
 
@@ -29,9 +31,20 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 	// the year the grid shows: the change set's, else ?y=, else this year
 	const at = context.at ?? (grid.year ? `${grid.year.padStart(4, '0')}-01-01` : `${new Date().getFullYear()}-01-01`);
 	const atP = context.at ? context.at_p : 'year';
-	const { data, error: err } = await locals.supabase.rpc('records_grid', { p: { ...gridQuery(grid, at), at_p: atP } });
-	if (err) error(500, dbMessage(err));
-	const g = data as { total: number; listed: number; rows: GridRow[] };
+	// the query: from ?where= (or the old parameters), with the names of the pages it names
+	const { fields, choices } = await queryContext(locals.supabase, { vocab, tags, banners, sources });
+	const { tree, error: parseError } = gridTree(grid, { fields, choices, tags });
+	const slugs = pageRefs(tree, fields);
+	const { data: named } = slugs.length ? await locals.supabase.from('entities').select('slug, name').in('slug', slugs) : { data: [] };
+	let queryError = parseError;
+	let g: { total: number; listed: number; rows: GridRow[] } = { total: 0, listed: 0, rows: [] };
+	if (!parseError) {
+		const { data, error: err } = await locals.supabase.rpc('records_grid', { p: { ...gridQuery(grid, at, tree), at_p: atP } });
+		// a query the database turned down (a field or value it doesn't know) is shown, not a crash
+		if (err && err.code === '22023') queryError = { message: err.message, at: -1 };
+		else if (err) error(500, dbMessage(err));
+		else g = data as typeof g;
+	}
 
 	return {
 		sets,
@@ -43,6 +56,9 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 		tags,
 		banners,
 		grid: { total: g.total ?? 0, listed: g.listed ?? 0, rows: g.rows ?? [] },
+		tree,
+		queryError,
+		pageNames: Object.fromEntries((named ?? []).map((e) => [e.slug as string, e.name as string])) as Record<string, string>,
 		views: (views.data ?? []) as { id: string; name: string; query: string; owner_id: string; shared: boolean }[],
 		me: user.id as string,
 		params: url.search
