@@ -34,7 +34,7 @@ export function parseFuzzyDate(input: string | null | undefined): FuzzyDate | nu
 	if (!s) return null;
 
 	let approximate = false;
-	const approx = /^(c\.?|ca\.?|circa|~|about|abt\.?)\s*/i;
+	const approx = /^(circa|about|abt\.?|ca\.?|c\.?|~)\s*/i;
 	if (approx.test(s)) {
 		approximate = true;
 		s = s.replace(approx, '');

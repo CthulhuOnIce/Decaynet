@@ -479,7 +479,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 **Import › Pages (JSON)** (`/import/pages`, *Bulk map tools* and *Edit content*) takes a bundle back: whole pages, each with its article, names, conditions, facts, addresses, links to other pages, shapes, tags, banners and external ids, every fact dated and cited. It's made for scripts and **research agents** that know little about the site:
 
 - **Everything by name:** a link's other end is `"Broadway"`, a condition `"Abandoned"`, a tag `"Restaurant"`, a source its title; dates as people write them (`1920s`, `May 1926`, `c. 1926`). `/api/vocabulary` lists what the site calls things, with an example bundle.
-- **No duplicates:** pages are matched first, by id, slug, Wikidata or another external id, then by any name they've had, spelled loosely (*The Palace Theatre* is *Palace Theater*, *Fifth Ave.* is *5th Avenue*). Two matches, or only a very similar name, and the page is left out with the candidates listed rather than made twice. A fact already on the page is skipped, so importing the same file again changes nothing, and an export imports back in without adding anything.
+- **No duplicates:** pages are matched first, by id, slug, Wikidata or another external id, then by any name they've had, spelled loosely (*The Palace Theatre* is *Palace Theater*, *Fifth Ave.* is *5th Avenue*). Two matches, or only a very similar name, and the page is left out with the candidates listed rather than made twice. A fact already on the page (the same value at an overlapping time, however its dates are written) isn't added twice. If the import knows more, such as an end date, a finer date or a citation, the existing record takes it. So importing the same file again changes nothing, a re-run of research adds only what's new, and an export imports back in without adding anything.
 - **Preview first, undo after:** the preview reports, page by page, what it matched (and how) or would make, and what it would add. An import is one batch a moderator can undo whole (pages made, facts added or replaced, articles changed).
 - **From a program:** `POST /api/import` (with `?dry_run=1` first) and `GET /api/bundle`, with `Authorization: Bearer <access token>`.
 
@@ -795,7 +795,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

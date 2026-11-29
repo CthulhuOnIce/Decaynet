@@ -156,10 +156,23 @@ with a warning; the rest of the page goes in.
 
 ## Importing again, and replacing
 
-A fact already on the page isn't added again: the same value with the same dates (as written: *1970s*
-is the same as 1979 at decade precision), or the same value undated when the page has it in any years.
-A shape counts as the same within about 20 cm. So **importing the same file twice changes nothing**,
-and a bundle can be run repeatedly as research goes on, each time adding what's new.
+A fact already on the page isn't added again. A fact with the same value whose time overlaps or
+touches one the page has, or either one undated, is that fact, however its dates are written. A shape
+counts as the same within about 20 cm. So **importing the same file twice changes nothing**, and a
+bundle can be run repeatedly as research goes on, each time adding what's new.
+
+When the bundle knows more about a fact the page already has, the page's record takes it instead of
+getting a second copy. The preview counts these as *merged*, and undoing the import puts the old record
+back:
+- **an end it didn't have:** *active from 1923*, then *active 1923–1950*
+- **a finer date for the same time:** *1970s*, then *1975*; *1923*, then *May 1923*
+- **a wider span:** the earlier start and the later end
+- **dates for an undated record**
+- **a citation, page reference, note or description it lacked**
+
+The page's dates are only ever widened or refined, never cleared. An end nobody stated isn't taken as
+"forever", so spans that don't touch stay separate records: *active 1923–…* and *active again
+1990–2000*. To make a section exactly what the bundle says, replace it (below).
 
 To make a page exactly what the bundle says, list sections in `replace`: `names`, `conditions`,
 `facts`, `addresses`, `links` (from this page), `shapes`, `tags`, `banners`, or `identity` (its name,

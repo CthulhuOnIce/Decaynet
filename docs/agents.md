@@ -138,7 +138,7 @@ The importer is built to leave a page out rather than make a second copy:
   name** exists: left out (`"action": "similar"`), with the candidates. Answer with the right page's
   `slug`, or `"new": true` if it really is a different one.
 - The **same page twice in one bundle** is merged.
-- A **fact already on the page** (same value and dates, or the same value undated) isn't added again.
+- A **fact already on the page** isn't added again: the same value at an overlapping time, or undated. If your dates are better, the page's record takes them (an end it lacked, *1975* for *1970s*, a citation): *merged* in the report.
 
 So: give pages the names a reader would use, add `aka` for other names you saw, and include a Wikidata
 id when you know one.
