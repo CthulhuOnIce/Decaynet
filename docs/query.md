@@ -54,6 +54,7 @@ out in Records leave the When blank, so they match what the grid shows.
 | `name` | text | yes | any name it had then, or its title |
 | `title` | text | | the page's name now |
 | `kind` | one of the kinds | | |
+| `district_type` | one of the district types (city, historic district, neighborhood…) | | |
 | `condition` | one of the conditions | yes | |
 | `address` | text | yes | as shown (*577 Washington Street*), or as written in the source |
 | `street` | text | yes | any name the street had |

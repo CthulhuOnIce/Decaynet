@@ -181,6 +181,7 @@
 		<div class="row">
 			<KindBadge kind={e.kind} />
 			{#if data.event?.event_types}<Badge color={data.event.event_types.color} label={data.event.event_types.label} />{/if}
+			{#if data.districtType}<Badge color={data.districtType.color} label={data.districtType.label} />{/if}
 			{#if data.article?.article_statuses}
 				<Badge color={data.article.article_statuses.color} label="Article: {data.article.article_statuses.label}" title={data.article.article_statuses.description ?? ''} />
 			{/if}

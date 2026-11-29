@@ -165,6 +165,7 @@
 		if (!col) {
 			items.push({ label: 'Sort by name', run: () => setParam('sort', 'name') }, { label: 'Sort by last edited', run: () => setParam('sort', 'updated') }, 'sep');
 			items.push({ label: 'Group by kind', run: () => setParam('group', 'kind') }, { label: 'Group by article status', run: () => setParam('group', 'article_status') });
+			if (vocab.districtTypes?.length) items.push({ label: 'Group by district type', run: () => setParam('group', 'district_type') });
 			if (grid.group) items.push({ label: 'Ungroup', run: () => setParam('group', null) });
 			return openMenu(x, y, 'Page', items);
 		}
@@ -199,7 +200,7 @@
 		n.has(ck(k)) ? n.delete(ck(k)) : n.add(ck(k));
 		collapsed = n;
 	}
-	const groupLabel = $derived(grid.group === 'kind' ? 'kind' : grid.group === 'article_status' ? 'article status' : (columns.find((c) => c.id === grid.group)?.label ?? grid.group).toLowerCase());
+	const groupLabel = $derived(grid.group === 'kind' ? 'kind' : grid.group === 'article_status' ? 'article status' : grid.group === 'district_type' ? 'district type' : (columns.find((c) => c.id === grid.group)?.label ?? grid.group).toLowerCase());
 	const bannerLabel = (id: string) => (id === 'custom' ? "page's own" : (data.banners.find((b) => b.id === id)?.label ?? id));
 	// what isn't part of the query: picked pages, "inside", the search box
 	const extras = $derived.by(() => {

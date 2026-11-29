@@ -435,6 +435,16 @@
 						{#each CONFIDENCES as c (c)}<option value={c} selected={e.lifespan_confidence === c}>{c}</option>{/each}
 					</select>
 				</div>
+				{#if e.kind === 'district' && data.vocab.districtTypes?.length}
+					<div>
+						<label for="district_type">District type</label>
+						<input type="hidden" name="has_district_type" value="1" />
+						<select id="district_type" name="district_type">
+							<option value="" selected={!data.districtType}>(none: a district)</option>
+							{#each data.vocab.districtTypes as t (t.id)}<option value={t.id} selected={data.districtType === t.id}>{t.label}</option>{/each}
+						</select>
+					</div>
+				{/if}
 				{#if e.kind === 'event'}
 					<div>
 						<label for="event_type">Event type</label>

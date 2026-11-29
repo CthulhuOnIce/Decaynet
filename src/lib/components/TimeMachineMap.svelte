@@ -230,18 +230,22 @@
 				name: f.properties.name
 			});
 
+			// The smallest thing under the cursor: moments > points > lines > areas, and of areas the
+			// smallest (a building before its site, a neighborhood before its city), as they're drawn
+			const order = (f: MapGeoJSONFeature) =>
+				f.layer.id.startsWith('moments') ? 0 : f.geometry.type === 'Point' ? 1 : f.geometry.type === 'LineString' || f.geometry.type === 'MultiLineString' ? 2 : 3;
+			const areaOf = (f: MapGeoJSONFeature) => Number(f.properties?.area ?? Infinity) || Infinity;
+			const under = (point: maplibregl.PointLike) =>
+				map!.queryRenderedFeatures(point, { layers: targets }).sort((a, b) => order(a) - order(b) || areaOf(a) - areaOf(b));
+
 			map.on('click', (e) => {
-				const hits = map!.queryRenderedFeatures(e.point, { layers: targets });
-				// Prefer the smallest thing under the cursor: moments > points > lines > areas
-				const order = (f: MapGeoJSONFeature) =>
-					f.layer.id.startsWith('moments') ? 0 : f.geometry.type === 'Point' ? 1 : f.geometry.type === 'LineString' ? 2 : 3;
-				hits.sort((a, b) => order(a) - order(b));
+				const hits = under(e.point);
 				onselect?.(hits[0] ? pick(hits[0]) : null);
 			});
 
 			map.on('mousemove', (e) => {
-				const hits = map!.queryRenderedFeatures(e.point, { layers: targets });
-				const f = hits.find((h) => h.geometry.type !== 'Polygon') ?? hits[0];
+				const hits = under(e.point);
+				const f = hits[0];
 				map!.getCanvas().style.cursor = f ? 'pointer' : '';
 				if (!f) return void popup?.remove();
 				const p = f.properties;

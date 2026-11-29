@@ -409,3 +409,10 @@ select pg_temp.article('broadway', 'stub', $md$
 
 *The southern extent shown before 1920 is illustrative. Help wanted: trace the street's actual growth from plat and Sanborn maps.*
 $md$);
+
+-- the demo's districts are neighborhoods (Admin → Vocabulary → District types)
+insert into public.district_details (entity_id, district_type)
+select e.id, 'neighborhood' from public.entities e
+ where e.slug in ('downtown-gary', 'miller-beach', 'emerson')
+   and exists (select 1 from public.district_types where id = 'neighborhood')
+on conflict do nothing;

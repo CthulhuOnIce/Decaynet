@@ -77,6 +77,9 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		}
 	}));
 
+	// a district's type (city, historic district, neighborhood…), shown beside its kind
+	const district =
+		entity.kind === 'district' ? (await sb.from('district_details').select('district_types(label, color)').eq('entity_id', entity.id).maybeSingle()).data : null;
 	return {
 		entity,
 		year,
@@ -90,6 +93,7 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		geomFeatures,
 		media: mediaItem.data,
 		event: eventDetail.data,
+		districtType: ((district as { district_types?: { label: string; color: string } | null } | null)?.district_types ?? null) as { label: string; color: string } | null,
 		statusEvents: statusEvents.data ?? [],
 		gallery: gallery ?? [],
 		tags: (tags.data ?? []) as EntityTag[],

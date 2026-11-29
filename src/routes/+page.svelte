@@ -340,6 +340,18 @@
 							<input type="checkbox" bind:checked={kindsOn[k.id]} />
 							<span class="sw" style:background={k.color}></span>{k.plural}
 						</label>
+						{#if k.id === 'district' && kindsOn.district && data.vocab.districtTypes?.length}
+							<!-- how each kind of district is drawn -->
+							<ul class="dt-key" aria-label="District types">
+								{#each data.vocab.districtTypes as t (t.id)}
+									<li>
+										<svg width="22" height="10" aria-hidden="true"
+											><line x1="1" y1="5" x2="21" y2="5" stroke={t.color} stroke-width={Math.max(1, Math.min(3, t.line_width))} stroke-linecap="round" stroke-dasharray={t.line_style === 'dashed' ? '4 3' : t.line_style === 'dotted' ? '0.5 3' : null} /></svg
+										>{t.plural ?? t.label}
+									</li>
+								{/each}
+							</ul>
+						{/if}
 					{/each}
 					<label class="check" title="Draw demolished buildings and vacated streets as dashed outlines">
 						<input type="checkbox" bind:checked={ghosts} />
@@ -610,5 +622,19 @@
 		.controls {
 			width: 210px;
 		}
+	}
+	.dt-key {
+		list-style: none;
+		margin: -2px 0 4px 26px;
+		padding: 0;
+		display: grid;
+		gap: 1px;
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+	.dt-key li {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 </style>

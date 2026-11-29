@@ -39,9 +39,12 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		pageBanners(sb, id, entity.name),
 		bannerTemplates(sb)
 	]);
+	// a district's type (city, historic district, neighborhood…)
+	const district = entity.kind === 'district' ? (await sb.from('district_details').select('district_type').eq('entity_id', id).maybeSingle()).data : null;
 
 	return {
 		entity,
+		districtType: (district?.district_type as string | undefined) ?? null,
 		names: names.data ?? [],
 		states: states.data ?? [],
 		attributes: attributes.data ?? [],
@@ -241,6 +244,12 @@ export const actions: Actions = {
 		const eventType = str(fd, 'event_type');
 		if (eventType) {
 			check(await event.locals.supabase.from('event_details').upsert({ entity_id: entityId, event_type: eventType }));
+		}
+		// a district's type: chosen, or none ("District")
+		if (fd.has('has_district_type')) {
+			const dt = str(fd, 'district_type');
+			if (dt) check(await event.locals.supabase.from('district_details').upsert({ entity_id: entityId, district_type: dt }));
+			else check(await event.locals.supabase.from('district_details').delete().eq('entity_id', entityId));
 		}
 	}),
 

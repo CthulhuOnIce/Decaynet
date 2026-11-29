@@ -38,14 +38,15 @@ export function loadVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
 }
 
 async function fetchVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
-	const [kinds, statuses, relationTypes, eventTypes, attributeKeys, articleStatuses, tagFacets] = await Promise.all([
+	const [kinds, statuses, relationTypes, eventTypes, attributeKeys, articleStatuses, tagFacets, districtTypes] = await Promise.all([
 		supabase.from('entity_kinds').select('*').order('sort'),
 		supabase.from('lifecycle_statuses').select('*').order('sort'),
 		supabase.from('relation_types').select('*').order('sort'),
 		supabase.from('event_types').select('*').order('sort'),
 		supabase.from('attribute_keys').select('*').order('sort'),
 		supabase.from('article_statuses').select('*').order('sort'),
-		supabase.from('tag_facets').select('*').order('sort')
+		supabase.from('tag_facets').select('*').order('sort'),
+		supabase.from('district_types').select('*').order('sort')
 	]);
 	const failed = [kinds, statuses, relationTypes, eventTypes, attributeKeys, articleStatuses, tagFacets].find((r) => r.error);
 	if (failed?.error) error(500, `Could not load vocabulary: ${failed.error.message}`);
@@ -56,7 +57,9 @@ async function fetchVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
 		eventTypes: eventTypes.data ?? [],
 		attributeKeys: attributeKeys.data ?? [],
 		articleStatuses: articleStatuses.data ?? [],
-		tagFacets: tagFacets.data ?? []
+		tagFacets: tagFacets.data ?? [],
+		// a database from before district types (0065) just has none
+		districtTypes: districtTypes.error ? [] : (districtTypes.data ?? [])
 	};
 }
 

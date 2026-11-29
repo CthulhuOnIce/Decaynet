@@ -43,6 +43,7 @@
 			id="{id}-{f.name}"
 			name={f.name}
 			type={f.type === 'number' ? 'number' : 'text'}
+			step={f.type === 'number' ? 'any' : undefined}
 			value={value as string}
 			placeholder={f.type === 'list' ? 'any' : ''}
 			aria-label={f.label}

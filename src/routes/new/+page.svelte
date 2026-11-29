@@ -73,6 +73,15 @@
 				<label for="to">{k?.end_verb ?? 'Ended'}</label>
 				<input id="to" name="exists_to" placeholder="blank = still exists" value={v.exists_to ?? ''} />
 			</div>
+			{#if kind === 'district' && data.vocab.districtTypes?.length}
+				<div>
+					<label for="dt">District type</label>
+					<select id="dt" name="district_type">
+						<option value="">(none: a district)</option>
+						{#each data.vocab.districtTypes as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
+					</select>
+				</div>
+			{/if}
 			{#if kind === 'event'}
 				<div>
 					<label for="et">Event type</label>

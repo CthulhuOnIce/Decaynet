@@ -71,6 +71,23 @@ export const VOCABS: VocabTable[] = [
 		core: ['other']
 	},
 	{
+		table: 'district_types',
+		title: 'District types',
+		help: 'Kinds of district (city, historic district, neighborhood…), each drawn its own way on the map: outline colour and style, line weight, how much it\'s filled in, and label size. Bigger areas are drawn behind smaller ones.',
+		fields: [
+			{ name: 'label', label: 'Label', type: 'text' },
+			{ name: 'plural', label: 'Plural', type: 'text' },
+			{ name: 'color', label: 'Colour', type: 'color' },
+			{ name: 'line_style', label: 'Outline', type: 'select', options: ['solid', 'dashed', 'dotted'] },
+			{ name: 'line_width', label: 'Line weight', type: 'number' },
+			{ name: 'fill_opacity', label: 'Fill (0–1)', type: 'number' },
+			{ name: 'label_size', label: 'Label size', type: 'number' },
+			{ name: 'description', label: 'Description', type: 'text', wide: true },
+			sort
+		],
+		core: []
+	},
+	{
 		table: 'attribute_keys',
 		title: 'Attributes',
 		help: 'Keyed facts with units, e.g. floors, height (ft or m), construction cost (USD, EUR…), a heritage register number.',

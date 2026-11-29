@@ -10,7 +10,7 @@ import { MEDIA_TYPES } from '$lib/media';
 export type FieldType = 'text' | 'number' | 'date' | 'choice' | 'multi' | 'bool' | 'page';
 
 /** Where a choice field's values come from. */
-export type ChoiceSource = 'kinds' | 'statuses' | 'article_statuses' | 'confidences' | 'media_types' | 'tags' | 'banners' | 'sources' | 'pages' | 'users';
+export type ChoiceSource = 'kinds' | 'district_types' | 'statuses' | 'article_statuses' | 'confidences' | 'media_types' | 'tags' | 'banners' | 'sources' | 'pages' | 'users';
 
 export interface QField {
 	/** the id in a query's JSON (and, where it reads well, in its text) */
@@ -152,6 +152,7 @@ const BASE: QField[] = [
 	{ id: 'name', name: 'name', label: 'Name', group: 'History', type: 'text', history: true, hint: 'any name it had then, or its title' },
 	{ id: 'title', name: 'title', label: 'Title', group: 'Page', type: 'text', hint: 'the page’s name now' },
 	{ id: 'kind', name: 'kind', label: 'Kind', group: 'Page', type: 'choice', choices: 'kinds' },
+	{ id: 'district_type', name: 'district_type', label: 'District type', group: 'Page', type: 'choice', choices: 'district_types', hint: 'city, historic district, neighborhood…' },
 	{ id: 'condition', name: 'condition', label: 'Condition', group: 'History', type: 'choice', choices: 'statuses', history: true },
 	{ id: 'address', name: 'address', label: 'Address', group: 'History', type: 'text', history: true, hint: 'as shown, or as written in the source' },
 	{ id: 'street', name: 'street', label: 'Street', group: 'History', type: 'text', history: true, hint: 'any name the street had' },
@@ -216,6 +217,7 @@ export function buildFields(v: Pick<Vocabulary, 'attributeKeys' | 'relationTypes
 /** The values a choice field offers: id → label. */
 export interface Choices {
 	kinds: { id: string; label: string }[];
+	district_types: { id: string; label: string }[];
 	statuses: { id: string; label: string }[];
 	article_statuses: { id: string; label: string }[];
 	confidences: { id: string; label: string }[];
@@ -227,12 +229,13 @@ export interface Choices {
 }
 
 export function buildChoices(
-	v: Pick<Vocabulary, 'kinds' | 'statuses' | 'articleStatuses'>,
+	v: Pick<Vocabulary, 'kinds' | 'statuses' | 'articleStatuses'> & { districtTypes?: { id: string; label: string }[] },
 	extra: { tags?: TagRow[]; banners?: { id: string; label: string }[]; sources?: { id: string; title: string }[] } = {}
 ): Choices {
 	const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 	return {
 		kinds: v.kinds.map((k) => ({ id: k.id, label: k.label })),
+		district_types: (v.districtTypes ?? []).map((d) => ({ id: d.id, label: d.label })),
 		statuses: v.statuses.map((s) => ({ id: s.id, label: s.label })),
 		article_statuses: v.articleStatuses.map((s) => ({ id: s.id, label: s.label })),
 		confidences: CONFIDENCES.map((c) => ({ id: c, label: cap(c) })),

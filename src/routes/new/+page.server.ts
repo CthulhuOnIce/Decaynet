@@ -71,6 +71,10 @@ export const actions: Actions = {
 				const r = await locals.supabase.from('event_details').insert({ entity_id: entity.id, event_type: str(fd, 'event_type') ?? 'other' });
 				if (r.error) throw new FormError(dbMessage(r.error));
 			}
+			if (kind === 'district' && str(fd, 'district_type')) {
+				const r = await locals.supabase.from('district_details').insert({ entity_id: entity.id, district_type: str(fd, 'district_type') });
+				if (r.error) throw new FormError(dbMessage(r.error));
+			}
 
 			// Optional point dropped on the map
 			if (geojson) {

@@ -55,6 +55,19 @@ export interface EventType {
 	color: string;
 }
 
+/** A kind of district (city, historic district, neighborhood…) and how it's drawn on the map. */
+export interface DistrictType {
+	id: string;
+	label: string;
+	plural: string | null;
+	color: string;
+	line_style: 'solid' | 'dashed' | 'dotted';
+	line_width: number;
+	fill_opacity: number;
+	label_size: number;
+	description: string | null;
+}
+
 export interface AttributeKey {
 	id: string;
 	label: string;
@@ -76,6 +89,8 @@ export interface Vocabulary {
 	statuses: LifecycleStatus[];
 	relationTypes: RelationType[];
 	eventTypes: EventType[];
+	/** none before migration 0065 */
+	districtTypes: DistrictType[];
 	attributeKeys: AttributeKey[];
 	articleStatuses: ArticleStatus[];
 	tagFacets: TagFacet[];

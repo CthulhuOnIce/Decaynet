@@ -263,6 +263,10 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
   - choose how the modern basemap behaves (*fade with time*, *always*, *hidden*);
   - filter to things carrying a tag, including its sub-traits.
 - **Events ±5 years** appear as glowing dots and in a list. Things fade with distance in time.
+- **Districts have types:** city, historic district, neighborhood, ward or subdivision, chosen on the district's page (*Edit facts*).
+  - **On the map:** each type has its own colour, outline (solid, dashed or dotted), weight, fill and label size, shown in a key under *Districts*. Change them, or add types, in *Admin → Vocabulary → District types*.
+  - **Nested areas:** bigger areas are drawn behind smaller ones, so a click goes to the smallest thing under it: a neighborhood rather than the city around it, a building rather than its site.
+  - **Labels:** each district's name is written once, however big it is.
 - **Share a view:** the URL keeps the year, selection, map position and tag filter, for example `/?y=1955&sel=…&c=-87.338,41.601,15.4&tag=entertainment`.
 - **Advanced search** (`/search/advanced`, linked from the search page) combines any of these filters. The whole search is in the URL, so a link brings it back:
   - **Text** in names (every name a page had), addresses, summaries or article text. It can match *fuzzy* (close spellings and parts of words: "Hotl Gary"), *contains*, *starts with* or *exactly*. An address with a house number only matches that number.
@@ -800,7 +804,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments
