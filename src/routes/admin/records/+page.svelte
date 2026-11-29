@@ -9,7 +9,7 @@
 	import { NEW_SOURCE } from '$lib/sources';
 	import QueryBuilder from '$lib/components/query/QueryBuilder.svelte';
 	import Breadcrumbs from '$lib/components/query/Breadcrumbs.svelte';
-	import { buildChoices, buildFields, newCond, opsFor, serializeQuery, type Group, type QField } from '$lib/query';
+	import { buildChoices, buildFields, newCond, opsFor, serializeQuery, type Cond, type Group, type QField } from '$lib/query';
 	import { mediaSrc } from '$lib/media';
 	import MediaThumb from '$lib/components/MediaThumb.svelte';
 	import { toFuzzyInput } from '$lib/time';
@@ -21,6 +21,9 @@
 		PRESET_VIEWS,
 		SORTS,
 		allColumns,
+		cellConds,
+		GROUPABLE,
+		columnField,
 		dropLegacy,
 		LEGACY_KEYS,
 		readGrid,
@@ -114,6 +117,89 @@
 			goto(`?${u}`, { replaceState: true, keepFocus: true, noScroll: true });
 		});
 	});
+	// ------------------------------------------------------------ list menus (as in ServiceNow)
+	type MenuItem = { label: string; run: () => void | Promise<void>; hint?: string } | 'sep';
+	let menu = $state<{ x: number; y: number; title: string; items: MenuItem[] } | null>(null);
+	let menuEl = $state<HTMLDivElement | null>(null);
+	const tagSlug = (id: string) => data.tags.find((t) => t.id === id)?.slug;
+	/** add a condition to what's asked (ANDed) and run it */
+	function addAndRun(c: Cond) {
+		const base = structuredClone($state.snapshot(data.tree)) as Group;
+		const tree: Group = base.join === 'and' && !base.not ? { ...base, items: [...base.items, c] } : { t: 'g', join: 'and', items: base.items.length ? [base, c] : [c] };
+		applyQuery(tree);
+	}
+	/** links are asked by page slug: look them up for the ids a cell has */
+	async function withSlugs(c: Cond, ids?: string[]): Promise<Cond> {
+		if (!ids?.length) return c;
+		const found = (await api({ op: 'slugs', ids })) as { id: string; slug: string; name: string }[];
+		for (const f of found) names[f.slug] = f.name;
+		return { ...c, value: ids.map((id) => found.find((f) => f.id === id)?.slug).filter(Boolean) as string[] };
+	}
+	const plain = (r: GridRow, c: Column) => (c.type === 'fact' ? (r.cells[c.id] ?? []).map((f) => f.label).join(', ') || (c.id === 'name' ? r.name_then : '') : cellText(r, c));
+	function openMenu(x: number, y: number, title: string, items: MenuItem[]) {
+		menu = { x: Math.min(x, window.innerWidth - 240), y: Math.min(y, window.innerHeight - 40 - items.length * 30), title, items };
+		tick().then(() => menuEl?.querySelector('button')?.focus());
+	}
+	function cellMenu(i: number, j: number, x: number, y: number) {
+		const r = rows[i];
+		const col = shown[j];
+		if (!r || !col) return;
+		focus = { r: i, c: j };
+		const cc = cellConds(r, col, tagSlug);
+		const items: MenuItem[] = [];
+		const shownVal = plain(r, col);
+		if (cc) {
+			items.push({ label: 'Show matching', hint: shownVal ? `${col.label}: ${shownVal}` : `no ${col.label.toLowerCase()}`, run: async () => addAndRun(await withSlugs(cc.match, cc.slugs)) });
+			items.push({ label: 'Filter out', run: async () => addAndRun(await withSlugs(cc.out, cc.slugs)) });
+			if (cc.before) items.push({ label: `Show before ${cc.before.value}`, run: () => addAndRun(cc.before!) });
+			if (cc.after) items.push({ label: `Show after ${cc.after.value}`, run: () => addAndRun(cc.after!) });
+		}
+		if (editable(col)) items.push('sep', { label: 'Edit', run: () => openEditor(i, j) });
+		if (GROUPABLE(col.id)) items.push('sep', { label: `Group by ${col.label}`, run: () => setParam('group', col.id) });
+		items.push({ label: 'Copy value', run: () => navigator.clipboard?.writeText(shownVal) });
+		openMenu(x, y, `${r.name} · ${col.label}`, items);
+	}
+	const SORT_OF: Record<string, string> = { name: 'name', address: 'address', lifespan: 'start' };
+	function colMenu(col: Column | null, x: number, y: number) {
+		const items: MenuItem[] = [];
+		if (!col) {
+			items.push({ label: 'Sort by name', run: () => setParam('sort', 'name') }, { label: 'Sort by last edited', run: () => setParam('sort', 'updated') }, 'sep');
+			items.push({ label: 'Group by kind', run: () => setParam('group', 'kind') }, { label: 'Group by article status', run: () => setParam('group', 'article_status') });
+			if (grid.group) items.push({ label: 'Ungroup', run: () => setParam('group', null) });
+			return openMenu(x, y, 'Page', items);
+		}
+		if (SORT_OF[col.id]) items.push({ label: `Sort by ${col.label.toLowerCase()}`, run: () => setParam('sort', SORT_OF[col.id]) });
+		if (GROUPABLE(col.id)) items.push(grid.group === col.id ? { label: 'Ungroup', run: () => setParam('group', null) } : { label: `Group by ${col.label.toLowerCase()}`, run: () => setParam('group', col.id) });
+		const fid = columnField(col.id);
+		const f = fid ? fields.find((x) => x.id === fid) : null;
+		if (f) items.push({ label: `Filter on ${col.label.toLowerCase()}…`, run: () => addRow(f) }, { label: `Missing ${col.label.toLowerCase()}`, run: () => addAndRun({ t: 'c', field: f.id, op: f.type === 'number' ? 'empty' : 'empty' }) });
+		items.push('sep', { label: 'Hide column', run: () => toggleCol(col.id) });
+		openMenu(x, y, col.label, items);
+	}
+	function menuKey(e: KeyboardEvent) {
+		if (!menu) return;
+		const btns = [...(menuEl?.querySelectorAll('button') ?? [])] as HTMLButtonElement[];
+		const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			menu = null;
+			gridEl?.focus();
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			btns[(i + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length]?.focus();
+		}
+	}
+	// ------------------------------------------------------------ grouped list
+	const groupKey = (r: GridRow) => (grid.group ? ((data.grid.keys as Record<string, string> | null)?.[r.id] ?? null) : undefined);
+	const groupCount = (k: string | null) => (data.grid.groups ?? []).find((g: { key: string | null; count: number }) => g.key === k)?.count ?? 0;
+	let collapsed = $state<Set<string>>(new Set());
+	const ck = (k: string | null | undefined) => k ?? '\u0000none';
+	function toggleGroup(k: string | null) {
+		const n = new Set(collapsed);
+		n.has(ck(k)) ? n.delete(ck(k)) : n.add(ck(k));
+		collapsed = n;
+	}
+	const groupLabel = $derived(grid.group === 'kind' ? 'kind' : grid.group === 'article_status' ? 'article status' : (columns.find((c) => c.id === grid.group)?.label ?? grid.group).toLowerCase());
 	const bannerLabel = (id: string) => (id === 'custom' ? "page's own" : (data.banners.find((b) => b.id === id)?.label ?? id));
 	// what isn't part of the query: picked pages, "inside", the search box
 	const extras = $derived.by(() => {
@@ -121,6 +207,7 @@
 		if (grid.ids.length) out.push({ label: `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}`, drop: (u) => u.delete('ids') });
 		if (grid.inside) out.push({ label: 'Inside a building', drop: (u) => u.delete('inside') });
 		if (grid.search.q) out.push({ label: `Search: “${grid.search.q}”`, drop: (u) => u.delete('q') });
+		if (grid.group) out.push({ label: `Grouped by ${groupLabel}`, drop: (u) => u.delete('group') });
 		return out;
 	});
 	let viewsOpen = $state(false);
@@ -379,6 +466,11 @@
 		} else if (k === 'Tab' && focus) {
 			e.preventDefault();
 			moveFocus(0, e.shiftKey ? -1 : 1);
+		} else if ((k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) && focus) {
+			e.preventDefault();
+			const td = gridEl?.querySelector(`[data-cell="${focus.r}:${focus.c}"]`) as HTMLElement | null;
+			const b = td?.getBoundingClientRect();
+			cellMenu(focus.r, focus.c, b ? b.left + 8 : 100, b ? b.bottom : 100);
 		} else if ((k === 'Enter' || k === 'F2') && focus) {
 			e.preventDefault();
 			openEditor(focus.r, focus.c);
@@ -924,6 +1016,22 @@
 	{#if sel.size}<button class="ghost" onclick={() => (sel = new Set())}>Untick</button>{/if}
 </div>
 
+{#if menu}
+	<!-- the shade only catches a click outside the menu; Escape closes it from the keyboard -->
+	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+	<div class="menu-shade" onclick={() => (menu = null)} oncontextmenu={(e) => (e.preventDefault(), (menu = null))}></div>
+	<div class="list-menu" role="menu" tabindex="-1" aria-label={menu.title} style="left: {menu.x}px; top: {menu.y}px" bind:this={menuEl} onkeydown={menuKey}>
+		<div class="menu-title">{menu.title}</div>
+		{#each menu.items as it, k (k)}
+			{#if it === 'sep'}<hr />{:else}
+				<button type="button" role="menuitem" onclick={async () => { const run = it.run; menu = null; await run(); }}>
+					{it.label}{#if it.hint}<span class="muted small">{it.hint}</span>{/if}
+				</button>
+			{/if}
+		{/each}
+	</div>
+{/if}
+
 <!-- ======================================================== grid -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- a spreadsheet with its own keys: the table inside keeps its native table semantics for screen readers -->
@@ -933,10 +1041,10 @@
 		<thead>
 			<tr>
 				<th class="tick"><input type="checkbox" checked={allOnPage} onchange={togglePage} aria-label="Select this page" /></th>
-				<th class="pagecol">Page</th>
+				<th class="pagecol"><button type="button" class="th" aria-haspopup="menu" onclick={(e) => colMenu(null, e.clientX, e.clientY)}>Page ▾</button></th>
 				{#each shown as c (c.id)}
-					<th class:ro={!editable(c)}>
-						{c.short ?? c.label}{#if c.unit}<span class="muted"> ({c.unit})</span>{/if}
+					<th class:ro={!editable(c)} class:grouped={grid.group === c.id}>
+						<button type="button" class="th" aria-haspopup="menu" title="Sort, group, filter or hide" onclick={(e) => colMenu(c, e.clientX, e.clientY)}>{c.short ?? c.label}{#if c.unit}<span class="muted"> ({c.unit})</span>{/if} ▾</button>
 						<button class="x" onclick={() => toggleCol(c.id)} aria-label="Hide {c.label}" title="Hide">×</button>
 					</th>
 				{/each}
@@ -944,6 +1052,22 @@
 		</thead>
 		<tbody>
 			{#each rows as r, i (r.id)}
+				{@const gk = groupKey(r)}
+				{#if gk !== undefined && (i === 0 || groupKey(rows[i - 1]) !== gk)}
+					<tr class="grp">
+						<td colspan={shown.length + 2}>
+							<button type="button" class="grp-btn" aria-expanded={!collapsed.has(ck(gk))} onclick={() => toggleGroup(gk)}>
+								<span aria-hidden="true">{collapsed.has(ck(gk)) ? '▸' : '▾'}</span>
+								<strong>{gk ?? `(no ${groupLabel})`}</strong>
+								<span class="muted small">{groupCount(gk)} page{groupCount(gk) === 1 ? '' : 's'}</span>
+							</button>
+							{#if i === 0}
+								<button type="button" class="linkish small" onclick={() => (collapsed = collapsed.size ? new Set() : new Set((data.grid.groups ?? []).map((g: { key: string | null }) => ck(g.key))))}>{collapsed.size ? 'Expand all' : 'Collapse all'}</button>
+							{/if}
+						</td>
+					</tr>
+				{/if}
+				{#if gk === undefined || !collapsed.has(ck(gk))}
 				<tr class:selected={sel.has(r.id)} class:absent={!r.there}>
 					<td class="tick"><input type="checkbox" checked={sel.has(r.id)} onclick={(e) => toggleRow(i, e)} aria-label="Select {r.name}" /></td>
 					<td class="pagecol" style="padding-left: {8 + r.depth * 16}px">
@@ -958,6 +1082,10 @@
 							class:ro={!editable(c)}
 							onclick={() => (focus = { r: i, c: j })}
 							ondblclick={() => openEditor(i, j)}
+							oncontextmenu={(e) => {
+								e.preventDefault();
+								cellMenu(i, j, e.clientX, e.clientY);
+							}}
 						>
 							{#if c.id === 'name' && !facts.length}
 								<span class="implicit" title="No dated name: the page title">{r.name_then}</span>
@@ -984,6 +1112,7 @@
 						</td>
 					{/each}
 				</tr>
+				{/if}
 			{:else}
 				<tr><td colspan={shown.length + 2} class="none muted">Nothing matches. Loosen the filters, or open a selection from the workbench.</td></tr>
 			{/each}
@@ -1399,6 +1528,77 @@
 	}
 	.query {
 		margin: 8px 0;
+	}
+	th .th {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: inherit;
+		font: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		cursor: pointer;
+	}
+	th.grouped {
+		color: var(--amber);
+	}
+	tr.grp td {
+		background: var(--bg-2);
+		padding: 4px 8px;
+	}
+	.grp-btn {
+		background: none;
+		border: 0;
+		color: var(--ink);
+		display: inline-flex;
+		gap: 8px;
+		align-items: baseline;
+		padding: 2px 4px;
+		cursor: pointer;
+	}
+	.menu-shade {
+		position: fixed;
+		inset: 0;
+		z-index: 59;
+	}
+	.list-menu {
+		position: fixed;
+		z-index: 60;
+		min-width: 220px;
+		max-width: 320px;
+		background: var(--panel);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius);
+		box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+		padding: 4px;
+		display: grid;
+	}
+	.list-menu .menu-title {
+		font-size: 0.72rem;
+		color: var(--muted);
+		padding: 4px 8px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.list-menu button {
+		display: grid;
+		text-align: left;
+		background: none;
+		border: 0;
+		color: var(--ink);
+		padding: 5px 8px;
+		font-size: 0.88rem;
+		border-radius: 3px;
+	}
+	.list-menu button:hover,
+	.list-menu button:focus-visible {
+		background: var(--bg-2);
+	}
+	.list-menu hr {
+		border: 0;
+		border-top: 1px solid var(--line);
+		margin: 3px 0;
 	}
 	.crumbs-row {
 		display: flex;

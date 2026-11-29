@@ -158,6 +158,8 @@ export interface GridParams {
 	per: number;
 	/** the year to look at when no change set is open */
 	year: string;
+	/** group the list by this column (or kind, article_status) */
+	group: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -176,7 +178,8 @@ export function readGrid(u: URLSearchParams): GridParams {
 		sort: SORTS.some((s) => s.id === u.get('sort')) ? (u.get('sort') as string) : 'name',
 		page: Math.max(1, Number(u.get('page')) || 1),
 		per: PER_PAGE.includes(per) ? per : 100,
-		year: /^\d{3,4}$/.test(u.get('y') ?? '') ? (u.get('y') as string) : ''
+		year: /^\d{3,4}$/.test(u.get('y') ?? '') ? (u.get('y') as string) : '',
+		group: /^[a-z_]+(:[a-z0-9_]+(:(in|out))?)?$/.test(u.get('group') ?? '') ? (u.get('group') as string) : ''
 	};
 }
 
@@ -212,6 +215,7 @@ export function gridQuery(g: GridParams, at: string, tree: Group) {
 		at,
 		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),
 		sort: g.sort,
+		group: g.group || undefined,
 		limit: g.per,
 		offset: (g.page - 1) * g.per
 	};
@@ -414,3 +418,87 @@ export const PRESET_VIEWS = [
 	{ name: 'Tenancies nobody cited', href: '/admin/records/facts?table=relations&predicate=occupies&uncited=1' },
 	{ name: 'Disputed or speculative facts', href: '/admin/records/facts?table=entity_attributes&conf=disputed&conf=speculative' }
 ];
+
+// ------------------------------------------------------------------ cells → query conditions
+
+/** The query field a column shows. */
+export function columnField(colId: string): string | null {
+	if (colId.startsWith('attr:')) return `fact:${colId.slice(5)}`;
+	if (colId.startsWith('rel:')) return colId;
+	const m: Record<string, string> = {
+		name: 'name',
+		status: 'condition',
+		address: 'address',
+		tag: 'tags',
+		lifespan: 'start',
+		parent: 'rel:part_of:out',
+		spaces: 'rel:part_of:in',
+		shape: 'shape',
+		summary: 'summary',
+		banners: 'banners',
+		media_type: 'media_type',
+		creator: 'creator',
+		rights: 'rights'
+	};
+	return m[colId] ?? null;
+}
+
+/** Columns Records can group by (and kind and article status, which aren't columns). */
+export const GROUPABLE = (colId: string) => !['spaces', 'shape', 'summary', 'image'].includes(colId);
+
+type C = import('$lib/query').Cond;
+/**
+ * What a cell's menu offers: show the pages with the same value then, leave them out, and for
+ * dates, show the ones before or after. Links name pages by slug: `slugs` are the ids to look up.
+ */
+export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => string | undefined): { match: C; out: C; before?: C; after?: C; slugs?: string[] } | null {
+	const field = columnField(col.id);
+	if (!field) return null;
+	const facts = r.cells[col.id] ?? [];
+	const c = (x: Omit<C, 't' | 'field'>): C => ({ t: 'c', field, ...x });
+	const pair = (vals: (string | number)[], one: string, many: string, notOne: string, notMany: string) =>
+		!vals.length ? { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) } : vals.length === 1 ? { match: c({ op: one, value: vals[0] }), out: c({ op: notOne, value: vals[0] }) } : { match: c({ op: many, value: vals }), out: c({ op: notMany, value: vals }) };
+	const has = (vals: (string | number)[]) => (!vals.length ? { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) } : { match: c({ op: 'has', value: vals }), out: c({ op: 'has_none', value: vals }) });
+	switch (col.id) {
+		case 'name':
+			return pair(facts.length ? facts.map((f) => String(f.v)) : [r.name_then], 'eq', 'in', 'ne', 'not_in');
+		case 'status':
+			return pair(facts.map((f) => String(f.v)), 'eq', 'in', 'ne', 'not_in');
+		case 'address':
+			return pair(facts.map((f) => f.label), 'eq', 'in', 'ne', 'not_in');
+		case 'tag':
+			return has(facts.map((f) => tagSlug(String(f.v)) ?? '').filter(Boolean));
+		case 'lifespan': {
+			const y = r.from?.slice(0, 4);
+			if (!y) return { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) };
+			return { match: c({ op: 'in', value: String(Number(y)) }), out: c({ op: 'not_in', value: String(Number(y)) }), before: c({ op: 'before', value: String(Number(y)) }), after: c({ op: 'after', value: String(Number(y)) }) };
+		}
+		case 'parent':
+			return has(r.parent ? [r.parent.slug] : []);
+		case 'spaces':
+			return { match: c({ op: 'count', cmp: 'eq', value: r.spaces }), out: { t: 'c', field, op: 'count', cmp: 'eq', value: r.spaces, not: true } };
+		case 'shape':
+			return r.shape ? { match: c({ op: 'not_empty' }), out: c({ op: 'empty' }) } : { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) };
+		case 'banners':
+			return has((r.banners ?? []).map((b) => b.template ?? 'custom'));
+		case 'media_type':
+		case 'creator':
+		case 'rights': {
+			const v = col.id === 'media_type' ? r.media?.type : col.id === 'creator' ? r.media?.creator : r.media?.rights;
+			return pair(v ? [v] : [], 'eq', 'in', 'ne', 'not_in');
+		}
+		case 'summary':
+			return pair(r.summary ? [r.summary] : [], 'eq', 'in', 'ne', 'not_in');
+	}
+	if (col.id.startsWith('attr:')) {
+		const vals = facts.map((f) => (typeof f.v === 'number' ? f.v : String(f.v)));
+		if (col.input === 'number' && vals.length) return { match: c({ op: 'eq', value: Number(vals[0]) }), out: c({ op: 'ne', value: Number(vals[0]) }) };
+		return pair(vals, 'eq', 'in', 'ne', 'not_in');
+	}
+	if (col.id.startsWith('rel:')) {
+		const ids = facts.map((f) => String(f.v));
+		const m = has(ids);
+		return { ...m, slugs: ids };
+	}
+	return null;
+}

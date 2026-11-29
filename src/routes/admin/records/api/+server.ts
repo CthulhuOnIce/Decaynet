@@ -20,7 +20,8 @@ type Body =
 	| { op: 'factUpdate'; table: string; ids: string[]; patch: Record<string, unknown> }
 	| { op: 'factDelete'; table: string; ids: string[] }
 	| { op: 'revert'; log: number }
-	| { op: 'banners'; ids: string[]; template: string; note?: string | null; remove?: boolean };
+	| { op: 'banners'; ids: string[]; template: string; note?: string | null; remove?: boolean }
+	| { op: 'slugs'; ids: string[] };
 
 /** Records' edits, as JSON: write (or preview) items, undo the last edit, page fields, delete, list ids. */
 export const POST: RequestHandler = async ({ request, locals, cookies }) => {
@@ -32,6 +33,13 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 		if (!set) error(400, 'Set the year and the source you’re working from first (the bar at the top).');
 		return set;
 	};
+
+	// page ids → slugs, for "show matching" on a link column (queries name pages by slug)
+	if (body.op === 'slugs') {
+		const ids = (body.ids ?? []).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
+		const { data } = ids.length ? await sb.from('entities').select('id, slug, name').in('id', ids) : { data: [] };
+		return json(data ?? []);
+	}
 
 	if (body.op === 'ids') {
 		const g = readGrid(new URLSearchParams(body.search));

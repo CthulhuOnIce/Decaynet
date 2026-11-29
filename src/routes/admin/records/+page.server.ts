@@ -37,7 +37,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 	const slugs = pageRefs(tree, fields);
 	const { data: named } = slugs.length ? await locals.supabase.from('entities').select('slug, name').in('slug', slugs) : { data: [] };
 	let queryError = parseError;
-	let g: { total: number; listed: number; rows: GridRow[] } = { total: 0, listed: 0, rows: [] };
+	let g: { total: number; listed: number; rows: GridRow[]; groups?: { key: string | null; count: number }[] | null; keys?: Record<string, string> | null } = { total: 0, listed: 0, rows: [] };
 	if (!parseError) {
 		const { data, error: err } = await locals.supabase.rpc('records_grid', { p: { ...gridQuery(grid, at, tree), at_p: atP } });
 		// a query the database turned down (a field or value it doesn't know) is shown, not a crash
@@ -55,7 +55,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, cookies }) => 
 		sources,
 		tags,
 		banners,
-		grid: { total: g.total ?? 0, listed: g.listed ?? 0, rows: g.rows ?? [] },
+		grid: { total: g.total ?? 0, listed: g.listed ?? 0, rows: g.rows ?? [], groups: g.groups ?? null, keys: g.keys ?? {} },
 		tree,
 		queryError,
 		pageNames: Object.fromEntries((named ?? []).map((e) => [e.slug as string, e.name as string])) as Record<string, string>,
