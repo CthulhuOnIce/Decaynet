@@ -4,7 +4,7 @@
  * This is what the builder edits, what's saved, and what the database turns into SQL.
  */
 import { parseFuzzyDate, precisionEndInclusive } from '$lib/time';
-import { COUNT_CMPS, opsFor, type Choices, type QField } from './fields';
+import { COUNT_CMPS, isLengthOp, measureOf, opsFor, type Choices, type QField } from './fields';
 
 /** When a condition on a field with history applies: a year, a range, or any time. Left out: the year you're working in. */
 export type When = { from?: number; to?: number; ever?: boolean };
@@ -103,6 +103,10 @@ export function problems(n: QNode, fields: QField[], path = ''): string[] {
 			if (x.where) walk(x.where);
 			return;
 		}
+		if (isLengthOp(op.id)) {
+			if (typeof x.value !== 'number' || !Number.isFinite(x.value) || x.value < 0) out.push(`${f.label}: how many ${measureOf(f)}?`);
+			return;
+		}
 		const vals = Array.isArray(x.value) ? x.value : [x.value];
 		if (op.arity === 'list' && !vals.length) out.push(`${f.label} ${op.text}: pick at least one.`);
 		if (vals.some((v) => v === undefined || v === null || v === '')) out.push(`${f.label} ${op.text}: needs a value.`);
@@ -179,6 +183,11 @@ export function describeCond(c: Cond, fields: QField[], choices: Choices | null,
 	const f = byId.get(c.field);
 	if (!f) return c.field;
 	const op = opsFor(f).find((o) => o.id === c.op);
+	if (op && isLengthOp(op.id)) {
+		// "Article text less than 60 words"
+		const s = `${f.label}${f.history ? ` (${whenText(c.when, thenLabel)})` : ''} ${(op.label ?? op.text).replace(/ … \w+$/, '')} ${c.value} ${measureOf(f)}`;
+		return c.not ? `not (${s})` : s;
+	}
 	const opText = op?.label ?? op?.text ?? c.op;
 	const when = f.history ? ` (${whenText(c.when, thenLabel)})` : '';
 	const val = (v: unknown) => (f.type === 'bool' ? (v ? 'yes' : 'no') : choiceLabel(f, v, choices, pages));

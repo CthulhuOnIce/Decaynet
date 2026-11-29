@@ -13,7 +13,7 @@
  * - Links: "tenants has palace-theater" (page slugs), "tenants count >= 3 where (…)",
  *   "tenants where (…)", or "tenants.name contains Kresge" for one condition on the linked pages.
  */
-import { COUNT_CMPS, opsFor, type Choices, type QField } from './fields';
+import { COUNT_CMPS, isLengthOp, measureOf, opsFor, type Choices, type QField } from './fields';
 import { fieldMap, type Cond, type Group, type QNode, type When } from './ast';
 
 type Tok = { k: 'word' | 'str' | 'sym' | '(' | ')' | ','; v: string; at: number };
@@ -148,7 +148,67 @@ export function parseQuery(src: string, cx: ParseContext): Group {
 		return w ?? {};
 	}
 
-	function readOp(f: QField): { id: string; arity: string } {
+	/** "is less than", "more than", "at least"…: the comparison they mean, as a symbol */
+	const COMPARE: [string[], string][] = [
+		[['is', 'less', 'than'], '<'],
+		[['is', 'fewer', 'than'], '<'],
+		[['is', 'shorter', 'than'], '<'],
+		[['less', 'than'], '<'],
+		[['fewer', 'than'], '<'],
+		[['shorter', 'than'], '<'],
+		[['under'], '<'],
+		[['below'], '<'],
+		[['is', 'at', 'most'], '<='],
+		[['at', 'most'], '<='],
+		[['no', 'more', 'than'], '<='],
+		[['is', 'more', 'than'], '>'],
+		[['is', 'greater', 'than'], '>'],
+		[['is', 'longer', 'than'], '>'],
+		[['more', 'than'], '>'],
+		[['greater', 'than'], '>'],
+		[['longer', 'than'], '>'],
+		[['over'], '>'],
+		[['above'], '>'],
+		[['is', 'at', 'least'], '>='],
+		[['at', 'least'], '>='],
+		[['no', 'less', 'than'], '>='],
+		[['is', 'exactly'], '='],
+		[['exactly'], '=']
+	];
+	/** a comparison (a symbol, or one of those phrases) at the cursor: consumed, as a symbol */
+	function readCompare(): string | null {
+		const s = peek();
+		if (s?.k === 'sym' && ['<', '<=', '>', '>=', '='].includes(s.v)) {
+			p++;
+			return s.v;
+		}
+		for (const [words, sym] of COMPARE) {
+			if (words.every((w, i) => peek(i)?.k === 'word' && lc(peek(i).v) === w)) {
+				p += words.length;
+				return sym;
+			}
+		}
+		return null;
+	}
+	const SYM_CMP: Record<string, string> = { '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '=': 'eq' };
+
+	function readOp(f: QField): { id: string; arity: string; text?: string; cmp?: string } {
+		// numeric comparisons, written any of the ways people do
+		const save = p;
+		const sym = f.type === 'bool' || f.type === 'choice' || f.type === 'page' ? null : readCompare();
+		if (sym) {
+			// on text, "= Hotel Gary" is "is"; "= 10" (a number) is a length
+			if (f.type === 'text' && sym === '=' && !(peek()?.k === 'word' && /^\d+(\.\d+)?$/.test(peek().v))) return opsFor(f).find((x) => x.id === 'eq')!;
+			if (f.type === 'number' || f.type === 'text') {
+				const o = opsFor(f).find((x) => x.text === sym);
+				if (o) return o;
+			}
+			// on dates, before and after; on several (tags, links…), how many
+			if (f.type === 'date' && (sym === '<' || sym === '<=')) return opsFor(f).find((x) => x.id === 'before')!;
+			if (f.type === 'date' && (sym === '>' || sym === '>=')) return opsFor(f).find((x) => x.id === 'after')!;
+			if (f.type === 'multi' && f.id !== 'shape') return { id: 'count', arity: 'count', cmp: SYM_CMP[sym] };
+			p = save;
+		}
 		const ops = [...opsFor(f)].sort((a, b) => b.text.split(' ').length - a.text.split(' ').length);
 		for (const o of ops) {
 			const words = o.text.split(' ');
@@ -255,6 +315,16 @@ export function parseQuery(src: string, cx: ParseContext): Group {
 		}
 		const op = readOp(f);
 		c.op = op.id;
+		if (isLengthOp(op.id)) {
+			// a length: a number, whatever the field holds
+			const t = peek();
+			const nv = t ? Number(t.v) : NaN;
+			if (!t || t.k === 'str' || !Number.isFinite(nv) || nv < 0) throw new QueryError(`${f.label} ${op.text ?? ''}: how many ${measureOf(f)}? (a number)`, at());
+			p++;
+			c.value = nv;
+			if (isWord(measureOf(f)) || isWord('words') || isWord('characters') || isWord('chars') || isWord('letters')) p++;
+			return c;
+		}
 		if (op.arity === 'one') c.value = readValue(f);
 		else if (op.arity === 'list') {
 			const vals = [readValue(f)];
@@ -269,10 +339,12 @@ export function parseQuery(src: string, cx: ParseContext): Group {
 			p++;
 			c.value2 = readValue(f) as string | number;
 		} else if (op.arity === 'count') {
-			const s = peek();
-			const cmp = COUNT_CMPS.find((x) => (s?.k === 'sym' && x.text === s.v) || (s?.k === 'word' && lc(x.label) === lc(s.v)));
+			let cmp = op.cmp ? COUNT_CMPS.find((x) => x.id === op.cmp) : undefined;
+			if (!cmp) {
+				const sym = readCompare();
+				cmp = sym ? COUNT_CMPS.find((x) => x.text === sym) : undefined;
+			}
 			if (!cmp) throw new QueryError(`${f.label} count: compare with >=, >, =, <= or <.`, at());
-			p++;
 			const n = peek();
 			if (!n || !/^\d+$/.test(n.v)) throw new QueryError(`${f.label} count: needs a whole number.`, at());
 			p++;

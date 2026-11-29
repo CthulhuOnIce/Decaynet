@@ -1,7 +1,7 @@
 <script lang="ts">
 	// One condition: field ▾ · (when) · operator ▾ · value, with NOT, and AND / OR to add the next
 	// condition beside it (as in ServiceNow: OR here means "this or that", inside the group).
-	import { COUNT_CMPS, opsFor, whenText, type Cond, type QField } from '$lib/query';
+	import { COUNT_CMPS, isLengthOp, opsFor, whenText, type Cond, type QField } from '$lib/query';
 	import ValueInput from './ValueInput.svelte';
 	import GroupEditor from './GroupEditor.svelte';
 	import { builder } from './context';
@@ -43,6 +43,11 @@
 		if (!o) return;
 		const was = op;
 		cond.op = id;
+		// a length is a number, not the text: start it again either way
+		if (isLengthOp(o.id) !== isLengthOp(was.id)) {
+			cond.value = undefined;
+			return;
+		}
 		// keep the value where it still fits
 		if (o.arity === 'list' && was.arity !== 'list') cond.value = cond.value === undefined || cond.value === '' ? [] : [cond.value as string];
 		else if (o.arity !== 'list' && was.arity === 'list') cond.value = Array.isArray(cond.value) ? cond.value[0] : cond.value;

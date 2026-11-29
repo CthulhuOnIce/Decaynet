@@ -4,7 +4,7 @@
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
 	import ChoicePicker from './ChoicePicker.svelte';
 	import { builder } from './context';
-	import type { Cond, Op, QField } from '$lib/query';
+	import { isLengthOp, measureOf, type Cond, type Op, type QField } from '$lib/query';
 
 	let { cond = $bindable(), field, op }: { cond: Cond; field: QField; op: Op } = $props();
 	const cx = builder();
@@ -15,7 +15,8 @@
 	});
 	const list = $derived(Array.isArray(cond.value) ? (cond.value as string[]) : cond.value !== undefined && cond.value !== '' ? [String(cond.value)] : []);
 	const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
-	const placeholder = $derived(field.type === 'date' ? (op.id === 'last' ? 'days' : '1925, 1920s, c. 1950') : field.type === 'number' ? '0' : 'value');
+	const lengthOp = $derived(isLengthOp(op.id));
+	const placeholder = $derived(lengthOp ? '60' : field.type === 'date' ? (op.id === 'last' ? 'days' : '1925, 1920s, c. 1950') : field.type === 'number' ? '0' : 'value');
 
 	function addPage(p: { id: string; name: string; slug?: string } | null) {
 		if (!p?.slug) return;
@@ -62,17 +63,17 @@
 {:else}
 	<input
 		class="val"
-		class:short={field.type !== 'text'}
-		type={field.type === 'number' || op.id === 'last' ? 'number' : 'text'}
+		class:short={field.type !== 'text' || lengthOp}
+		type={field.type === 'number' || op.id === 'last' || lengthOp ? 'number' : 'text'}
 		aria-label={field.label}
 		{placeholder}
 		value={cond.value ?? ''}
 		oninput={(e) => {
 			const v = (e.currentTarget as HTMLInputElement).value;
-			cond.value = field.type === 'number' || op.id === 'last' ? num(v) : v;
+			cond.value = field.type === 'number' || op.id === 'last' || lengthOp ? num(v) : v;
 		}}
 	/>
-	{#if op.id === 'last'}<span class="muted small">days</span>{/if}
+	{#if op.id === 'last'}<span class="muted small">days</span>{:else if lengthOp}<span class="muted small">{measureOf(field)}</span>{/if}
 {/if}
 
 <style>

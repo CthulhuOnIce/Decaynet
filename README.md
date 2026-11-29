@@ -511,7 +511,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 | **Only** | Exactly these years | What overlaps is trimmed, or split around them. |
 | **Correction** | A typo or wrong entry | The record in force then is fixed in place: no new history, no source needed. |
 
-**2. Pick the pages: queries.** Filter on any field with AND, OR and NOT, as in ServiceNow's condition builder. Each row is **field ▾ · when · operator ▾ · value**, and the operators follow the field: *is one of*, *contains*, *matches*, *matches pattern*, *=* / *<* / *between*, *before* / *after* / *in the last N days*, *has any / all / none of*, *how many*. Anything with a history (names, condition, addresses, tags, facts, links) has a **When**: blank is the year you're working in, or type a year, a range (1945-1960) or *any time*.
+**2. Pick the pages: queries.** Filter on any field with AND, OR and NOT, as in ServiceNow's condition builder. Each row is **field ▾ · when · operator ▾ · value**, and the operators follow the field: *is one of*, *contains*, *matches*, *matches pattern*, *=* / *<* / *between* (on text, by length: *Article text less than 60* words finds short articles), *before* / *after* / *in the last N days*, *has any / all / none of*, *how many*. Anything with a history (names, condition, addresses, tags, facts, links) has a **When**: blank is the year you're working in, or type a year, a range (1945-1960) or *any time*.
 - **Building it:** *Filter on…* adds a row for any field and *Missing…* one for anything a page can lack. On a row, **AND** adds a condition that must also hold and **OR** an alternative; **NOT** flips a row or a group; *+ Group ( )* adds brackets; *New criteria (OR)* starts a second set of conditions. **Run** applies it.
 - **Links look into the linked pages:** *Tenants › any of them where name contains Kresge*, or *Parts: at least 3 where condition is vacant*.
 - **As text:** the same query is in the link (`?where=kind is building AND condition (1950) is vacant`). *Copy query* copies it, and you can type or paste one under *Show as text*. **[docs/query.md](docs/query.md)** is the language reference.
@@ -796,7 +796,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

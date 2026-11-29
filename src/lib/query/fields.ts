@@ -31,6 +31,8 @@ export interface QField {
 	relative?: boolean;
 	unit?: string | null;
 	hint?: string;
+	/** text fields: what < and > measure (words for long text, else characters) */
+	measure?: 'words' | 'characters';
 }
 
 export interface Op {
@@ -57,7 +59,13 @@ export const OPS: Record<FieldType, Op[]> = {
 		{ id: 'in', text: 'is one of', arity: 'list' },
 		{ id: 'not_in', text: 'is not one of', arity: 'list' },
 		{ id: 'empty', text: 'is empty', arity: 'none' },
-		{ id: 'not_empty', text: 'is not empty', arity: 'none' }
+		{ id: 'not_empty', text: 'is not empty', arity: 'none' },
+		// by length: words for long text (article, summary), characters for the rest
+		{ id: 'len_lt', text: '<', arity: 'one', label: 'less than' },
+		{ id: 'len_le', text: '<=', arity: 'one', label: 'at most' },
+		{ id: 'len_gt', text: '>', arity: 'one', label: 'more than' },
+		{ id: 'len_ge', text: '>=', arity: 'one', label: 'at least' },
+		{ id: 'len_eq', text: '=', arity: 'one', label: 'exactly' }
 	],
 	number: [
 		{ id: 'eq', text: '=', arity: 'one', label: 'is' },
@@ -117,8 +125,14 @@ export const COUNT_CMPS = [
 	{ id: 'lt', text: '<', label: 'fewer than' }
 ] as const;
 
+/** Text comparisons by length: what they count. */
+export const measureOf = (f: QField) => f.measure ?? 'characters';
+export const isLengthOp = (id: string) => id.startsWith('len_');
+
 export function opsFor(f: QField): Op[] {
-	const ops = [...OPS[f.type]];
+	let ops = [...OPS[f.type]];
+	// the length comparisons say what they count: "less than … words"
+	if (f.type === 'text') ops = ops.map((o) => (isLengthOp(o.id) ? { ...o, label: `${o.label} … ${measureOf(f)}` } : o));
 	if (f.type === 'date' && !f.relative) return ops.filter((o) => o.id !== 'last');
 	if (f.walk) ops.push(WHERE_OP);
 	if (f.id === 'shape') return ops.filter((o) => o.id === 'empty' || o.id === 'not_empty');
@@ -149,8 +163,8 @@ const BASE: QField[] = [
 	{ id: 'start', name: 'start', label: 'Start date', group: 'Page', type: 'date', hint: 'built, founded, born' },
 	{ id: 'end', name: 'end', label: 'End date', group: 'Page', type: 'date', hint: 'demolished, closed, died' },
 	{ id: 'confidence', name: 'confidence', label: 'Lifespan confidence', group: 'Page', type: 'choice', choices: 'confidences' },
-	{ id: 'summary', name: 'summary', label: 'Summary', group: 'Page', type: 'text' },
-	{ id: 'article', name: 'article', label: 'Article text', group: 'Page', type: 'text' },
+	{ id: 'summary', name: 'summary', label: 'Summary', group: 'Page', type: 'text', measure: 'words' },
+	{ id: 'article', name: 'article', label: 'Article text', group: 'Page', type: 'text', measure: 'words', hint: '< and > count its words' },
 	{ id: 'article_status', name: 'article_status', label: 'Article status', group: 'Page', type: 'choice', choices: 'article_statuses' },
 	{ id: 'article_words', name: 'article_words', label: 'Article length (words)', group: 'Page', type: 'number' },
 	{ id: 'banners', name: 'banners', label: 'Banners', group: 'Page', type: 'multi', choices: 'banners' },

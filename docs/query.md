@@ -82,12 +82,33 @@ or their label (`"Under construction"`); pages are named by slug.
 
 | Field kind | Operators |
 |---|---|
-| text | `is`, `is not`, `contains`, `does not contain`, `starts with`, `ends with`, `matches` (close spellings), `matches pattern` (a regular expression, any case), `is one of`, `is not one of`, `is empty`, `is not empty` |
+| text | `is`, `is not`, `contains`, `does not contain`, `starts with`, `ends with`, `matches` (close spellings), `matches pattern` (a regular expression, any case), `is one of`, `is not one of`, `is empty`, `is not empty`; and by **length**: `<`, `<=`, `>`, `>=`, `=` a number (below) |
 | number | `=`, `!=`, `<`, `<=`, `>`, `>=`, `between 3 and 7`, `is empty`, `is not empty` |
 | date | `in 1925` (or `1920s`, `May 1925`, `c. 1950`), `not in`, `before`, `after`, `between 1920 and 1930`, `in the last 30 days` (created / updated), `is empty`, `is not empty` |
 | one of a list | `is`, `is not`, `is one of`, `is not one of`, `is empty`, `is not empty` |
 | several (tags, banners, links, sources) | `has a, b` (any of them), `has all of`, `has none of`, `is empty`, `is not empty`, `count >= 3` (`>`, `=`, `<=`, `<`) |
 | links also | `where ( … )`, `count >= 3 where ( … )`, and `field.other contains …` for one condition |
+
+**Comparing text by length.** `<`, `<=`, `>`, `>=` and `=` with a number compare how long the text is.
+The article and the summary count **words**; everything else (names, addresses, creator…) counts
+**characters**. No text at all is length 0:
+- `article < 60`: articles under 60 words, and pages with no article yet
+- `summary >= 5`: summaries of five words or more
+- `title > 40`: long titles (in characters)
+- `name (any time) < 4`: a name, at some point, of under four characters
+
+`title = 10` is a length; `title = Hotel` is the same as `title is Hotel`.
+
+**Comparisons in words.** Anywhere a comparison fits, these phrasings work as well as the symbols:
+- `is less than`, `less than`, `fewer than`, `shorter than`, `under` mean `<`
+- `is at most`, `no more than` mean `<=`
+- `is more than`, `greater than`, `longer than`, `over` mean `>`
+- `is at least`, `no less than` mean `>=`
+- `exactly` means `=`
+
+So `article is less than 60` and `floors is at least 3` both work. On dates they mean before and after
+(`start < 1920`). On tags, banners and links they count (`tags < 2`, `tenants more than 1 where (kind is
+organization)`).
 
 **Not** includes nothing: `condition is not vacant` and `NOT condition is vacant` both include pages
 with no condition recorded then. To leave those out, add `condition is not empty`.

@@ -71,6 +71,26 @@ t('links: has, count, where, dot-walk', () => {
 });
 t('bool, users, sources', () => round('private is yes AND edited_by is me AND sources has "Polk 1925"', 'private is yes AND edited_by is me AND sources has s1'));
 t('pattern', () => round('title matches pattern "^Hotel"'));
+t('text by length, and comparisons written as words', () => {
+	round('article is less than 60', 'article < 60');
+	round('article < 60 words', 'article < 60');
+	round('summary >= 5');
+	round('title = 10');
+	round('title = Hotel', 'title is Hotel');
+	round('name (any time) is more than 20 characters', 'name (any time) > 20');
+	round('floors is at least 3', 'floors >= 3');
+	round('floors under 3', 'floors < 3');
+	round('tags (any time) < 2', 'tags (any time) count < 2');
+	round('tenants more than 1 where (kind is organization)', 'tenants count > 1 where (kind is organization)');
+	round('start < 1920', 'start before 1920');
+	round('end > 1970', 'end after 1970');
+	const q = parseQuery('article is less than 60', cx);
+	assert.equal((q.items[0] as { op: string }).op, 'len_lt');
+	assert.equal(describe(q, fields, choices), 'Article text less than 60 words');
+	assert.equal(describe(parseQuery('title > 30', cx), fields, choices), 'Title more than 30 characters');
+	assert.throws(() => parseQuery('article < lots', cx), /how many words/);
+	assert.throws(() => parseQuery('kind < 3', cx), QueryError);
+});
 t('errors say where', () => {
 	assert.throws(() => parseQuery('kind is castle', cx), (e) => e instanceof QueryError && /no “castle”/.test(e.message));
 	assert.throws(() => parseQuery('colour is red', cx), (e) => e instanceof QueryError && e.at === 0);
