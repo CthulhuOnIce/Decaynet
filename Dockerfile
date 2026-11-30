@@ -13,7 +13,10 @@ ARG NODE_IMAGE=node:22-alpine
 ARG PG_IMAGE=postgres:17-alpine
 
 # ---------------------------------------------------------------- dependencies
-FROM ${NODE_IMAGE} AS deps
+# The build runs on the build machine's own platform (--platform=$BUILDPLATFORM): its output is
+# plain JavaScript, the same for every platform, and building under emulation (arm64 on an amd64
+# runner) is slow and can crash Node outright (exit code 132, an illegal instruction).
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 # --ignore-scripts: skips the Supabase CLI binary download (not needed in the image).
@@ -25,7 +28,16 @@ RUN --mount=type=secret,id=ca,required=false \
 # ---------------------------------------------------------------- build
 FROM deps AS build
 COPY . .
-RUN npx svelte-kit sync && npm run build && npm prune --omit=dev --ignore-scripts
+RUN npx svelte-kit sync && npm run build
+
+# ---------------------------------------------------------------- runtime dependencies
+# Installed for the image's own platform: only the packages the app needs to run.
+FROM ${NODE_IMAGE} AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json .npmrc ./
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
+    npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # ---------------------------------------------------------------- migrations
 # Applies supabase/migrations/*.sql to a Supabase Postgres (and optionally the
@@ -51,7 +63,7 @@ ENV NODE_ENV=production \
     BODY_SIZE_LIMIT=25M
 WORKDIR /app
 COPY --from=build --chown=node:node /app/build ./build
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json LICENSE ./
 # `docker run --rm <image> generate-secrets` prints fresh stack secrets (.env lines)
 COPY docker/generate-secrets.mjs /usr/local/lib/decaynet/generate-secrets.mjs
