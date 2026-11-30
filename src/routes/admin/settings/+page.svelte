@@ -208,6 +208,40 @@
 		</div>
 	</section>
 
+	<section class="card">
+		<h2>Analytics</h2>
+		<p class="hint">
+			Count visits with Matomo, Google Analytics, or both. Only what the public can read is sent: never editing or admin pages, never
+			private pages. Leave a field empty to turn that one off.
+		</p>
+		<div class="fields">
+			<div style="grid-column: span 2">
+				<label for="mu">Matomo address</label>
+				<input id="mu" name="analytics_matomo_url" value={s.analytics_matomo_url ?? ''} placeholder="https://analytics.example.org/" />
+			</div>
+			<div>
+				<label for="ms">Matomo site id</label>
+				<input id="ms" name="analytics_matomo_site_id" inputmode="numeric" value={s.analytics_matomo_site_id ?? ''} placeholder="1" />
+			</div>
+		</div>
+		<label class="check"
+			><input type="checkbox" name="analytics_matomo_cookieless" checked={s.analytics_matomo_cookieless ?? true} /> Matomo without cookies (counts visits, not returning visitors;
+			usually needs no consent banner)</label
+		>
+		<div class="field">
+			<label for="ga">Google Analytics measurement id</label>
+			<input id="ga" name="analytics_ga_id" value={s.analytics_ga_id ?? ''} placeholder="G-XXXXXXXXXX" style="max-width: 16em" />
+			<p class="hint">GA4: <em>Admin › Data streams › your web stream</em>. Google Analytics sets cookies; in the EU and UK that needs visitors' consent.</p>
+		</div>
+		<label class="check"><input type="checkbox" name="analytics_skip_signed_in" checked={s.analytics_skip_signed_in ?? true} /> Don't count people who are signed in (editors, admins)</label>
+		<label class="check"><input type="checkbox" name="analytics_respect_dnt" checked={s.analytics_respect_dnt ?? true} /> Don't count browsers that ask not to be tracked (Do Not Track, Global Privacy Control)</label>
+		<label class="check"
+			><input type="checkbox" name="analytics_ask_consent" checked={s.analytics_ask_consent ?? false} /> Ask visitors first: nothing loads until they say yes (a small banner;
+			<em>Analytics choices</em> in the footer lets them change their mind)</label
+		>
+		<p class="hint">Page views are sent as people move around the site (it doesn't reload), and searches as site searches with their words.</p>
+	</section>
+
 	<div><button class="primary">Save settings</button></div>
 </form>
 

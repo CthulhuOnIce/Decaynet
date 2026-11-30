@@ -3,8 +3,11 @@
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { can, canAdmin } from '$lib/perms';
+	import Analytics from '$lib/components/Analytics.svelte';
 
 	let { data, children } = $props();
+	let analytics = $state<ReturnType<typeof Analytics> | null>(null);
+	const analyticsOn = $derived(!!((data.settings.analytics_matomo_url && data.settings.analytics_matomo_site_id) || data.settings.analytics_ga_id));
 
 	const nav = [
 		{ href: '/', label: 'Map' },
@@ -48,6 +51,8 @@
 	const isActive = (href: string) =>
 		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
 </script>
+
+<Analytics bind:this={analytics} settings={data.settings} signedIn={!!data.user} />
 
 <svelte:head>
 	<title>{data.settings.site_name}: {data.settings.tagline}</title>
@@ -179,6 +184,7 @@
 		<span>{data.settings.site_name}</span>
 		<a href="/about">About</a>
 		{#if data.settings.tips_enabled}<a href="/tip">Send a tip</a>{/if}
+		{#if analyticsOn && data.settings.analytics_ask_consent}<button type="button" class="linkish footer-link" onclick={() => analytics?.reopen()}>Analytics choices</button>{/if}
 		<span class="spacer"></span>
 		<span>Free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="license noopener" target="_blank">GNU AGPL v3</a></span>
 		<a href={data.settings.source_code_url} rel="noopener" target="_blank">Source code</a>
@@ -467,5 +473,14 @@
 		.tools-menu {
 			display: none;
 		}
+	}
+	.footer-link {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: inherit;
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 </style>

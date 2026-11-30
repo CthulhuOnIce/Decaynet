@@ -418,6 +418,14 @@ export interface SiteSettings {
 	unstated_color?: string | null;
 	/** how page timelines are drawn (migration 0034) */
 	timeline_style?: 'table' | 'bubbles';
+	/** visitor analytics (migration 0068): Matomo's address (https://…/) and site id, GA4's measurement id */
+	analytics_matomo_url?: string | null;
+	analytics_matomo_site_id?: string | null;
+	analytics_matomo_cookieless?: boolean;
+	analytics_ga_id?: string | null;
+	analytics_skip_signed_in?: boolean;
+	analytics_respect_dnt?: boolean;
+	analytics_ask_consent?: boolean;
 	updated_at: string;
 }
 

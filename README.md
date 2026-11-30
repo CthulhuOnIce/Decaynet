@@ -626,6 +626,7 @@ Tips are written only by the app server, after the captcha, rate-limit and honey
 | Map | Default centre, zoom and year; earliest slider year; basemap tiles, attribution and fade behaviour |
 | Accounts | Allow sign-ups; role given to new accounts |
 | Tips | On/off, intro text, images (count and size), **IP mode**, **captcha**, rate limit |
+| Analytics | **Matomo** (its address and site id, cookieless by default) and / or **Google Analytics** (a GA4 measurement id); whether signed-in people are counted, Do Not Track, and an optional consent banner |
 | Secrets | Captcha secret key, IP-hash salt. Stored where only the server can read them, and never shown again |
 
 **Tip privacy options:**
@@ -636,6 +637,12 @@ Tips are written only by the app server, after the captcha, rate-limit and honey
 **Captcha setup:**
 - **Cloudflare Turnstile:** create a widget, paste the *site key* in settings, paste the *secret key* under Secrets, then choose *Turnstile*.
 - **hCaptcha:** the same steps with an hCaptcha site key and secret.
+
+**Analytics:**
+- **Turning it on:** fill in Matomo's address and site id, a Google Analytics measurement id (`G-…`), or both. Nothing loads until one is set.
+- **What's sent:** only what the public can read. Pages for editing or running the site (facts, edit, history, workbench, import, admin, sign-in) and private pages are never sent. Page views are counted as people move around the site, and searches as site searches with their words.
+- **Who isn't counted:** by default, people who are signed in, and browsers that ask not to be tracked (Do Not Track, Global Privacy Control).
+- **Matomo** runs without cookies by default. **Google Analytics** sets cookies, which in the EU and UK needs consent. For that, tick *Ask visitors first*: nothing loads until a visitor says yes in a small banner, and *Analytics choices* in the footer lets them change their mind.
 
 **Roles & permissions** (*Admin → Roles & permissions*):
 
@@ -750,7 +757,7 @@ Files go from the browser straight to Supabase Storage (the app server never han
 
 ## Configuration reference
 
-Almost everything is configured in the app: **Admin → Site settings** (identity, region, map, units, address format, language, sign-ups, tips, captcha) and **Admin → Vocabulary**. Environment variables cover only infrastructure:
+Almost everything is configured in the app: **Admin → Site settings** (identity, region, map, units, address format, language, sign-ups, tips, captcha, analytics) and **Admin → Vocabulary**. Environment variables cover only infrastructure:
 
 **All-in-one stack (`docker-compose.yml`)**
 
@@ -805,7 +812,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

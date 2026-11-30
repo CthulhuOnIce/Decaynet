@@ -31,6 +31,29 @@ function parseBounds(v: string | null): number[] | null {
 	return b;
 }
 
+/** Matomo's address and site id, GA4's measurement id, and when they're used. */
+function analyticsFrom(fd: FormData) {
+	let url = str(fd, 'analytics_matomo_url');
+	if (url) {
+		url = url.replace(/(matomo|piwik)\.(php|js)$/i, '').replace(/\/?$/, '/');
+		if (!/^https:\/\/[^\s/]+(\/[^\s]*)?\/$/.test(url)) throw new Error('Matomo’s address is where it’s installed, starting https:// (e.g. https://analytics.example.org/).');
+	}
+	const site = str(fd, 'analytics_matomo_site_id');
+	if (site && !/^\d{1,9}$/.test(site)) throw new Error('Matomo’s site id is a number (Matomo › Websites).');
+	if (!!url !== !!site) throw new Error('Matomo needs both its address and the site id.');
+	const ga = str(fd, 'analytics_ga_id')?.toUpperCase() ?? null;
+	if (ga && !/^G-[A-Z0-9]{4,16}$/.test(ga)) throw new Error('A Google Analytics measurement id looks like G-XXXXXXXXXX (Admin › Data streams).');
+	return {
+		analytics_matomo_url: url,
+		analytics_matomo_site_id: site,
+		analytics_matomo_cookieless: bool(fd, 'analytics_matomo_cookieless'),
+		analytics_ga_id: ga,
+		analytics_skip_signed_in: bool(fd, 'analytics_skip_signed_in'),
+		analytics_respect_dnt: bool(fd, 'analytics_respect_dnt'),
+		analytics_ask_consent: bool(fd, 'analytics_ask_consent')
+	};
+}
+
 export const actions: Actions = {
 	save: async ({ request, locals }) => {
 		await requirePermission(locals, 'manage_settings');
@@ -72,7 +95,8 @@ export const actions: Actions = {
 				tips_ip_mode: str(fd, 'tips_ip_mode') ?? 'hash',
 				tips_captcha_provider: str(fd, 'tips_captcha_provider') ?? 'none',
 				tips_captcha_site_key: str(fd, 'tips_captcha_site_key'),
-				tips_rate_limit_per_hour: num(fd, 'tips_rate_limit_per_hour')
+				tips_rate_limit_per_hour: num(fd, 'tips_rate_limit_per_hour'),
+				...analyticsFrom(fd)
 			};
 			if (update.tips_captcha_provider !== 'none' && !update.tips_captcha_site_key)
 				throw new Error('A captcha provider needs a site key (and a secret below).');
