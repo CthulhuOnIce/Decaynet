@@ -4,7 +4,7 @@
  * and so does the facts CSV. See docs/bundles.md.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BUNDLE_VERSION, fuzzyOut, normalizeBundle, type Bundle, type BundleOptions, type BundlePage, type BundleSource } from '$lib/bundle';
+import { BUNDLE_VERSION, fuzzyOut, normalizeBundle, type Bundle, type BundleOptions, type BundlePage, type BundleSource, type CanonicalPage } from '$lib/bundle';
 import { toCsv } from '$lib/csv';
 import { parseDelimited } from '$lib/tableImport';
 import { FormError, dbMessage } from './forms';
@@ -354,6 +354,10 @@ export function factsCsvToBundle(text: string): Bundle {
 // ------------------------------------------------------------------ import
 export interface ImportReport {
 	batch_id: string | null;
+	/** a big bundle goes in in parts, one import batch each: undo takes back all of them */
+	batch_ids?: string[];
+	/** how many parts it went in as (1 for most) */
+	parts?: number;
 	preview: boolean;
 	problems: string[];
 	pages: {
@@ -402,9 +406,159 @@ export async function runImport(sb: SupabaseClient, input: unknown, opts: Bundle
 		});
 		if (!bundle.pages.length) throw new FormError('Every page is left out: nothing to import.');
 	}
-	const { data, error } = await sb.rpc('import_pages', { p_bundle: bundle, p_opts: opts, p_preview: preview });
-	if (error) throw new FormError(dbMessage(error));
-	return { ...(data as Omit<ImportReport, 'problems'>), problems };
+	const parts = splitBundle(bundle.pages);
+	if (parts.length === 1) {
+		const { data, error } = await sb.rpc('import_pages', { p_bundle: bundle, p_opts: opts, p_preview: preview });
+		if (error) throw new FormError(dbMessage(error));
+		const r = data as Omit<ImportReport, 'problems'>;
+		return { ...r, batch_ids: r.batch_id ? [r.batch_id] : [], parts: 1, problems };
+	}
+	return runInParts(sb, bundle, parts, opts, preview, problems);
+}
+
+// ------------------------------------------------------------------ big bundles, in parts
+// One call to import_pages has to finish inside the database's statement timeout (8 s for signed-in
+// requests on Supabase), so a big bundle goes in as several, each its own import batch.
+
+const PART_PAGES = 100;
+const PART_ITEMS = 2000;
+const LIST_KEYS = ['names', 'conditions', 'facts', 'addresses', 'links', 'shapes', 'tags', 'external_ids', 'banners', 'aka'];
+const weight = (p: CanonicalPage) => 1 + LIST_KEYS.reduce((n, k) => n + ((p[k] as unknown[] | undefined)?.length ?? 0), 0);
+
+/** Pages in order, in parts of at most PART_PAGES pages and about PART_ITEMS facts. */
+function splitBundle(pages: CanonicalPage[]): CanonicalPage[][] {
+	const parts: CanonicalPage[][] = [[]];
+	let items = 0;
+	for (const p of pages) {
+		const w = weight(p);
+		const cur = parts[parts.length - 1];
+		if (cur.length && (cur.length >= PART_PAGES || items + w > PART_ITEMS)) {
+			parts.push([p]);
+			items = w;
+		} else {
+			cur.push(p);
+			items += w;
+		}
+	}
+	return parts;
+}
+
+type Link = { target?: string; target_key?: string; [k: string]: unknown };
+type PageResult = ImportReport['pages'][number];
+
+function addCounts(into: Record<string, Record<string, number>>, more: Record<string, Record<string, number>>) {
+	for (const [sec, v] of Object.entries(more ?? {})) {
+		into[sec] ??= {};
+		for (const [what, n] of Object.entries(v)) into[sec][what] = (into[sec][what] ?? 0) + n;
+	}
+}
+
+async function runInParts(
+	sb: SupabaseClient,
+	bundle: { sources: unknown[]; pages: CanonicalPage[] },
+	parts: CanonicalPage[][],
+	opts: BundleOptions,
+	preview: boolean,
+	problems: string[]
+): Promise<ImportReport> {
+	const partOf = new Map<string, number>();
+	parts.forEach((ps, i) => ps.forEach((p) => partOf.set(p.key, i)));
+	// links to a page in another part wait for a last pass, when both pages exist (a link to a page
+	// not imported yet would otherwise make a stand-in page for it)
+	const deferred: { from: string; link: Link }[] = [];
+	const results = new Map<string, PageResult>();
+	const batchIds: string[] = [];
+	const newSources = new Map<string, ImportReport['new_sources'][number]>();
+	let linkedNewPages = 0;
+	const label = opts.label ?? '';
+	// pages earlier parts made: not "a page with a very similar name" to the pages after them
+	const made: string[] = [];
+	const call = async (pages: CanonicalPage[], n: string) => {
+		const { data, error } = await sb.rpc('import_pages', {
+			p_bundle: { sources: bundle.sources, pages },
+			p_opts: { ...opts, label: `${label ? `${label} ` : ''}(part ${n})`.trim(), not_similar: made },
+			p_preview: preview
+		});
+		if (error) {
+			const done = batchIds.length ? ` Parts already imported: ${batchIds.length}; undo them from the list of imports if you need to.` : '';
+			throw new FormError(`Part ${n}: ${dbMessage(error)}.${preview ? '' : done}`);
+		}
+		const r = data as Omit<ImportReport, 'problems'>;
+		if (r.batch_id) batchIds.push(r.batch_id);
+		linkedNewPages += Number(r.totals?.linked_new_pages ?? 0);
+		for (const s of r.new_sources ?? []) if (!newSources.has(s.title)) newSources.set(s.title, s);
+		return r;
+	};
+	const total = parts.length + 1;
+	for (const [i, ps] of parts.entries()) {
+		const pages = ps.map((p) => {
+			const links = (p.links as Link[] | undefined) ?? [];
+			const here = links.filter((l) => !l.target_key || partOf.get(l.target_key) === i);
+			for (const l of links) if (!here.includes(l)) deferred.push({ from: p.key, link: l });
+			return here.length === links.length ? p : { ...p, links: here };
+		});
+		const r = await call(pages, `${i + 1} of ${total}`);
+		for (const pr of r.pages) {
+			results.set(pr.key, pr);
+			if (pr.action === 'created' && pr.entity_id && !preview) made.push(pr.entity_id);
+		}
+	}
+	// the links between parts, now that every page is in
+	if (deferred.length) {
+		const idOf = (key: string) => results.get(key)?.entity_id;
+		const bySource = new Map<string, Link[]>();
+		let unplaced = 0;
+		for (const d of deferred) {
+			const from = idOf(d.from);
+			const to = d.link.target_key ? idOf(d.link.target_key) : undefined;
+			if (preview || !from || !to) {
+				// a preview can't link pages it hasn't made: it counts what would be linked
+				if (preview && results.get(d.from) && results.get(d.link.target_key ?? '')) {
+					results.get(d.from)!.counts ??= {};
+					addCounts(results.get(d.from)!.counts, { links: { added: 1 } });
+				} else unplaced++;
+				continue;
+			}
+			const { target_key: _k, ...link } = d.link;
+			bySource.set(from, [...(bySource.get(from) ?? []), { ...link, target: to }]);
+		}
+		if (unplaced) problems.push(`${unplaced} link${unplaced === 1 ? '' : 's'} between pages that weren't imported (left out, or still to be placed) were left out.`);
+		if (preview && deferred.length) problems.push(`${deferred.length} link${deferred.length === 1 ? '' : 's'} between parts of this bundle are counted, not checked: they're made once the pages are in.`);
+		if (bySource.size) {
+			const keyOf = new Map([...results.values()].filter((r) => r.entity_id).map((r) => [r.entity_id!, r.key]));
+			const linkPages = [...bySource.entries()].map(([id, links], j) => ({ key: `links${j}`, id, links })) as unknown as CanonicalPage[];
+			for (const ps of splitBundle(linkPages)) {
+				const r = await call(ps, `${total} of ${total}, links between parts`);
+				for (const pr of r.pages) {
+					const own = results.get(keyOf.get(pr.entity_id ?? '') ?? '');
+					if (own) {
+						addCounts((own.counts ??= {}), pr.counts);
+						own.warnings = [...(own.warnings ?? []), ...(pr.warnings ?? [])];
+					}
+				}
+			}
+		}
+	}
+	const pages = bundle.pages.map((p) => results.get(p.key)).filter((x): x is PageResult => !!x);
+	const totals: Record<string, number> = { created: 0, matched: 0, similar: 0, ambiguous: 0, not_found: 0, errors: 0, facts_added: 0, facts_already: 0, linked_new_pages: linkedNewPages };
+	for (const pr of pages) {
+		const k = pr.action === 'error' ? 'errors' : pr.action;
+		totals[k] = (totals[k] ?? 0) + 1;
+		for (const v of Object.values(pr.counts ?? {})) {
+			totals.facts_added = (totals.facts_added ?? 0) + (v.added ?? 0);
+			totals.facts_already = (totals.facts_already ?? 0) + (v.already ?? 0);
+		}
+	}
+	return {
+		batch_id: batchIds[0] ?? null,
+		batch_ids: batchIds,
+		parts: batchIds.length || parts.length,
+		preview,
+		pages,
+		new_sources: [...newSources.values()],
+		totals,
+		problems
+	};
 }
 
 /** Choices as sent (JSON), checked. */

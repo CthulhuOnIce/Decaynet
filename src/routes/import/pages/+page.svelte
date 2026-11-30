@@ -223,6 +223,18 @@
 	{#if report}
 		<section class="card" aria-labelledby="report-h">
 			<h2 id="report-h">{report.preview ? 'Preview: nothing has changed yet' : 'Imported'}</h2>
+			{#if (report.parts ?? 1) > 1}
+				<p class="hint">
+					A big bundle: {report.preview ? 'it will go' : 'it went'} in as {report.parts} parts (each one quick enough for the database), with the links
+					between them made last.
+				</p>
+				{#if !report.preview && (report.batch_ids?.length ?? 0) > 1 && can('moderate')}
+					<form method="post" action="?/undo" use:enhance={({ cancel }) => { if (!confirm('Undo the whole import, every part of it?')) cancel(); }}>
+						{#each report.batch_ids ?? [] as id (id)}<input type="hidden" name="batch" value={id} />{/each}
+						<button class="ghost">Undo the whole import</button>
+					</form>
+				{/if}
+			{/if}
 			<p>
 				<strong>{report.totals.created}</strong> new page{report.totals.created === 1 ? '' : 's'}{report.totals.linked_new_pages ? ` (and ${report.totals.linked_new_pages} made to link to)` : ''},
 				<strong>{report.totals.matched}</strong> existing page{report.totals.matched === 1 ? '' : 's'} added to;

@@ -49,8 +49,14 @@ export const actions: Actions = {
 	apply: ({ request, locals }) => request.formData().then((fd) => run(locals, fd, false)),
 	undo: async ({ request, locals }) => {
 		await requirePermission(locals, 'moderate');
-		const { data, error } = await locals.supabase.rpc('undo_import', { p_batch: str(await request.formData(), 'batch') });
-		if (error) return fail(400, { error: dbMessage(error) });
-		return { undone: data as number };
+		// one import, or every part of a big one (newest first: the links between parts go before their pages)
+		const ids = (await request.formData()).getAll('batch').map(String).filter(Boolean).reverse();
+		let undone = 0;
+		for (const id of ids) {
+			const { data, error } = await locals.supabase.rpc('undo_import', { p_batch: id });
+			if (error && !/already undone/i.test(error.message)) return fail(400, { error: dbMessage(error) + (undone ? ` (${undone} pages already taken back)` : '') });
+			undone += (data as number) ?? 0;
+		}
+		return { undone };
 	}
 };

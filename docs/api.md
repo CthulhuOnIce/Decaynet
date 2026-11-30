@@ -99,6 +99,8 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
   kind), `{"use": "<slug>"}` (that existing page) or `{"skip": true}`;
 - the facts CSV (`text/csv`).
 
+**Big bundles:** more than 100 pages go in as parts of 100, each its own import batch. The response's `batch_ids` lists every part (`batch_id` is the first), and `parts` says how many there were.
+
 **Options** (in `options`, or as query parameters):
 
 | | Default | |

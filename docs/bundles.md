@@ -226,8 +226,14 @@ CSV (`content-type: text/csv`). Options (also as query parameters):
 | `default_kind` | none | for new pages that don't say |
 | `label` | none | shown in the list of imports |
 
-At most 1,000 pages a request: split bigger ones up (a page in a later request is matched to the one
-an earlier request made).
+**Big bundles go in in parts.** The database gives each request a few seconds, so a bundle of more
+than 100 pages is imported as parts of up to 100 pages (or about 2,000 facts):
+- **Each part** is its own import batch, labelled *(part 2 of 7)*.
+- **Links between pages in different parts** are made last, once both pages exist.
+- **Pages with similar names in the same bundle** are never held back as possible duplicates of each other.
+- **The report** covers the whole bundle, and the import page's *Undo the whole import* takes back every part. `POST /api/import` returns them all as `batch_ids`.
+- **If a part fails,** the parts before it stay in, and the error says how many.
+- **Past a few thousand pages,** send several requests: a page in a later request is matched to the one an earlier request made.
 
 ## For research agents
 

@@ -298,6 +298,8 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 	// ---- pages
 	const pages: CanonicalPage[] = [];
 	const byKey = new Map<string, CanonicalPage>();
+	/** the first page of each (normalised) name, whatever its kind: a direct lookup, not a scan of every page */
+	const byName = new Map<string, CanonicalPage>();
 	const keysOf = (p: Record<string, unknown>): string[] => {
 		const ks: string[] = [];
 		if (str(p.id)) ks.push(`id:${str(p.id)}`);
@@ -433,22 +435,21 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 		// A page written without a kind is the same as one of that name with any kind.
 		const ks = keysOf({ ...p, name, kind, external_ids: ext });
 		const nameKey = name ? `n:${normName(name)}|` : null;
-		const sameName = nameKey ? (kind ? byKey.get(nameKey) : [...byKey.entries()].find(([k]) => k.startsWith(nameKey))?.[1]) : undefined;
+		const norm = name ? normName(name) : null;
+		const sameName = nameKey ? (kind ? byKey.get(nameKey) : byName.get(norm!)) : undefined;
 		const same = ks.map((k) => byKey.get(k)).find(Boolean) ?? sameName;
-		if (same) {
-			mergeInto(same, page);
-			for (const k of ks) byKey.set(k, same);
-		} else {
-			pages.push(page);
-			for (const k of ks) byKey.set(k, page);
-		}
+		const into = same ?? page;
+		if (same) mergeInto(same, page);
+		else pages.push(page);
+		for (const k of ks) byKey.set(k, into);
+		if (norm && !byName.has(norm)) byName.set(norm, into);
 	}
 
 	// links to pages in the bundle point at them by key
 	const lookup = (ref: string) =>
 		byKey.get(`slug:${ref.toLowerCase()}`) ??
 		byKey.get(`id:${ref}`) ??
-		[...byKey.entries()].find(([k]) => k.startsWith(`n:${normName(ref)}|`))?.[1];
+		byName.get(normName(ref));
 	for (const page of pages)
 		for (const l of page.links as { target?: string; target_key?: string }[]) {
 			const hit = l.target ? lookup(l.target) : undefined;
