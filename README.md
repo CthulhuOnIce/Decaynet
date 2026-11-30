@@ -256,7 +256,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
     - *Wait for the map to draw each year* (on by default): a year's pause starts once the map has drawn it, so on a slow connection no year flashes past undrawn.
   - The options are kept in your browser, and *Reset* puts them back.
 - **Click anything** to see it *as of that year*: its name then, its condition, address, tenants, connections and photos. Links in the panel jump to other pages at the same year.
-- **Colours** show condition: green for active, amber for declining or vacant, rust for abandoned, dark red for ruin. *Ghosts* (dashed outlines) are places already gone by the chosen year.
+- **Colours** show condition: green for active, amber for declining or vacant, rust for abandoned, dark red for ruin. Water, streets and roads (highways, rail lines) that are simply in use keep their own colour; only a change, such as a vacated street, shows its condition colour. *Ghosts* (dashed outlines) are places already gone by the chosen year.
 - **Layers panel:**
   - **Find in 1945–1950**: search what was there in the slider's year and the five before, by the names and addresses it had then. Type "Gary Arcade" with the slider at 1950 and the building comes up under that name, with its later name beside it, and anything already gone by the year is marked *gone*. Click a result to fly to it. The years follow the slider, and *More filters* opens advanced search with the same words and years;
   - toggle kinds (streets, buildings, spaces, water…);
@@ -805,7 +805,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments
