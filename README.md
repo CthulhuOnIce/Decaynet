@@ -666,6 +666,11 @@ Tick a box to grant a permission to a role, and add your own roles (e.g. "Archiv
 
 **Users** (*Admin → Users*):
 - Change roles and suspend accounts. Suspended users can still read.
+- **Make accounts** (*+ New account*): email, display name, role, and a password you give them or one made up (shown once). They can sign in at once, with no email to confirm.
+- **Set someone's password** (*Set password…* on their row), or keep it and just require a new one.
+- **Must change password at next sign-in:** until they choose their own, they're sent to *Choose a new password* and can read but not change anything (the API refuses their changes too). The flag lives in the account's auth record, so they can't clear it themselves.
+- Only an admin can make an admin account, or set an admin's password.
+- These need `SUPABASE_SERVICE_ROLE_KEY` on the server.
 - Email addresses appear here when `SUPABASE_SERVICE_ROLE_KEY` is set.
 - The last admin can't be demoted or suspended.
 

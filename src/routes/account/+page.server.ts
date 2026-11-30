@@ -1,5 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { dbMessage, str } from '$lib/server/forms';
+import { changeOwnPassword } from '$lib/server/passwords';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -35,12 +36,8 @@ export const actions: Actions = {
 		return { section: 'email', ok: 'Check both inboxes to confirm the change.' };
 	},
 	password: async ({ request, locals }) => {
-		const fd = await request.formData();
-		const password = String(fd.get('password') ?? '');
-		if (password.length < 8) return fail(400, { section: 'password', error: 'Use at least 8 characters.' });
-		if (password !== String(fd.get('confirm') ?? '')) return fail(400, { section: 'password', error: 'Passwords do not match.' });
-		const { error } = await locals.supabase.auth.updateUser({ password });
-		if (error) return fail(400, { section: 'password', error: error.message });
+		const error = await changeOwnPassword(locals, await request.formData());
+		if (error) return fail(400, { section: 'password', error });
 		return { section: 'password', ok: 'Password changed.' };
 	}
 };

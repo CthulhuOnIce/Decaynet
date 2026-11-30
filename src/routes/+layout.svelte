@@ -142,11 +142,21 @@
 				</button>
 				{#if menuOpen}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="dropdown" role="menu" tabindex="-1" onclick={() => (menuOpen = false)}>
+					<!-- a link closes the menu; Sign out closes it once it's done (closing it on the click
+					     would take the form away before the browser sends it) -->
+					<div class="dropdown" role="menu" tabindex="-1" onclick={(e) => (e.target as HTMLElement).closest('a') && (menuOpen = false)}>
 						<div class="role muted small">{data.profile?.role}{data.profile?.suspended ? ' · suspended' : ''}</div>
 						<a href="/account" role="menuitem">Account & profile</a>
 						<a href="/u/{data.user.id}" role="menuitem">My contributions</a>
-						<form method="post" action="/logout" use:enhance>
+						<form
+							method="post"
+							action="/logout"
+							use:enhance={() =>
+								async ({ update }) => {
+									menuOpen = false;
+									await update();
+								}}
+						>
 							<button class="ghost" role="menuitem">Sign out</button>
 						</form>
 					</div>

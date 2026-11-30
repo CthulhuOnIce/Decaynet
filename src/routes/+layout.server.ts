@@ -2,6 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { ensureBootstrapped, siteHasAdmin } from '$lib/server/bootstrap';
 import { loadSettings, loadVocabulary } from '$lib/server/db';
 import { schemaStatus, type SchemaStatus } from '$lib/server/schema';
+import { mustChangePassword, passwordFree } from '$lib/server/passwords';
 import type { Permission, Profile } from '$lib/types';
 import type { LayoutServerLoad } from './$types';
 
@@ -14,6 +15,8 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 		}
 	}
 	const { user } = await locals.safeGetSession();
+	// an admin set this account's password: the person chooses their own before anything else
+	if (mustChangePassword(user) && !passwordFree(url.pathname)) redirect(303, `/account/password?next=${encodeURIComponent(url.pathname + url.search)}`);
 	let profile: (Profile & { suspended: boolean }) | null = null;
 	let perms: Permission[] = [];
 	let openTips = 0;

@@ -6,6 +6,28 @@ import { AUTH_COOKIE } from '$lib/supabaseConfig';
 import type { Handle, ServerInit } from '@sveltejs/kit';
 import { ensureBootstrapped } from '$lib/server/bootstrap';
 import { startArchiveSweep } from '$lib/server/archive';
+import { mustChangePassword, passwordFree } from '$lib/server/passwords';
+
+/** Run once per request, however many loads ask. */
+const once = <T>(f: () => Promise<T>) => {
+	let p: Promise<T> | undefined;
+	return () => (p ??= f());
+};
+
+/**
+ * Someone who has to choose a new password (an admin set theirs) can read, but not change anything
+ * until they have: pages send them to /account/password (the root layout), and anything that
+ * would change something is refused here.
+ */
+async function blockedUntilNewPassword(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
+	if (event.request.method === 'GET' || event.request.method === 'HEAD' || passwordFree(event.url.pathname)) return null;
+	const { user } = await event.locals.safeGetSession();
+	if (!mustChangePassword(user)) return null;
+	const message = 'Choose a new password first (Account → Password).';
+	return event.url.pathname.startsWith('/api/')
+		? new Response(JSON.stringify({ error: message }), { status: 403, headers: { 'content-type': 'application/json' } })
+		: new Response(message, { status: 403 });
+}
 
 /** On startup: create the first admin from env, or print a /setup code; start archiving source links. */
 export const init: ServerInit = async () => {
@@ -32,15 +54,15 @@ export const handle: Handle = async ({ event, resolve }) => {
 			global: { headers: { Authorization: `Bearer ${bearer}` } },
 			auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
 		});
-		event.locals.safeGetSession = async () => {
+		event.locals.safeGetSession = once(async () => {
 			const {
 				data: { user },
 				error
 			} = await event.locals.supabase.auth.getUser(bearer);
 			if (error || !user) return { session: null, user: null };
 			return { session: { access_token: bearer, token_type: 'bearer', user } as unknown as import('@supabase/supabase-js').Session, user };
-		};
-		return resolve(event);
+		});
+		return (await blockedUntilNewPassword(event)) ?? resolve(event);
 	}
 
 	event.locals.supabase = createServerClient(url, key, {
@@ -64,7 +86,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	 * getSession() reads the cookie without validating it; getUser() asks the
 	 * auth server. Only trust the user after getUser() succeeds.
 	 */
-	event.locals.safeGetSession = async () => {
+	event.locals.safeGetSession = once(async () => {
 		const {
 			data: { session }
 		} = await event.locals.supabase.auth.getSession();
@@ -75,7 +97,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 		} = await event.locals.supabase.auth.getUser();
 		if (error) return { session: null, user: null };
 		return { session, user };
-	};
+	});
+
+	const blocked = await blockedUntilNewPassword(event);
+	if (blocked) return blocked;
 
 	return resolve(event, {
 		filterSerializedResponseHeaders: (name) =>
