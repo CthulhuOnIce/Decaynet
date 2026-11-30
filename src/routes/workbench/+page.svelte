@@ -68,7 +68,7 @@
 	import { blankOut, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
 	import { packBook } from '$lib/workbench/bookExport';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
-	import { addToolLayers, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
+	import { addToolLayers, hitAt, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
 	import { avg, featureVertices, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
 	import AlignBar from './AlignBar.svelte';
 	import BookPanel from './BookPanel.svelte';
@@ -763,8 +763,10 @@
 	/** Stack the map's layers in the order of the list (each moved just under the tools' layers). */
 	function applyOrder() {
 		if (!map || !ready || !map.getLayer('import-fill')) return;
-		const ids = layerRows.flatMap((r) => layerIdsOf(r.key)).filter((id) => map!.getLayer(id));
-		for (const id of ids.reverse()) map.moveLayer(id, 'import-fill');
+		// the bottom row first; each row's own layers keep their order (the shapes' are drawn bottom
+		// up: districts, then buildings, then labels), so the last one moved ends up on top
+		const rows = layerRows.map((r) => layerIdsOf(r.key).filter((id) => map!.getLayer(id)));
+		for (const ids of rows.reverse()) for (const id of ids) map.moveLayer(id, 'import-fill');
 	}
 
 	/** A georeferenced scan: work out its coordinate system (named, from its .prj, or guessed), then place it. */
@@ -1399,7 +1401,7 @@
 		if (moving || !map) return;
 		// hidden shapes can't be picked: the first pick shows them again
 		if (!showShapes) return void (showShapes = true);
-		const hit = hitsIn(map, [x - 5, y - 5], [x + 5, y + 5])[0];
+		const hit = hitAt(map, x, y);
 		if (!hit) return;
 		bulk.result = null;
 		selected = selected.some((s) => s.id === hit.id) ? selected.filter((s) => s.id !== hit.id) : [...selected, hit];
