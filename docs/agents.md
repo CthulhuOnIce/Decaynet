@@ -211,7 +211,7 @@ To change a page rather than add to it:
 
 | | |
 |---|---|
-| Pages per import | no fixed limit: past 100 pages a bundle goes in as parts of 100 (each its own import batch, undone together on the import page; the response lists `batch_ids`), with the links between parts made last. Past a few thousand pages, send several requests: later ones match the pages earlier ones made |
+| Pages per import | no fixed limit: a bundle goes in as parts sized to the database's time limit (25 pages first, then sized from how long each took, up to 100; each its own import batch, undone together on the import page; the response lists `batch_ids`), with the links between parts made last. Past a few thousand pages, send several requests: later ones match the pages earlier ones made |
 | Pages per export | 5,000 |
 | Token lifetime | 1 hour |
 | Article locked by a moderator | the page's import fails with an error; the rest go in |

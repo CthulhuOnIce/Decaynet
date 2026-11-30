@@ -226,9 +226,15 @@ CSV (`content-type: text/csv`). Options (also as query parameters):
 | `default_kind` | none | for new pages that don't say |
 | `label` | none | shown in the list of imports |
 
-**Big bundles go in in parts.** The database gives each request a few seconds, so a bundle of more
-than 100 pages is imported as parts of up to 100 pages (or about 2,000 facts):
-- **Each part** is its own import batch, labelled *(part 2 of 7)*.
+**Big bundles go in in parts.** The database gives each request a few seconds (8 on Supabase), and
+how many pages fit depends on the database and the pages, so a bundle is imported in parts sized as
+it goes:
+- **The first part** is 25 pages. Each one after is sized from how long the last took (aiming at
+  2.5 seconds, at most 100 pages or about 2,000 facts).
+- **A part that runs out of time** changes nothing: it's halved and tried again, and later parts aim lower.
+  Only a single page that can't finish on its own stops the import, and the error names it.
+- **Each part** is its own import batch, labelled *(part 2)*. A bundle that fits in one is a single
+  batch, as before.
 - **Links between pages in different parts** are made last, once both pages exist.
 - **Pages with similar names in the same bundle** are never held back as possible duplicates of each other.
 - **The report** covers the whole bundle, and the import page's *Undo the whole import* takes back every part. `POST /api/import` returns them all as `batch_ids`.

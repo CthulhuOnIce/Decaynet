@@ -406,41 +406,38 @@ export async function runImport(sb: SupabaseClient, input: unknown, opts: Bundle
 		});
 		if (!bundle.pages.length) throw new FormError('Every page is left out: nothing to import.');
 	}
-	const parts = splitBundle(bundle.pages);
-	if (parts.length === 1) {
-		const { data, error } = await sb.rpc('import_pages', { p_bundle: bundle, p_opts: opts, p_preview: preview });
-		if (error) throw new FormError(dbMessage(error));
-		const r = data as Omit<ImportReport, 'problems'>;
-		return { ...r, batch_ids: r.batch_id ? [r.batch_id] : [], parts: 1, problems };
-	}
-	return runInParts(sb, bundle, parts, opts, preview, problems);
+	return runInParts(sb, bundle, opts, preview, problems);
 }
 
 // ------------------------------------------------------------------ big bundles, in parts
 // One call to import_pages has to finish inside the database's statement timeout (8 s for signed-in
-// requests on Supabase), so a big bundle goes in as several, each its own import batch.
+// requests on Supabase), and how much fits depends on the database (a hosted one can be several
+// times slower than a laptop) and on the pages (an article, a long shape). So a bundle goes in as
+// parts sized as it goes: each call is timed, and the next is sized to take about PART_TARGET_MS.
+// A part that still times out changed nothing (the call is one transaction): it's halved and tried
+// again. Each part is its own import batch.
 
-const PART_PAGES = 100;
+const PART_TARGET_MS = 2500;
+const PART_FIRST = 25;
+const PART_MAX = 100;
 const PART_ITEMS = 2000;
 const LIST_KEYS = ['names', 'conditions', 'facts', 'addresses', 'links', 'shapes', 'tags', 'external_ids', 'banners', 'aka'];
 const weight = (p: CanonicalPage) => 1 + LIST_KEYS.reduce((n, k) => n + ((p[k] as unknown[] | undefined)?.length ?? 0), 0);
 
-/** Pages in order, in parts of at most PART_PAGES pages and about PART_ITEMS facts. */
-function splitBundle(pages: CanonicalPage[]): CanonicalPage[][] {
-	const parts: CanonicalPage[][] = [[]];
+/** The database gave up on the call: too much for one go. */
+const isTimeout = (e: { message: string; code?: string }) => e.code === '57014' || /statement timeout|canceling statement/i.test(e.message);
+
+/** Up to n pages from the start of the list, and no more than about PART_ITEMS facts (always at least one page). */
+function takePart(pages: CanonicalPage[], from: number, n: number): CanonicalPage[] {
+	const out: CanonicalPage[] = [];
 	let items = 0;
-	for (const p of pages) {
-		const w = weight(p);
-		const cur = parts[parts.length - 1];
-		if (cur.length && (cur.length >= PART_PAGES || items + w > PART_ITEMS)) {
-			parts.push([p]);
-			items = w;
-		} else {
-			cur.push(p);
-			items += w;
-		}
+	for (let i = from; i < pages.length && out.length < n; i++) {
+		const w = weight(pages[i]);
+		if (out.length && items + w > PART_ITEMS) break;
+		out.push(pages[i]);
+		items += w;
 	}
-	return parts;
+	return out;
 }
 
 type Link = { target?: string; target_key?: string; [k: string]: unknown };
@@ -456,13 +453,10 @@ function addCounts(into: Record<string, Record<string, number>>, more: Record<st
 async function runInParts(
 	sb: SupabaseClient,
 	bundle: { sources: unknown[]; pages: CanonicalPage[] },
-	parts: CanonicalPage[][],
 	opts: BundleOptions,
 	preview: boolean,
 	problems: string[]
 ): Promise<ImportReport> {
-	const partOf = new Map<string, number>();
-	parts.forEach((ps, i) => ps.forEach((p) => partOf.set(p.key, i)));
 	// links to a page in another part wait for a last pass, when both pages exist (a link to a page
 	// not imported yet would otherwise make a stand-in page for it)
 	const deferred: { from: string; link: Link }[] = [];
@@ -470,39 +464,87 @@ async function runInParts(
 	const batchIds: string[] = [];
 	const newSources = new Map<string, ImportReport['new_sources'][number]>();
 	let linkedNewPages = 0;
+	let partNo = 0;
 	const label = opts.label ?? '';
 	// pages earlier parts made: not "a page with a very similar name" to the pages after them
 	const made: string[] = [];
-	const call = async (pages: CanonicalPage[], n: string) => {
-		const { data, error } = await sb.rpc('import_pages', {
-			p_bundle: { sources: bundle.sources, pages },
-			p_opts: { ...opts, label: `${label ? `${label} ` : ''}(part ${n})`.trim(), not_similar: made },
-			p_preview: preview
-		});
-		if (error) {
-			const done = batchIds.length ? ` Parts already imported: ${batchIds.length}; undo them from the list of imports if you need to.` : '';
-			throw new FormError(`Part ${n}: ${dbMessage(error)}.${preview ? '' : done}`);
+	let size = PART_FIRST;
+	// how long a part should take: lowered if the database's limit turns out to be shorter than 8 s
+	let target = PART_TARGET_MS;
+
+	/**
+	 * Every page of the list, in parts sized as it goes. prepare() gives what's sent for a part's pages
+	 * (and what it leaves for later, kept only once the part is in); done() takes each part's report.
+	 */
+	const runAll = async <T>(
+		list: CanonicalPage[],
+		what: (first: number, last: number) => string,
+		prepare: (ps: CanonicalPage[]) => { pages: CanonicalPage[]; later: T[] },
+		done: (r: Omit<ImportReport, 'problems'>, later: T[]) => void
+	) => {
+		let at = 0;
+		while (at < list.length) {
+			const ps = takePart(list, at, size);
+			const whole = partNo === 0 && ps.length === list.length && list === bundle.pages;
+			const { pages, later } = prepare(ps);
+			const n = partNo + 1;
+			const started = Date.now();
+			const { data, error } = await sb.rpc('import_pages', {
+				p_bundle: { sources: bundle.sources, pages },
+				p_opts: { ...opts, label: whole ? label || undefined : `${label ? `${label} ` : ''}(part ${n})`, not_similar: made },
+				p_preview: preview
+			});
+			const ms = Date.now() - started;
+			if (error) {
+				if (isTimeout(error) && ps.length > 1) {
+					// too much in one go: half as many, carry on from the same page, and aim lower from
+					// now on (the limit is about as long as that call ran)
+					size = Math.max(1, Math.floor(ps.length / 2));
+					target = Math.min(target, Math.floor(ms * 0.4));
+					continue;
+				}
+				const done = batchIds.length ? ` ${batchIds.length} part${batchIds.length === 1 ? ' was' : 's were'} already imported: undo them from the list of imports if you need to.` : '';
+				const which = whole ? '' : `Part ${n} (${what(at + 1, at + ps.length)}): `;
+				const why = isTimeout(error)
+					? `${ps.length === 1 ? `the page “${ps[0].name ?? ps[0].key}”` : 'it'} took longer than the database allows for one request, even on its own.`
+					: `${dbMessage(error)}.`;
+				throw new FormError(`${which}${why}${preview ? '' : done}`);
+			}
+			partNo = n;
+			const r = data as Omit<ImportReport, 'problems'>;
+			if (r.batch_id) batchIds.push(r.batch_id);
+			linkedNewPages += Number(r.totals?.linked_new_pages ?? 0);
+			for (const s of r.new_sources ?? []) if (!newSources.has(s.title)) newSources.set(s.title, s);
+			done(r, later);
+			at += ps.length;
+			// the next part: as many as should take about the target, at most twice this one
+			const fit = Math.floor((ps.length * target) / Math.max(ms, 1));
+			size = Math.max(1, Math.min(PART_MAX, ps.length * 2, fit));
 		}
-		const r = data as Omit<ImportReport, 'problems'>;
-		if (r.batch_id) batchIds.push(r.batch_id);
-		linkedNewPages += Number(r.totals?.linked_new_pages ?? 0);
-		for (const s of r.new_sources ?? []) if (!newSources.has(s.title)) newSources.set(s.title, s);
-		return r;
 	};
-	const total = parts.length + 1;
-	for (const [i, ps] of parts.entries()) {
-		const pages = ps.map((p) => {
-			const links = (p.links as Link[] | undefined) ?? [];
-			const here = links.filter((l) => !l.target_key || partOf.get(l.target_key) === i);
-			for (const l of links) if (!here.includes(l)) deferred.push({ from: p.key, link: l });
-			return here.length === links.length ? p : { ...p, links: here };
-		});
-		const r = await call(pages, `${i + 1} of ${total}`);
-		for (const pr of r.pages) {
-			results.set(pr.key, pr);
-			if (pr.action === 'created' && pr.entity_id && !preview) made.push(pr.entity_id);
+
+	await runAll(
+		bundle.pages,
+		(a, b) => `pages ${a}–${b}`,
+		(ps) => {
+			const here = new Set(ps.map((p) => p.key));
+			const later: { from: string; link: Link }[] = [];
+			const pages = ps.map((p) => {
+				const links = (p.links as Link[] | undefined) ?? [];
+				const keep = links.filter((l) => !l.target_key || here.has(l.target_key));
+				for (const l of links) if (!keep.includes(l)) later.push({ from: p.key, link: l });
+				return keep.length === links.length ? p : { ...p, links: keep };
+			});
+			return { pages, later };
+		},
+		(r, later) => {
+			deferred.push(...later);
+			for (const pr of r.pages) {
+				results.set(pr.key, pr);
+				if (pr.action === 'created' && pr.entity_id && !preview) made.push(pr.entity_id);
+			}
 		}
-	}
+	);
 	// the links between parts, now that every page is in
 	if (deferred.length) {
 		const idOf = (key: string) => results.get(key)?.entity_id;
@@ -527,16 +569,21 @@ async function runInParts(
 		if (bySource.size) {
 			const keyOf = new Map([...results.values()].filter((r) => r.entity_id).map((r) => [r.entity_id!, r.key]));
 			const linkPages = [...bySource.entries()].map(([id, links], j) => ({ key: `links${j}`, id, links })) as unknown as CanonicalPage[];
-			for (const ps of splitBundle(linkPages)) {
-				const r = await call(ps, `${total} of ${total}, links between parts`);
-				for (const pr of r.pages) {
-					const own = results.get(keyOf.get(pr.entity_id ?? '') ?? '');
-					if (own) {
-						addCounts((own.counts ??= {}), pr.counts);
-						own.warnings = [...(own.warnings ?? []), ...(pr.warnings ?? [])];
+			size = PART_MAX;
+			await runAll(
+				linkPages,
+				() => 'links between parts',
+				(ps) => ({ pages: ps, later: [] }),
+				(r) => {
+					for (const pr of r.pages) {
+						const own = results.get(keyOf.get(pr.entity_id ?? '') ?? '');
+						if (own) {
+							addCounts((own.counts ??= {}), pr.counts);
+							own.warnings = [...(own.warnings ?? []), ...(pr.warnings ?? [])];
+						}
 					}
 				}
-			}
+			);
 		}
 	}
 	const pages = bundle.pages.map((p) => results.get(p.key)).filter((x): x is PageResult => !!x);
@@ -552,7 +599,7 @@ async function runInParts(
 	return {
 		batch_id: batchIds[0] ?? null,
 		batch_ids: batchIds,
-		parts: batchIds.length || parts.length,
+		parts: Math.max(1, partNo),
 		preview,
 		pages,
 		new_sources: [...newSources.values()],
