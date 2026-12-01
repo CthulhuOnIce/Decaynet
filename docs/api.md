@@ -108,6 +108,7 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
 | `dry_run` | false | work everything out, change nothing |
 | `create` | true | make pages that aren't found |
 | `match_names` | true | find pages by name (off: only id, slug, external id) |
+| `rename` | true | a page found by its `id` or `slug` takes the `name` given; its slug stays |
 | `private` | the site's setting | new pages are private |
 | `confidence` | `probable` | for facts that don't say |
 | `source` | none | a library source (title or id) cited on facts that don't say |

@@ -34,7 +34,7 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 				choices = readChoices((body as { choices?: unknown }).choices);
 			} else input = body;
 		} else input = readBundleText(await request.text());
-		for (const k of ['create', 'match_names', 'private'] as const) {
+		for (const k of ['create', 'match_names', 'rename', 'private'] as const) {
 			const v = url.searchParams.get(k);
 			if (v != null) options[k] = /^(1|true|yes)$/i.test(v);
 		}

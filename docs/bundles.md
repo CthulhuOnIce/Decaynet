@@ -78,7 +78,7 @@ Only `name` is required (or the `id` or `slug` of a page that exists). A **new**
 
 | Field | Also read as | |
 |---|---|---|
-| `name` | `title` | its name now (a matched page keeps its own; this one is added as another name) |
+| `name` | `title` | its name now. A page found by its `id` or `slug` is renamed to it (its slug, and so its address and links, stay the same); a page found by name or an outside id keeps its own, and this one is added as another name |
 | `kind` | `type` | `building`, `organization`, `person`, `street`, `space`, `event`… (see `/api/vocabulary`) |
 | `slug`, `id` | | an existing page exactly |
 | `summary` | `description`, `lede` | one line; filled in on a page that has none |
@@ -220,6 +220,7 @@ CSV (`content-type: text/csv`). Options (also as query parameters):
 | `dry_run` | `false` | work it out, change nothing |
 | `create` | `true` | make pages that aren't found |
 | `match_names` | `true` | find pages by name (off: only by id, slug, external id) |
+| `rename` | `true` | a page found by its `id` or `slug` takes the `name` given; its slug (its address) stays. Off: a new name is added as another name |
 | `private` | the site's setting | new pages are private |
 | `confidence` | `probable` | for facts that don't say |
 | `source` | none | cite this source (title or id) on facts that don't say |

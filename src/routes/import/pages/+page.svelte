@@ -116,7 +116,7 @@
 	};
 	const countText = (c: Record<string, Record<string, number>>) =>
 		Object.entries(c)
-			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated', 'set'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
+			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated', 'set', 'renamed'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
 			.join(' · ');
 	const ACTION: Record<string, { label: string; cls: string }> = {
 		created: { label: 'new page', cls: 'new' },
@@ -207,6 +207,7 @@
 		<div class="row checks">
 			<label class="check"><input type="checkbox" name="create" checked /> Make pages that aren't found</label>
 			<label class="check"><input type="checkbox" name="match_names" checked /> Find pages by name</label>
+			<label class="check" title="A page found by its id or slug takes the name in the file. Its slug (its address) stays the same."><input type="checkbox" name="rename" checked /> Rename pages to the name given</label>
 			<label class="check"><input type="checkbox" name="private" checked={data.privateDefault} /> New pages are private</label>
 		</div>
 		<div class="row">
@@ -279,7 +280,8 @@
 							<tr>
 								<td>
 									{#if p.slug && !report.preview}<a href="/e/{p.slug}">{p.page ?? p.name}</a>{:else}{p.page ?? p.name}{/if}
-									{#if p.page && p.page !== p.name}<div class="muted small">as “{p.name}”</div>{/if}
+									{#if p.renamed_from}<div class="muted small">{report.preview ? 'to be renamed' : 'renamed'} from “{p.renamed_from}” (same address)</div>
+									{:else if p.page && p.page !== p.name}<div class="muted small">as “{p.name}”</div>{/if}
 								</td>
 								<td>
 									{#if p.needs === 'kind'}<span class="act warn">needs a kind</span>{:else}<span class="act {ACTION[p.action]?.cls}">{ACTION[p.action]?.label ?? p.action}</span>{/if}

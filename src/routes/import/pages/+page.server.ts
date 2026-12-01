@@ -24,6 +24,7 @@ function options(fd: FormData): BundleOptions {
 	return {
 		create: fd.get('create') === 'on',
 		match_names: fd.get('match_names') === 'on',
+		rename: fd.get('rename') === 'on',
 		private: fd.get('private') === 'on',
 		confidence: str(fd, 'confidence') ?? 'probable',
 		source: str(fd, 'source_id') ?? undefined,

@@ -87,6 +87,8 @@ export interface BundleOptions {
 	create?: boolean;
 	/** find pages by name when there's no id, slug or external id (default true) */
 	match_names?: boolean;
+	/** a page found by its id or slug takes the bundle's name (its slug stays) (default true) */
+	rename?: boolean;
 	/** new pages are private */
 	private?: boolean;
 	/** for facts that don't say */

@@ -365,6 +365,8 @@ export interface ImportReport {
 		name: string;
 		action: 'created' | 'matched' | 'ambiguous' | 'similar' | 'not_found' | 'error';
 		matched_by?: string;
+		/** its name before this import renamed it (found by id or slug, given another name) */
+		renamed_from?: string;
 		entity_id?: string;
 		slug?: string;
 		page?: string;

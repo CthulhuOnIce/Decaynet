@@ -443,6 +443,7 @@ export const OPENAPI: Schema = {
 					q('dry_run', 'Work it out; change nothing.', { type: 'string', enum: ['1', 'true', '0', 'false'] }),
 					q('create', 'Make pages that aren\'t found (default true).', { type: 'string', enum: ['1', 'true', '0', 'false'] }),
 					q('match_names', 'Find pages by name (default true).', { type: 'string', enum: ['1', 'true', '0', 'false'] }),
+					q('rename', "A page found by its id or slug takes the name given (default true); its slug stays.", { type: 'string', enum: ['1', 'true', '0', 'false'] }),
 					q('private', "New pages are private (default: the site's setting).", { type: 'string', enum: ['1', 'true', '0', 'false'] }),
 					q('confidence', 'For facts that don\'t say.', CONFIDENCE),
 					q('source', "Cite this source (a library source's title or id) on facts that don't say."),
@@ -715,6 +716,7 @@ export const OPENAPI: Schema = {
 				properties: {
 					create: { type: 'boolean', default: true },
 					match_names: { type: 'boolean', default: true },
+					rename: { type: 'boolean', default: true },
 					private: { type: 'boolean' },
 					confidence: CONFIDENCE,
 					source: { type: 'string' },
