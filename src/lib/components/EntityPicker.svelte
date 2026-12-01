@@ -11,7 +11,8 @@
 		placeholder = 'Search for a page…',
 		required = false,
 		id = undefined,
-		onpick = undefined
+		onpick = undefined,
+		onchange = undefined
 	}: {
 		name: string;
 		kinds?: string[] | null;
@@ -25,6 +26,8 @@
 		id?: string;
 		/** called when a page is picked (or the pick is cleared by typing) */
 		onpick?: (p: { id: string; name: string; slug?: string; kind?: string } | null) => void;
+		/** with `multiple`: called with every page picked, after each change */
+		onchange?: (list: { id: string; name: string }[]) => void;
 	} = $props();
 
 	let picked = $state<{ id: string; name: string } | null>(null);
@@ -68,6 +71,7 @@
 	function choose(h: SearchHit) {
 		if (multiple) {
 			if (!chosen.some((c) => c.id === h.id)) chosen = [...chosen, { id: h.id, name: h.name }];
+			onchange?.(chosen);
 			q = '';
 			hits = [];
 			open = false;
@@ -80,6 +84,7 @@
 	}
 	function remove(target: { id: string }) {
 		chosen = chosen.filter((c) => c.id !== target.id);
+		onchange?.(chosen);
 	}
 	function key(e: KeyboardEvent) {
 		if (!open || !hits.length) return;

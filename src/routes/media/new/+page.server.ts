@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { loadTags, newPagesPrivate, requireEditor } from '$lib/server/db';
-import { FormError, dbMessage, geometryFromForm, required, slugify, str, temporalFromForm } from '$lib/server/forms';
+import { FormError, dbMessage, required, slugify, str } from '$lib/server/forms';
 import { parseFuzzyDate } from '$lib/time';
-import { librarySources, resolveInlineSource } from '$lib/server/sources';
+import { createPageSource, librarySources } from '$lib/server/sources';
 import type { Actions, PageServerLoad } from './$types';
 
 import { MEDIA_TYPES, typeForFile } from '$lib/media';
@@ -33,14 +33,43 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	};
 };
 
-/** One file (or link) of the upload: where it is, and its own title and date. */
-type Item = { storage_path: string | null; external_url: string | null; mime_type: string | null; media_type: string | null; title: string; captured: string | null };
+/**
+ * One file (or link) of the upload, with everything about it: each is its own page, so nothing is
+ * shared by force (the form's "Set for all" row copies a value into every row before it's sent).
+ */
+type Item = {
+	storage_path: string | null;
+	external_url: string | null;
+	mime_type: string | null;
+	media_type: string | null;
+	title: string;
+	/** when it was captured (fuzzy: "1952", "c. 1950", "1950s") */
+	captured: string | null;
+	caption: string | null;
+	/** the pages it shows */
+	depicts: string[];
+	/** the period it shows, when that's not when it was captured */
+	shows_from: string | null;
+	shows_to: string | null;
+	creator: string | null;
+	rights: string | null;
+	/** a source id it's cited to */
+	source_id: string | null;
+	/** where the camera stood, and which way it faced */
+	location: { lon: number; lat: number } | null;
+	bearing: number | null;
+	tags: string[];
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(String).filter((x) => UUID.test(x)))] : []);
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 /** The files uploaded from the browser (JSON), or one file sent with the form (no JavaScript). */
 async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item[]> {
 	const raw = str(fd, 'items');
 	if (raw) {
-		let list: Partial<Item>[];
+		let list: Record<string, unknown>[];
 		try {
 			list = JSON.parse(raw);
 		} catch {
@@ -49,14 +78,36 @@ async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item
 		if (!Array.isArray(list) || !list.length) throw new FormError('Choose at least one file, or give a link.');
 		if (list.length > 100) throw new FormError('That’s more than 100 files at once; split them up.');
 		return list.map((it, i) => {
-			const title = (it.title ?? '').trim();
+			const title = text(it.title);
 			if (!title) throw new FormError(`File ${i + 1} needs a title.`);
 			if (!it.storage_path && !it.external_url) throw new FormError(`File ${i + 1} didn’t upload.`);
-			if (it.external_url && !/^https?:\/\//.test(it.external_url)) throw new FormError('A link must start with http(s)://');
-			return { storage_path: it.storage_path ?? null, external_url: it.external_url ?? null, mime_type: it.mime_type ?? null, media_type: it.media_type && MEDIA_TYPES.includes(it.media_type) ? it.media_type : null, title, captured: (it.captured ?? '').trim() || null };
+			const external = text(it.external_url);
+			if (external && !/^https?:\/\//.test(external)) throw new FormError('A link must start with http(s)://');
+			const loc = it.location as { lon?: unknown; lat?: unknown } | null;
+			const lon = Number(loc?.lon);
+			const lat = Number(loc?.lat);
+			const bearing = it.bearing === '' || it.bearing == null ? null : Number(it.bearing);
+			return {
+				storage_path: text(it.storage_path),
+				external_url: external,
+				mime_type: text(it.mime_type),
+				media_type: typeof it.media_type === 'string' && MEDIA_TYPES.includes(it.media_type) ? it.media_type : null,
+				title,
+				captured: text(it.captured),
+				caption: text(it.caption),
+				depicts: ids(it.depicts),
+				shows_from: text(it.shows_from),
+				shows_to: text(it.shows_to),
+				creator: text(it.creator),
+				rights: text(it.rights),
+				source_id: typeof it.source_id === 'string' && UUID.test(it.source_id) ? it.source_id : null,
+				location: loc && Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lon, lat } : null,
+				bearing: bearing != null && Number.isFinite(bearing) ? ((Math.round(bearing) % 360) + 360) % 360 : null,
+				tags: ids(it.tags)
+			};
 		});
 	}
-	// No JavaScript: the file came with the form
+	// No JavaScript: one file came with the form, with the fields under it
 	let storagePath: string | null = null;
 	let mime: string | null = null;
 	const file = fd.get('file');
@@ -70,34 +121,69 @@ async function itemsFrom(sb: App.Locals['supabase'], fd: FormData): Promise<Item
 	const externalUrl = str(fd, 'external_url');
 	if (!storagePath && !externalUrl) throw new FormError('Choose a file, or give a link.');
 	if (externalUrl && !/^https?:\/\//.test(externalUrl)) throw new FormError('A link must start with http(s)://');
-	return [{ storage_path: storagePath, external_url: externalUrl, mime_type: mime, media_type: null, title: required(fd, 'title', 'Title'), captured: str(fd, 'captured') }];
+	return [
+		{
+			storage_path: storagePath,
+			external_url: externalUrl,
+			mime_type: mime,
+			media_type: null,
+			title: required(fd, 'title', 'Title'),
+			captured: str(fd, 'captured'),
+			caption: str(fd, 'summary'),
+			depicts: ids(fd.getAll('depicts_id')),
+			shows_from: null,
+			shows_to: null,
+			creator: str(fd, 'creator'),
+			rights: str(fd, 'rights'),
+			source_id: null,
+			location: null,
+			bearing: null,
+			tags: ids(fd.getAll('tags'))
+		}
+	];
+}
+
+/** A fuzzy date, or the error with the file it belongs to. */
+function dateOf(title: string, what: string, v: string | null) {
+	try {
+		return parseFuzzyDate(v);
+	} catch (e) {
+		throw new FormError(`${title}: ${what}: ${(e as Error).message}`);
+	}
 }
 
 export const actions: Actions = {
-	default: async ({ request, locals }) => {
+	/** A source for the library, made from the upload form (so its rows can cite it). */
+	source: async ({ request, locals }) => {
+		await requireEditor(locals);
+		const fd = await request.formData();
+		try {
+			const s = await createPageSource(locals.supabase, fd, null);
+			const { reused: _r, ...source } = s as typeof s & { reused?: boolean };
+			return { source };
+		} catch (e) {
+			if (e instanceof FormError) return fail(400, { sourceError: e.message });
+			throw e;
+		}
+	},
+	/** the rows: each a page */
+	add: async ({ request, locals }) => {
 		await requireEditor(locals);
 		const fd = await request.formData();
 		const sb = locals.supabase;
 		const made: { slug: string; name: string; storage_path: string | null; external_url: string | null; mime_type: string | null; media_type: string }[] = [];
 		try {
-			// read a pasted shape first, so a bad one doesn't leave a half-made page
-			const view = geometryFromForm(fd);
 			const items = await itemsFrom(sb, fd);
-			const mediaType = MEDIA_TYPES.includes(str(fd, 'media_type') ?? '') ? str(fd, 'media_type')! : 'photo';
+			const fallbackType = MEDIA_TYPES.includes(str(fd, 'media_type') ?? '') ? str(fd, 'media_type')! : 'photo';
 			const isPrivate = await newPagesPrivate(sb);
-			const depictsIds = [...new Set(fd.getAll('depicts_id').map(String).filter(Boolean))];
-			const tagIds = [...new Set(fd.getAll('tags').map(String).filter(Boolean))];
-			const t = temporalFromForm(fd);
-			let sourceId: string | null = null;
 
-			for (const [n, it] of items.entries()) {
-				let cap: ReturnType<typeof parseFuzzyDate> = null;
-				try {
-					cap = parseFuzzyDate(it.captured);
-				} catch (e) {
-					throw new FormError(`${it.title}: ${(e as Error).message}`);
-				}
+			for (const it of items) {
+				const cap = dateOf(it.title, 'captured', it.captured);
 				const captured = { from: cap?.date ?? null, fromPrecision: cap?.precision ?? 'year', approximate: !!cap?.approximate };
+				const showsFrom = dateOf(it.title, 'shows from', it.shows_from);
+				const showsTo = dateOf(it.title, 'shows until', it.shows_to);
+				if (showsFrom?.date && showsTo?.date && showsTo.date < showsFrom.date) throw new FormError(`${it.title}: what it shows ends before it starts.`);
+				const mediaType = it.media_type ?? typeForFile(it.mime_type, fallbackType);
 				const base = slugify(`${it.title} ${captured.from?.slice(0, 4) ?? ''}`) || 'media';
 				const { data: entity, error } = await sb
 					.from('entities')
@@ -105,7 +191,7 @@ export const actions: Actions = {
 						kind: 'media',
 						slug: `${base}-${crypto.randomUUID().slice(0, 6)}`,
 						name: it.title,
-						summary: str(fd, 'summary'),
+						summary: it.caption,
 						exists_from: captured.from,
 						exists_from_precision: captured.fromPrecision,
 						lifespan_confidence: captured.approximate ? 'approximate' : 'probable',
@@ -115,65 +201,59 @@ export const actions: Actions = {
 					.single();
 				if (error) throw new FormError(`${it.title}: ${dbMessage(error)}`);
 
-				// "New source…" belongs to the first media page; the rest cite it too
-				if (n === 0) {
-					await resolveInlineSource(sb, fd, entity.id);
-					sourceId = str(fd, 'source_id');
-				}
 				const mi = await sb.from('media_items').insert({
 					entity_id: entity.id,
-					// a video or recording among photos keeps its own type
-					media_type: it.media_type ?? typeForFile(it.mime_type, mediaType),
+					media_type: mediaType,
 					storage_path: it.storage_path,
 					external_url: it.external_url,
 					mime_type: it.mime_type,
-					creator: str(fd, 'creator'),
-					rights: str(fd, 'rights'),
-					bearing: items.length === 1 && str(fd, 'bearing') ? Number(str(fd, 'bearing')) % 360 : null,
-					source_id: sourceId
+					creator: it.creator,
+					rights: it.rights,
+					bearing: it.bearing,
+					source_id: it.source_id
 				});
 				if (mi.error) throw new FormError(`${it.title}: ${dbMessage(mi.error)}`);
 
-				// What it shows, and when: by default when it was captured
-				if (depictsIds.length) {
+				// What it shows, and when: the period given, or else when it was captured
+				if (it.depicts.length) {
+					const from = showsFrom?.date ? showsFrom : captured.from ? { date: captured.from, precision: captured.fromPrecision } : null;
+					const to = showsTo?.date ? showsTo : showsFrom?.date ? null : from;
 					const r = await sb.from('relations').insert(
-						depictsIds.map((depicts) => ({
+						it.depicts.map((depicts) => ({
 							subject_id: entity.id,
 							predicate: 'depicts',
 							object_id: depicts,
-							...t,
-							valid_from: t.valid_from ?? captured.from,
-							valid_from_precision: t.valid_from ? t.valid_from_precision : captured.fromPrecision,
-							valid_to: t.valid_to ?? (t.valid_from ? null : captured.from),
-							valid_to_precision: t.valid_to ? t.valid_to_precision : captured.fromPrecision,
-							source_id: t.source_id ?? sourceId
+							valid_from: from?.date ?? null,
+							valid_from_precision: from?.precision ?? 'year',
+							valid_to: to?.date ?? null,
+							valid_to_precision: to?.precision ?? 'year',
+							confidence: captured.approximate || showsFrom?.approximate || showsTo?.approximate ? 'approximate' : 'probable',
+							source_id: it.source_id
 						}))
 					);
 					if (r.error) throw new FormError(`${it.title}: ${dbMessage(r.error)}`);
 				}
 
-				// Tags (subject, topic, era...): only the ones ticked
-				if (tagIds.length) {
-					const r = await sb.from('entity_tags').insert(tagIds.map((tag_id) => ({ entity_id: entity.id, tag_id })));
+				if (it.tags.length) {
+					const r = await sb.from('entity_tags').insert(it.tags.map((tag_id) => ({ entity_id: entity.id, tag_id })));
 					if (r.error) throw new FormError(`${it.title}: ${dbMessage(r.error)}`);
 				}
 
-				// Where the camera stood (one photo at a time)
-				if (view && items.length === 1) {
+				// Where the camera stood
+				if (it.location) {
 					const r = await sb.rpc('add_geometry', {
 						p_entity: entity.id,
-						p_geojson: view,
+						p_geojson: { type: 'Point', coordinates: [it.location.lon, it.location.lat] },
 						p_role: 'viewpoint',
 						p_valid_from: captured.from,
 						p_valid_from_precision: captured.fromPrecision,
 						p_confidence: 'approximate'
 					});
-					if (r.error) throw new FormError(dbMessage(r.error));
+					if (r.error) throw new FormError(`${it.title}: ${dbMessage(r.error)}`);
 				}
-				made.push({ slug: entity.slug, name: it.title, storage_path: it.storage_path, external_url: it.external_url, mime_type: it.mime_type, media_type: it.media_type ?? typeForFile(it.mime_type, mediaType) });
+				made.push({ slug: entity.slug, name: it.title, storage_path: it.storage_path, external_url: it.external_url, mime_type: it.mime_type, media_type: mediaType });
 			}
 		} catch (e) {
-			if (e instanceof SyntaxError) return fail(400, { error: 'Invalid GeoJSON for the viewpoint.', made });
 			if (e instanceof FormError) return fail(400, { error: made.length ? `${e.message} (${made.length} added before that.)` : e.message, made });
 			throw e;
 		}

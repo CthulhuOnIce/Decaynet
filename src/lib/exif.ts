@@ -4,6 +4,17 @@
  * is offered, never filled in by itself.
  */
 export async function exifDate(file: File): Promise<string | null> {
+	return (await readExif(file))?.date ?? null;
+}
+
+/** Where a photo says it was taken (EXIF GPS), and which way the camera faced if it says. */
+export async function exifPlace(file: File): Promise<{ lon: number; lat: number; bearing: number | null } | null> {
+	return (await readExif(file))?.place ?? null;
+}
+
+type Exif = { date: string | null; place: { lon: number; lat: number; bearing: number | null } | null };
+
+async function readExif(file: File): Promise<Exif | null> {
 	if (!/jpe?g$/i.test(file.type) && !/\.jpe?g$/i.test(file.name)) return null;
 	try {
 		const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
@@ -17,12 +28,12 @@ export async function exifDate(file: File): Promise<string | null> {
 			off += 2 + len;
 		}
 	} catch {
-		// not readable: no date
+		// not readable: nothing
 	}
 	return null;
 }
 
-function readTiff(v: DataView, start: number): string | null {
+function readTiff(v: DataView, start: number): Exif {
 	const little = v.getUint16(start) === 0x4949;
 	const u16 = (o: number) => v.getUint16(start + o, little);
 	const u32 = (o: number) => v.getUint32(start + o, little);
@@ -46,13 +57,43 @@ function readTiff(v: DataView, start: number): string | null {
 		return out;
 	};
 	const text = (t: [number, number, number] | undefined) => (t && t[0] === 2 ? ascii(t[1] > 4 ? u32(t[2]) : t[2], t[1]) : null);
+	/** unsigned rationals (type 5), always stored elsewhere */
+	const rationals = (t: [number, number, number] | undefined) => {
+		if (!t || t[0] !== 5) return null;
+		const at = u32(t[2]);
+		return Array.from({ length: t[1] }, (_, i) => {
+			const d = u32(at + i * 8 + 4);
+			return d ? u32(at + i * 8) / d : 0;
+		});
+	};
 	const root = ifd(u32(4));
 	const exif = root.get(0x8769);
 	const sub = exif ? ifd(u32(exif[2])) : null;
 	const raw = text(sub?.get(0x9003)) ?? text(sub?.get(0x9004)) ?? text(root.get(0x0132));
 	const m = raw?.match(/^(\d{4}):(\d{2}):(\d{2})/);
-	if (!m || m[1] === '0000') return null;
-	return `${m[1]}-${m[2]}-${m[3]}`;
+	const date = m && m[1] !== '0000' ? `${m[1]}-${m[2]}-${m[3]}` : null;
+
+	let place: Exif['place'] = null;
+	try {
+		const gpsAt = root.get(0x8825);
+		if (gpsAt) {
+			const g = ifd(u32(gpsAt[2]));
+			const dms = (r: number[] | null) => (r && r.length >= 3 ? r[0] + r[1] / 60 + r[2] / 3600 : null);
+			// a one-letter reference (N/S, E/W) sits in the entry itself
+			const ref = (tag: number) => (g.get(tag) ? String.fromCharCode(v.getUint8(start + g.get(tag)![2])) : '');
+			let lat = dms(rationals(g.get(2)));
+			let lon = dms(rationals(g.get(4)));
+			if (lat != null && lon != null && (lat !== 0 || lon !== 0)) {
+				if (ref(1) === 'S') lat = -lat;
+				if (ref(3) === 'W') lon = -lon;
+				const dir = rationals(g.get(17))?.[0];
+				if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) place = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), bearing: dir != null && Number.isFinite(dir) ? Math.round(dir) % 360 : null };
+			}
+		}
+	} catch {
+		// no usable position
+	}
+	return { date, place };
 }
 
 /**
