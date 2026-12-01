@@ -261,7 +261,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
   - **Find in 1945–1950**: search what was there in the slider's year and the five before, by the names and addresses it had then. Type "Gary Arcade" with the slider at 1950 and the building comes up under that name, with its later name beside it, and anything already gone by the year is marked *gone*. Click a result to fly to it. The years follow the slider, and *More filters* opens advanced search with the same words and years;
   - toggle kinds (streets, buildings, spaces, water…);
   - choose how the modern street map (OpenStreetMap) behaves (*fade with time*, *always*, *hidden*);
-  - lay an **aerial photo** over it: Indiana's statewide orthophotos from IndianaMap (newest 2022–2025, 2016–2019, 2011–2013, 2005, 1998 and, for part of the state, the 1970s; public domain, up to 3–6 inches a pixel), or the USGS National Map's imagery anywhere in the US. *Match the year* shows the newest one flown by the slider's year. Indiana's are offered when the site's map is in Indiana. The choice and its strength are kept in the browser;
+  - lay an **aerial photo** over it: Indiana's statewide orthophotos from IndianaMap (newest 2022–2025, 2016–2019, 2011–2013, 2005, 1998 and, for six southwestern counties only, 1976–1979; public domain, up to 3–6 inches a pixel), the USGS National Map's imagery anywhere in the US, or layers the site adds (below). *Match the year* shows the newest one flown by the slider's year that has photos of where the map is; one with none there says so. Indiana's are offered when the site's map is in Indiana. The choice and its strength are kept in the browser;
   - switch each type of district (cities, historic districts, neighborhoods…) on or off;
   - filter to things carrying a tag, including its sub-traits.
 - **Events ±5 years** appear as glowing dots and in a list. Things fade with distance in time.
@@ -626,7 +626,7 @@ Tips are written only by the app server, after the captcha, rate-limit and honey
 | Section | Settings |
 |---|---|
 | Identity | Site name, tagline, region, **source code URL** (see [License](#license)), About page text |
-| Map | Default centre, zoom and year; earliest slider year; basemap tiles, attribution and fade behaviour |
+| Map | Default centre, zoom and year; earliest slider year; basemap tiles, attribution and fade behaviour; **aerial photo layers** of your own (an XYZ tile address, a WMS and its layer, or an ArcGIS MapServer / ImageServer and the layer number), each with the year or years it was flown, offered beside the built-in ones |
 | Accounts | Allow sign-ups; role given to new accounts |
 | Tips | On/off, intro text, images (count and size), **IP mode**, **captcha**, rate limit |
 | Analytics | **Matomo** (its address and site id, cookieless by default) and / or **Google Analytics** (a GA4 measurement id); whether signed-in people are counted, Do Not Track, and an optional consent banner |
@@ -820,7 +820,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

@@ -10,6 +10,16 @@
 	let lat = $state(20);
 	let zoom = $state(2);
 	let bounds = $state('');
+	// aerial photo layers added here (undefined: the database is from before them)
+	type Row = { label: string; from: string; to: string; url: string; layer: string; attribution: string };
+	let aerialRows = $state<Row[] | null>(null);
+	const blankRow = (): Row => ({ label: '', from: '', to: '', url: '', layer: '', attribution: '' });
+	$effect.pre(() => {
+		aerialRows =
+			s.aerial_layers === undefined
+				? null
+				: s.aerial_layers.map((a) => ({ label: a.label, from: String(a.from ?? ''), to: a.to && a.to !== a.from ? String(a.to) : '', url: a.url, layer: a.layer ?? '', attribution: a.attribution ?? '' }));
+	});
 	$effect.pre(() => {
 		captcha = s.tips_captcha_provider;
 		lon = s.map_center_lon;
@@ -105,6 +115,29 @@
 			</div>
 		</div>
 		<div class="field"><label for="ba">Basemap attribution (HTML)</label><input id="ba" name="basemap_attribution" value={s.basemap_attribution} /></div>
+		{#if aerialRows}
+			<fieldset class="aerials">
+				<legend>Aerial photo layers</legend>
+				<p class="hint">
+					Offered under <em>Aerial photo</em> on the map and in the workbench, beside the built-in ones (Indiana's statewide orthophotos where the map is in Indiana, and the USGS imagery). Use a
+					georeferenced service: an XYZ tile address (<code>…/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.png</code>), a WMS (with its layer name), or an ArcGIS
+					<code>…/MapServer</code> or <code>…/ImageServer</code> address (for a MapServer, the layer number of the year to show).
+				</p>
+				<input type="hidden" name="aerial_layers" value={JSON.stringify(aerialRows)} />
+				{#each aerialRows as r, i (i)}
+					<div class="aerial-row">
+						<input aria-label="Name" placeholder="Name (Gary 1965)" bind:value={r.label} />
+						<input aria-label="Year flown" placeholder="Year" inputmode="numeric" bind:value={r.from} class="yr" />
+						<input aria-label="To year (if several)" placeholder="to" inputmode="numeric" bind:value={r.to} class="yr" />
+						<input aria-label="Address" placeholder="https://…/MapServer" bind:value={r.url} class="url" />
+						<input aria-label="Layer" placeholder="Layer" bind:value={r.layer} class="yr" />
+						<input aria-label="Credit (HTML)" placeholder="Credit" bind:value={r.attribution} />
+						<button type="button" class="ghost small" aria-label="Remove {r.label || 'this layer'}" onclick={() => (aerialRows = aerialRows!.filter((_, j) => j !== i))}>×</button>
+					</div>
+				{/each}
+				<div><button type="button" class="small" onclick={() => (aerialRows = [...aerialRows!, blankRow()])}>+ Aerial layer</button></div>
+			</fieldset>
+		{/if}
 		<div class="field">
 			<label class="check">
 				<input type="checkbox" name="unstated_on" checked={s.unstated_color !== null} />
@@ -309,5 +342,23 @@
 	}
 	.secrets {
 		margin-top: 24px;
+	}
+	.aerials {
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius);
+		padding: 10px 12px;
+		display: grid;
+		gap: 6px;
+		margin: 8px 0;
+	}
+	.aerial-row {
+		display: grid;
+		grid-template-columns: 1.4fr 70px 70px 2.4fr 70px 1fr auto;
+		gap: 6px;
+	}
+	@media (max-width: 760px) {
+		.aerial-row {
+			grid-template-columns: 1fr 1fr;
+		}
 	}
 </style>

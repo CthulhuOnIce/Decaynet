@@ -1,17 +1,18 @@
 <script lang="ts">
 	// Which aerial photo shows over the streets: none, one flight, or "match the year" (the newest
 	// flown by the map's year), and how strongly.
-	import { aerialForYear, type Aerial } from '$lib/map/baselayers';
+	import { aerialForYear, covers, type Aerial } from '$lib/map/baselayers';
 
 	let {
 		id,
 		aerials,
 		year,
+		at = null,
 		aerial = $bindable(null),
 		opacity = $bindable(1)
-	}: { id: string; aerials: Aerial[]; year: number; aerial: string | null; opacity: number } = $props();
+	}: { id: string; aerials: Aerial[]; year: number; /** the middle of the map (lon, lat) */ at?: [number, number] | null; aerial: string | null; opacity: number } = $props();
 
-	const matched = $derived(aerialForYear(aerials, year));
+	const matched = $derived(aerialForYear(aerials, year, at));
 	const current = $derived(aerial === 'year' ? matched : (aerials.find((a) => a.id === aerial) ?? null));
 	const indiana = $derived(aerials.some((a) => a.indiana));
 </script>
@@ -21,13 +22,15 @@
 	<select {id} value={aerial ?? ''} onchange={(e) => (aerial = e.currentTarget.value || null)}>
 		<option value="">None</option>
 		<option value="year">Match the year ({matched ? matched.label : 'none yet'})</option>
-		{#each aerials as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
+		{#each aerials as a (a.id)}<option value={a.id}>{a.label}{covers(a, at) ? '' : ' — none here'}</option>{/each}
 	</select>
 	{#if aerial}
 		<label class="op" for="{id}-op">Strength {Math.round(opacity * 100)}%</label>
 		<input id="{id}-op" type="range" min="0.1" max="1" step="0.05" bind:value={opacity} />
 		{#if aerial === 'year' && !matched}
-			<p class="hint">No aerial was flown here by {year}.</p>
+			<p class="hint">None of these has photos of this place from {year} or before.</p>
+		{:else if current && !covers(current, at)}
+			<p class="hint">This one has no photos of where the map is.{current.note ? ` ${current.note}` : ''}</p>
 		{:else if current?.note}
 			<p class="hint">{current.note}</p>
 		{/if}

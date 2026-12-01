@@ -119,6 +119,8 @@
 	const aerials = aerialsFor(untrack(() => data.settings));
 	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
 	let baseLoaded = false;
+	/** the middle of the map: which aerials have pictures of it */
+	let mapCenter = $state<[number, number] | null>(null);
 	let scanOff = $state(false);
 	// condition (with "no condition yet" in the site's colour) or article status: shows the work left
 	let colorBy = $state<ColorBy>('condition');
@@ -1346,7 +1348,7 @@
 		const b = $state.snapshot(base);
 		if (baseLoaded) saveBase('workbench', b);
 	});
-	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year) : (aerials.find((a) => a.id === base.aerial) ?? null));
+	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year, mapCenter) : (aerials.find((a) => a.id === base.aerial) ?? null));
 	$effect(() => {
 		const a = aerial;
 		const o = base.opacity;
@@ -1841,7 +1843,11 @@
 				else if (redraw && tool === 'trace') insertCorner(c, e.point);
 				else pts = effectiveMode === 'point' ? [c] : [...pts, c];
 			});
-			m.on('moveend', () => saveView({ center: [m.getCenter().lng, m.getCenter().lat], zoom: m.getZoom() }));
+			mapCenter = [m.getCenter().lng, m.getCenter().lat];
+			m.on('moveend', () => {
+				mapCenter = [m.getCenter().lng, m.getCenter().lat];
+				saveView({ center: mapCenter, zoom: m.getZoom() });
+			});
 			m.on('move', () => top?.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }));
 			ready = true;
 			applyOverlay();
@@ -2364,6 +2370,7 @@
 					bind:hiddenKinds
 					bind:hiddenDistrictTypes
 					{aerials}
+					{mapCenter}
 					bind:aerial={base.aerial}
 					bind:aerialOpacity={base.opacity}
 					bind:scanOff

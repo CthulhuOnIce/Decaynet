@@ -37,7 +37,6 @@
 		const b = $state.snapshot(base);
 		if (baseLoaded) saveBase('map', b);
 	});
-	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year) : (aerials.find((a) => a.id === base.aerial) ?? null));
 	/** district types switched off ('' = districts with no type) */
 	let hiddenDistrictTypes = $state<string[]>([]);
 	/** what the map's colours mean: each place's condition, or its article's status (where the writing is) */
@@ -65,6 +64,8 @@
 		};
 	});
 	const initialSel = params.get('sel');
+	// the aerial shown: the one chosen, or (match the year) the newest with photos of this place by then
+	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year, view?.center ?? initialView?.center) : (aerials.find((a) => a.id === base.aerial) ?? null));
 
 	const NON_SPATIAL = ['person', 'organization', 'event', 'media'];
 	const spatialKinds = $derived(data.vocab.kinds.filter((k) => !NON_SPATIAL.includes(k.id)));
@@ -384,7 +385,7 @@
 						{/each}
 					</div>
 					<p class="hint">Hide it when the historical layout differs from today's streets.</p>
-					<AerialPicker id="map-aerial" {aerials} {year} bind:aerial={base.aerial} bind:opacity={base.opacity} />
+					<AerialPicker id="map-aerial" {aerials} {year} at={view?.center ?? initialView?.center} bind:aerial={base.aerial} bind:opacity={base.opacity} />
 					{#if data.user}<p class="hint"><a href="/workbench">Trace from a scanned map in the workbench →</a></p>{/if}
 				</div>
 

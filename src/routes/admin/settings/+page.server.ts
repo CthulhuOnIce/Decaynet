@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { invalidateSiteData, requirePermission } from '$lib/server/db';
 import { serviceClient } from '$lib/server/admin';
 import { dbMessage, str } from '$lib/server/forms';
+import { tileTemplate, type SiteAerial } from '$lib/map/baselayers';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -29,6 +30,36 @@ function parseBounds(v: string | null): number[] | null {
 	if (b.length !== 4 || !b.every(Number.isFinite) || b[2] <= b[0] || b[3] <= b[1])
 		throw new Error('Pan limit must be west,south,east,north (or empty).');
 	return b;
+}
+
+/** The aerial photo layers added here (sent as JSON by the form), checked. */
+function aerialsFrom(fd: FormData): { aerial_layers?: SiteAerial[] } {
+	const raw = fd.get('aerial_layers');
+	// a database from before the column: the form leaves the field out
+	if (raw === null) return {};
+	let rows: unknown;
+	try {
+		rows = JSON.parse(String(raw) || '[]');
+	} catch {
+		throw new Error('The aerial photo layers could not be read.');
+	}
+	if (!Array.isArray(rows)) throw new Error('The aerial photo layers could not be read.');
+	const out: SiteAerial[] = [];
+	for (const r of rows as Record<string, unknown>[]) {
+		const label = String(r.label ?? '').trim();
+		const url = String(r.url ?? '').trim();
+		if (!label && !url) continue;
+		if (!label) throw new Error(`An aerial layer needs a name (${url}).`);
+		const from = Math.round(Number(r.from));
+		const to = r.to === '' || r.to == null ? from : Math.round(Number(r.to));
+		if (!Number.isFinite(from) || from < 1800 || from > 2200 || !Number.isFinite(to) || to < from) throw new Error(`“${label}”: give the year it was flown (or from and to).`);
+		const layer = String(r.layer ?? '').trim() || undefined;
+		if (!tileTemplate(url, layer))
+			throw new Error(`“${label}”: the address must start https:// and be an XYZ template ({z}/{x}/{y}), a WMS, or an ArcGIS MapServer / ImageServer.`);
+		if (/wms/i.test(url) && !/\{z\}/.test(url) && !/(MapServer|ImageServer)\/?$/i.test(url.split('?')[0]) && !layer) throw new Error(`“${label}”: a WMS needs the layer to show.`);
+		out.push({ label, from, to, url, layer, attribution: String(r.attribution ?? '').trim() || undefined });
+	}
+	return { aerial_layers: out };
 }
 
 /** Matomo's address and site id, GA4's measurement id, and when they're used. */
@@ -96,7 +127,8 @@ export const actions: Actions = {
 				tips_captcha_provider: str(fd, 'tips_captcha_provider') ?? 'none',
 				tips_captcha_site_key: str(fd, 'tips_captcha_site_key'),
 				tips_rate_limit_per_hour: num(fd, 'tips_rate_limit_per_hour'),
-				...analyticsFrom(fd)
+				...analyticsFrom(fd),
+				...aerialsFrom(fd)
 			};
 			if (update.tips_captcha_provider !== 'none' && !update.tips_captcha_site_key)
 				throw new Error('A captcha provider needs a site key (and a secret below).');

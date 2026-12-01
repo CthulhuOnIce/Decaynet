@@ -3,6 +3,8 @@
 //  - Indiana's statewide flights, from the Indiana Geographic Information Office (IndianaMap),
 //    public domain (CC0). Each is drawn on request by IGIO's image server, at up to 3-6 inches a pixel.
 //  - The USGS National Map's imagery, for anywhere in the US (to zoom 16).
+//  - Any others an admin adds in Site settings (Map → Aerial photo layers): an XYZ tile URL, a WMS,
+//    or an ArcGIS MapServer / ImageServer (a university's scanned and georeferenced old flights).
 import type { Map as MLMap } from 'maplibre-gl';
 
 export interface Aerial {
@@ -15,16 +17,30 @@ export interface Aerial {
 	tileSize: number;
 	/** the closest zoom it has detail for (the map enlarges past it) */
 	maxzoom: number;
-	/** where it has pictures [west, south, east, north]: no requests outside */
-	bounds?: [number, number, number, number];
+	/** the box it has pictures in [west, south, east, north]: no requests outside */
+	bounds?: Box;
+	/** where exactly it has pictures, when that's less than its box (a few counties) */
+	areas?: Box[];
 	attribution: string;
 	note?: string;
 	/** an Indiana flight (offered when the site's map is in Indiana) */
 	indiana?: boolean;
 }
 
+type Box = [number, number, number, number];
+
 /** Indiana, a little generously */
-export const INDIANA: [number, number, number, number] = [-88.3, 37.7, -84.7, 41.95];
+export const INDIANA: Box = [-88.3, 37.7, -84.7, 41.95];
+
+/** the six counties Indiana's 1970s flights were scanned for (from the service's footprints) */
+const COUNTIES_1970S: Box[] = [
+	[-87.65, 39.222, -87.158, 39.639], // Vigo 1976
+	[-87.671, 38.887, -87.227, 39.276], // Sullivan 1979
+	[-87.781, 38.393, -87.056, 38.951], // Knox 1976
+	[-87.279, 38.89, -86.589, 39.205], // Greene 1977
+	[-87.291, 38.486, -86.874, 38.927], // Daviess 1979
+	[-87.255, 39.124, -86.924, 39.642] // Clay 1977
+];
 
 const IGIO = '<a href="https://www.indianamap.org/" target="_blank" rel="noopener">IndianaMap</a> / IGIO orthophotos (CC0)';
 /** one of IGIO's image services, drawn to fit each 512-pixel tile */
@@ -39,15 +55,16 @@ export const AERIALS: Aerial[] = [
 	{ id: 'in-1998', label: 'Indiana 1998 (black & white)', from: 1998, to: 1998, tiles: [igio('NRCS_1998')], tileSize: 512, maxzoom: 18, bounds: INDIANA, attribution: IGIO, indiana: true },
 	{
 		id: 'in-1970s',
-		label: 'Indiana 1970s (black & white)',
+		label: 'Indiana 1970s (6 counties, black & white)',
 		from: 1970,
 		to: 1979,
 		tiles: [igio('Indiana_1970s_Imagery')],
 		tileSize: 512,
 		maxzoom: 19,
 		bounds: [-87.79, 38.39, -86.58, 39.65],
+		areas: COUNTIES_1970S,
 		attribution: IGIO,
-		note: 'Only part of southwestern Indiana.',
+		note: 'Only Vigo, Sullivan, Knox, Greene, Daviess and Clay counties (1976–1979).',
 		indiana: true
 	},
 	{
@@ -62,23 +79,80 @@ export const AERIALS: Aerial[] = [
 	}
 ];
 
-type ViewLike = { map_center_lon?: number; map_center_lat?: number; map_bounds?: number[] | null } | null | undefined;
+/** An aerial an admin added in Site settings. */
+export interface SiteAerial {
+	label: string;
+	from: number;
+	to: number;
+	/** an XYZ template ({z}/{x}/{y}), a WMS address, or an ArcGIS MapServer / ImageServer address */
+	url: string;
+	/** which layer of a WMS or MapServer (its name or number) */
+	layer?: string;
+	attribution?: string;
+}
 
-/** The aerials worth offering for this site: Indiana's when its map is in Indiana, and the USGS one. */
-export function aerialsFor(s: ViewLike): Aerial[] {
+/** The tile address MapLibre asks for, from whatever kind of address was given. */
+export function tileTemplate(url: string, layer?: string): string | null {
+	const u = url.trim();
+	if (!/^https:\/\//.test(u)) return null;
+	if (/\{z\}|\{bbox-epsg-3857\}/.test(u)) return u;
+	const box = 'bbox={bbox-epsg-3857}';
+	const arcgis = /^(.*\/(MapServer|ImageServer))\/?(\?.*)?$/i.exec(u);
+	if (arcgis) {
+		const base = arcgis[1];
+		return /ImageServer$/i.test(base)
+			? `${base}/exportImage?${box}&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng&f=image`
+			: `${base}/export?${box}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&f=image${layer ? `&layers=show:${encodeURIComponent(layer)}` : ''}`;
+	}
+	if (/wms/i.test(u)) {
+		const base = u.split('?')[0];
+		return `${base}?service=WMS&request=GetMap&version=1.1.1&layers=${encodeURIComponent(layer ?? '')}&styles=&format=image/png&transparent=true&srs=EPSG:3857&width=512&height=512&${box}`;
+	}
+	return null;
+}
+
+function fromSite(x: SiteAerial, i: number): Aerial | null {
+	const t = tileTemplate(x.url, x.layer);
+	if (!t || !x.label) return null;
+	return {
+		id: `site-${i}`,
+		label: x.label,
+		from: Number(x.from) || 0,
+		to: Number(x.to) || Number(x.from) || 0,
+		tiles: [t],
+		tileSize: t.includes('{z}') ? 256 : 512,
+		maxzoom: 21,
+		attribution: x.attribution || ''
+	};
+}
+
+type SiteLike = { map_center_lon?: number; map_center_lat?: number; map_bounds?: number[] | null; aerial_layers?: SiteAerial[] | null } | null | undefined;
+
+/** The aerials worth offering for this site: Indiana's when its map is in Indiana, the site's own, and the USGS one. */
+export function aerialsFor(s: SiteLike): Aerial[] {
 	const b = s?.map_bounds;
 	const inIndiana =
 		Array.isArray(b) && b.length === 4
 			? b[0] < INDIANA[2] && b[2] > INDIANA[0] && b[1] < INDIANA[3] && b[3] > INDIANA[1]
 			: s?.map_center_lon != null && s?.map_center_lat != null && s.map_center_lon >= INDIANA[0] && s.map_center_lon <= INDIANA[2] && s.map_center_lat >= INDIANA[1] && s.map_center_lat <= INDIANA[3];
-	return AERIALS.filter((a) => !a.indiana || inIndiana);
+	const own = (s?.aerial_layers ?? []).map(fromSite).filter((a): a is Aerial => !!a);
+	const usgs = AERIALS.filter((a) => a.id === 'usgs');
+	return [...AERIALS.filter((a) => a.indiana && inIndiana), ...own, ...usgs].sort((a, b) => (a.id === 'usgs' ? 1 : b.id === 'usgs' ? -1 : b.from - a.from));
 }
 
-/** "Match the year": the newest of these flown by then (none before the first). */
-export function aerialForYear(list: Aerial[], year: number): Aerial | null {
-	const flown = list.filter((a) => a.from <= year && a.id !== 'usgs');
+/** Has it got pictures of this point (lon, lat)? Unknown coverage counts as yes. */
+export function covers(a: Aerial, at: [number, number] | null | undefined): boolean {
+	if (!at) return true;
+	const inBox = (b: Box) => at[0] >= b[0] && at[0] <= b[2] && at[1] >= b[1] && at[1] <= b[3];
+	if (a.areas) return a.areas.some(inBox);
+	return a.bounds ? inBox(a.bounds) : true;
+}
+
+/** "Match the year": the newest flown by then that has pictures of where the map is (none before the first). */
+export function aerialForYear(list: Aerial[], year: number, at?: [number, number] | null): Aerial | null {
+	const flown = list.filter((a) => a.from <= year && a.id !== 'usgs' && covers(a, at));
 	if (!flown.length) return year >= 2020 ? (list.find((a) => a.id === 'usgs') ?? null) : null;
-	return flown.reduce((best, a) => (a.from > best.from ? a : best));
+	return flown.reduce((best, a) => (a.from > best.from || (a.from === best.from && a.to > best.to) ? a : best));
 }
 
 /** What a viewer chose: an aerial's id, 'year' (match the map's year), or nothing; and how strongly it shows. */

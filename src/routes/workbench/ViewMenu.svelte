@@ -21,6 +21,7 @@
 		hiddenKinds = $bindable([]),
 		hiddenDistrictTypes = $bindable([]),
 		aerials,
+		mapCenter = null,
 		aerial = $bindable(null),
 		aerialOpacity = $bindable(1),
 		scanOff = $bindable(),
@@ -42,6 +43,7 @@
 		hiddenKinds: string[];
 		hiddenDistrictTypes: string[];
 		aerials: Aerial[];
+		mapCenter?: [number, number] | null;
 		aerial: string | null;
 		aerialOpacity: number;
 		scanOff: boolean;
@@ -118,7 +120,7 @@
 			<p class="hint">Hold <kbd>F</kbd> to flicker the scan.</p>
 		{/if}
 		<label class="check"><input type="checkbox" bind:checked={showBase} /> Streets (OpenStreetMap)</label>
-		<div class="field"><AerialPicker id="wb-aerial" {aerials} {year} bind:aerial bind:opacity={aerialOpacity} /></div>
+		<div class="field"><AerialPicker id="wb-aerial" {aerials} {year} at={mapCenter} bind:aerial bind:opacity={aerialOpacity} /></div>
 		{#if layerRows.length > 1}<LayerList rows={layerRows} shown={layerShown} ontoggle={ontogglelayer} {onorder} />{/if}
 	</div>
 </details>
