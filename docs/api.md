@@ -96,7 +96,9 @@ Import a page bundle. Needs the **bulk edit** and **edit content** permissions.
   source that's in two of them becoming one (also inside `{"bundle": …}`);
 - `{"bundle": …, "options": {…}, "dry_run": true, "choices": {…}}` (`application/json`): `choices`
   settle pages a preview couldn't place, by their `key`: `{"kind": "building"}` (a new page of that
-  kind), `{"use": "<slug>"}` (that existing page) or `{"skip": true}`;
+  kind), `{"use": "<slug>"}` (that existing page) or `{"skip": true}`; and `{"overwrite": true}` (with
+  `use`, or alone for a page it found) replaces that page's records with the bundle's instead of adding
+  to them, in each section the page gives (a section it leaves out is kept);
 - the facts CSV (`text/csv`).
 
 **Big bundles:** a bundle goes in as parts sized to finish inside the database's time limit (25 pages, then as many as the last part's time says fit, up to 100), each its own import batch; a part that runs out of time is halved and tried again. The response's `batch_ids` lists every part (`batch_id` is the first), and `parts` says how many there were.

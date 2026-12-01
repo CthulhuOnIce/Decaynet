@@ -4,7 +4,7 @@
  * and so does the facts CSV. See docs/bundles.md.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { BUNDLE_VERSION, fuzzyOut, normalizeBundle, type Bundle, type BundleOptions, type BundlePage, type BundleSource, type CanonicalPage } from '$lib/bundle';
+import { BUNDLE_VERSION, REPLACEABLE, fuzzyOut, normalizeBundle, type Bundle, type BundleOptions, type BundlePage, type BundleSource, type CanonicalPage } from '$lib/bundle';
 import { toCsv } from '$lib/csv';
 import { parseDelimited } from '$lib/tableImport';
 import { FormError, dbMessage } from './forms';
@@ -389,7 +389,13 @@ export interface ImportReport {
  * What to do with a page the last preview couldn't place (by its key, p0, p1…): make it a new page of
  * this kind, use this existing page (slug), or leave it out.
  */
-export type PageChoice = { kind?: string; use?: string; skip?: boolean };
+export type PageChoice = {
+	kind?: string;
+	use?: string;
+	skip?: boolean;
+	/** overwrite the page it's matched to: its records are replaced by the bundle's, section by section, rather than added to */
+	overwrite?: boolean;
+};
 
 /** Read a bundle (JSON, or the facts CSV) and run it, with any choices made in the preview: a preview changes nothing. */
 export async function runImport(sb: SupabaseClient, input: unknown, opts: BundleOptions, preview: boolean, choices: Record<string, PageChoice> = {}): Promise<ImportReport> {
@@ -401,11 +407,18 @@ export async function runImport(sb: SupabaseClient, input: unknown, opts: Bundle
 			const c = choices[p.key];
 			if (!c) return [p];
 			if (c.skip) return [];
+			let out: CanonicalPage = p;
 			// that page: found by its slug, before (and instead of) any name
-			if (c.use) return [{ ...p, id: undefined, slug: c.use, new: undefined }];
+			if (c.use) out = { ...p, id: undefined, slug: c.use, new: undefined };
 			// a new page of that kind, even if another page has a name like it
-			if (c.kind) return [{ ...p, kind: c.kind, new: true }];
-			return [p];
+			else if (c.kind) out = { ...p, kind: c.kind, new: true };
+			// the page it's matched to: its records in each section the bundle gives go, and the bundle's
+			// take their place (a section the bundle leaves out is kept; undo puts it all back)
+			if (c.overwrite) {
+				const given = new Set((p.given as string[] | undefined) ?? REPLACEABLE.filter((r) => r !== 'identity'));
+				out = { ...out, replace: REPLACEABLE.filter((r) => r === 'identity' || given.has(r)) };
+			}
+			return [out];
 		});
 		if (!bundle.pages.length) throw new FormError('Every page is left out: nothing to import.');
 	}
@@ -648,9 +661,11 @@ export function readChoices(v: unknown): Record<string, PageChoice> {
 	const out: Record<string, PageChoice> = {};
 	for (const [k, c] of Object.entries((o ?? {}) as Record<string, PageChoice>)) {
 		if (!/^p\d+$/.test(k) || !c || typeof c !== 'object') continue;
+		const overwrite = c.overwrite === true ? { overwrite: true } : {};
 		if (c.skip) out[k] = { skip: true };
-		else if (typeof c.use === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.use)) out[k] = { use: c.use };
+		else if (typeof c.use === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.use)) out[k] = { use: c.use, ...overwrite };
 		else if (typeof c.kind === 'string' && /^[a-z_]+$/.test(c.kind)) out[k] = { kind: c.kind };
+		else if (c.overwrite === true) out[k] = { overwrite: true };
 	}
 	return out;
 }

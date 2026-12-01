@@ -47,4 +47,14 @@ t('a district type comes through', () => {
 	const { bundle } = normalizeBundle({ pages: [{ name: 'Horace Mann', kind: 'district', district_type: 'Historic district' }] });
 	assert.equal(bundle.pages[0].district_type, 'Historic district');
 });
+t('the sections a page gives (what overwriting it replaces)', () => {
+	const { bundle } = normalizeBundle({
+		pages: [
+			{ name: 'A', kind: 'building', conditions: [{ status: 'vacant', from: '1990' }], facts: [] },
+			{ name: 'B', kind: 'building', address: '12 Broadway', geometry: { type: 'Point', coordinates: [-87.3, 41.6] } }
+		]
+	});
+	assert.deepEqual(bundle.pages[0].given, ['conditions', 'facts']);
+	assert.deepEqual(bundle.pages[1].given, ['addresses', 'shapes']);
+});
 console.log(`${n} bundle tests passed${process.exitCode ? ', some failed' : ''}`);

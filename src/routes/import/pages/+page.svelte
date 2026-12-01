@@ -6,6 +6,7 @@
 	import { CONFIDENCES } from '$lib/types';
 	import SourcePicker from '$lib/components/SourcePicker.svelte';
 	import { mergeBundles } from '$lib/bundle';
+	import { onMount } from 'svelte';
 
 	let { data, form } = $props();
 
@@ -18,16 +19,43 @@
 	// that kind), "use:<slug>" (that existing page), or nothing (leave it out). Sent with the next
 	// preview or import; editing the bundle starts again.
 	let choices = $state<Record<string, string>>({});
-	const encoded = $derived(
-		JSON.stringify(
-			Object.fromEntries(
-				Object.entries(choices)
-					.filter(([, v]) => v)
-					.map(([k, v]) => [k, v.startsWith('use:') ? { use: v.slice(4) } : { kind: v.slice(5) }])
-			)
-		)
-	);
+	// Overwrite, by page key: the page it's matched to has its records replaced by the bundle's
+	// (section by section: names, conditions, facts…, and its name and summary), not added to.
+	let overwrite = $state<Record<string, boolean>>({});
+	/** what each overwrite box starts as when it appears (it doesn't change the ones already there) */
+	let overwriteDefault = $state(false);
+	const OVERWRITE_KEY = 'decaynet-import-overwrite';
+	onMount(() => {
+		try {
+			overwriteDefault = localStorage.getItem(OVERWRITE_KEY) === '1';
+		} catch {
+			/* not kept */
+		}
+	});
+	function setOverwriteDefault(v: boolean) {
+		overwriteDefault = v;
+		try {
+			localStorage.setItem(OVERWRITE_KEY, v ? '1' : '0');
+		} catch {
+			/* not kept */
+		}
+	}
+	const encoded = $derived.by(() => {
+		const out: Record<string, { use?: string; kind?: string; overwrite?: boolean }> = {};
+		for (const [k, v] of Object.entries(choices)) if (v) out[k] = v.startsWith('use:') ? { use: v.slice(4) } : { kind: v.slice(5) };
+		for (const p of report?.pages ?? []) if (overwrite[p.key] && overwritable(p)) out[p.key] = { ...out[p.key], overwrite: true };
+		return JSON.stringify(out);
+	});
 	type Row = NonNullable<typeof report>['pages'][number];
+	/** a page that's already here (found, or picked as "It's …"): it can be overwritten */
+	const overwritable = (p: Row) => (p.action === 'matched' && !choices[p.key]?.startsWith('kind:')) || !!choices[p.key]?.startsWith('use:');
+	// each box starts as the default was when it appeared
+	$effect(() => {
+		if (!report?.preview) return;
+		for (const p of report.pages) if (overwritable(p) && !(p.key in overwrite)) overwrite[p.key] = overwriteDefault;
+	});
+	const overwriteRows = $derived(report?.preview ? report.pages.filter(overwritable) : []);
+	const overwriting = $derived(overwriteRows.filter((p) => overwrite[p.key]).length);
 	/** a page that can't go in as it is: no kind (or an unknown one), several candidates, only a similar name, not found */
 	const unplaced = (p: Row) => p.action === 'ambiguous' || p.action === 'similar' || p.action === 'not_found' || (p.action === 'error' && p.needs === 'kind');
 	const pickable = (p: Row) => unplaced(p) || !!choices[p.key];
@@ -39,7 +67,10 @@
 		if (!allKind) return;
 		for (const p of kindless) choices[p.key] = `kind:${allKind}`;
 	}
-	const restart = () => (choices = {});
+	const restart = () => {
+		choices = {};
+		overwrite = {};
+	};
 
 	let fileNotes = $state<string[]>([]);
 	let dragging = $state(false);
@@ -116,7 +147,7 @@
 	};
 	const countText = (c: Record<string, Record<string, number>>) =>
 		Object.entries(c)
-			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated', 'set', 'renamed'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
+			.map(([k, v]) => `${COUNT_LABELS[k] ?? k}: ${Object.entries(v).map(([what, n]) => (['identity', 'article', 'district_type'].includes(k) && ['written', 'appended', 'filled', 'replaced', 'kept', 'lifespan_updated', 'set', 'renamed'].includes(what) ? what.replace('_', ' ') : `${n} ${what.replace('_', ' ')}`)).join(', ')}`)
 			.join(' · ');
 	const ACTION: Record<string, { label: string; cls: string }> = {
 		created: { label: 'new page', cls: 'new' },
@@ -215,13 +246,18 @@
 			<label class="check"><input type="checkbox" name="match_names" checked /> Find pages by name</label>
 			<label class="check" title="A page found by its id or slug takes the name in the file. Its slug (its address) stays the same."><input type="checkbox" name="rename" checked /> Rename pages to the name given</label>
 			<label class="check"><input type="checkbox" name="private" checked={data.privateDefault} /> New pages are private</label>
+			<label class="check" title="Each page the preview finds gets an Overwrite box: ticked, the page's records are replaced by the bundle's (not added to). This sets how those boxes start; it doesn't change boxes already showing.">
+				<input type="checkbox" checked={overwriteDefault} onchange={(e) => setOverwriteDefault(e.currentTarget.checked)} /> Overwrite pages it finds (how the preview's boxes start)
+			</label>
 		</div>
 		<div class="row">
 			<button class="primary" disabled={!!busy || !text.trim()}>{busy === 'preview' ? 'Working it out…' : 'Preview'}</button>
 			{#if report?.preview}
 				<button formaction="?/apply" disabled={!!busy || !text.trim()}>{busy === 'apply' ? 'Importing…' : 'Import it'}</button>
 				<span class="muted small">
-					Imports what you previewed: the bundle as it is in the box now{Object.values(choices).some(Boolean) ? ', with your choices for the pages it couldn’t place' : ''}.
+					Imports what you previewed: the bundle as it is in the box now{Object.values(choices).some(Boolean) ? ', with your choices for the pages it couldn’t place' : ''}{overwriting
+						? `, overwriting ${overwriting} page${overwriting === 1 ? '' : 's'}`
+						: ''}.
 				</span>
 			{/if}
 		</div>
@@ -278,6 +314,14 @@
 					<ul class="small problems">{#each report.problems as p, i (i)}<li>{p}</li>{/each}</ul>
 				</details>
 			{/if}
+			{#if overwriteRows.length}
+				<p class="row small ow-bar">
+					<span>Overwrite <strong>{overwriting}</strong> of the {overwriteRows.length} page{overwriteRows.length === 1 ? '' : 's'} it found:</span>
+					<button type="button" class="linkish" onclick={() => overwriteRows.forEach((p) => (overwrite[p.key] = true))}>all</button>
+					<button type="button" class="linkish" onclick={() => overwriteRows.forEach((p) => (overwrite[p.key] = false))}>none</button>
+					<span class="muted">· ticked, a page's records are replaced by the bundle's, not added to (undo puts them back). Preview again to see what goes.</span>
+				</p>
+			{/if}
 			<div class="table-wrap">
 				<table class="report">
 					<thead><tr><th scope="col">Page</th><th scope="col">Is</th><th scope="col">What it adds</th></tr></thead>
@@ -292,6 +336,11 @@
 								<td>
 									{#if p.needs === 'kind'}<span class="act warn">needs a kind</span>{:else}<span class="act {ACTION[p.action]?.cls}">{ACTION[p.action]?.label ?? p.action}</span>{/if}
 									{#if p.matched_by}<div class="muted small">by {p.matched_by}{#if p.slug}: <a href="/e/{p.slug}" target="_blank" rel="noopener">{p.slug}</a>{/if}</div>{/if}
+									{#if report.preview && overwritable(p)}
+										<label class="check small ow" title="Replace this page's records with the bundle's, section by section (names, conditions, facts, addresses, links, shapes, tags, banners, its name and summary), instead of adding to them. Undo puts them back.">
+											<input type="checkbox" bind:checked={overwrite[p.key]} /> Overwrite
+										</label>
+									{/if}
 									{#if report.preview && pickable(p)}
 										<label class="sr-only" for="pick-{p.key}">What to do with {p.name}</label>
 										<select id="pick-{p.key}" class="pick" class:set={!!choices[p.key]} bind:value={choices[p.key]}>
@@ -503,5 +552,28 @@ curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization
 		border-radius: var(--radius);
 		font-size: 0.78rem;
 		line-height: 1.45;
+	}
+	.ow {
+		display: flex;
+		gap: 5px;
+		align-items: center;
+		margin-top: 4px;
+	}
+	.ow input {
+		width: auto;
+		margin: 0;
+	}
+	.ow-bar {
+		gap: 6px;
+		align-items: baseline;
+		flex-wrap: wrap;
+	}
+	.linkish {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: var(--rust-2);
+		text-decoration: underline;
+		cursor: pointer;
 	}
 </style>

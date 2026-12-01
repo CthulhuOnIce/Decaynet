@@ -146,6 +146,15 @@ doesn't have, several candidates, only a similar name): pick a kind to make it a
 all the pages without one, at once), pick the existing page it is, or leave it out. Your choices go with
 the next preview and the import. From a program, send them as `choices` (see [agents.md](agents.md)).
 
+**Overwrite** (a box on each page the preview found, or picked as an existing page): ticked, the import
+swaps the page's records for the bundle's instead of adding to them. In each section the page gives
+(names, conditions, facts, addresses, links, shapes, tags, banners; `"facts": []` gives none) the old
+records go and the bundle's take their place, and its name, summary and lifespan are the bundle's. A
+section the page leaves out is kept as it is, and the article is the bundle's either way. Undo puts it
+all back. *Overwrite pages it finds*, by the box for the bundle, sets how those boxes start (it's
+remembered, and doesn't change boxes already showing); *all* / *none* above the preview ticks them at once.
+In a bundle, the same is `"replace": ["identity", "names", …]` on a page.
+
 - **Two pages match equally:** the page is left out, and both are listed, to say which (give its `slug`).
 - **None matches, but one has a very similar name** (*Palace Theatre Building* and *Palace Theater*):
   the page is left out and the candidates are listed. Give the slug if it's one of them, or add

@@ -425,6 +425,22 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 			replace: arr(p.replace as string[]).filter((r) => (REPLACEABLE as readonly string[]).includes(r))
 		};
 
+		// the sections the page itself gives (by any of their names), even empty ("facts": [] says
+		// it has none): what overwriting it replaces. A section left out is kept as it is.
+		const SECTION_KEYS: Record<string, string[]> = {
+			names: ['names'],
+			conditions: ['conditions', 'statuses', 'condition', 'status'],
+			facts: ['facts', 'attributes'],
+			addresses: ['addresses', 'address'],
+			links: ['links', 'relations', 'relationships'],
+			shapes: ['shapes', 'geometry', 'geometries'],
+			tags: ['tags', 'categories'],
+			banners: ['banners']
+		};
+		page.given = Object.entries(SECTION_KEYS)
+			.filter(([sec, keys]) => keys.some((k) => k in p) || (page[sec] as unknown[]).length > 0)
+			.map(([sec]) => sec);
+
 		for (const k of ['conditions', 'facts', 'links', 'tags'] as const) {
 			for (const [j, it] of (page[k] as Record<string, unknown>[]).entries()) {
 				const need = { conditions: 'status', facts: 'key', links: 'predicate', tags: 'tag' }[k];
@@ -461,7 +477,7 @@ export function normalizeBundle(input: unknown): { bundle: CanonicalBundle; prob
 	return { bundle: { sources, pages }, problems: problems.list };
 }
 
-const LISTS = ['aka', 'names', 'conditions', 'facts', 'addresses', 'links', 'shapes', 'tags', 'external_ids', 'banners', 'replace'];
+const LISTS = ['aka', 'names', 'conditions', 'facts', 'addresses', 'links', 'shapes', 'tags', 'external_ids', 'banners', 'replace', 'given'];
 function mergeInto(into: CanonicalPage, from: CanonicalPage) {
 	for (const [k, v] of Object.entries(from)) {
 		if (k === 'key') continue;
