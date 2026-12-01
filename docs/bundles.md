@@ -237,6 +237,7 @@ it goes:
 - **Each part** is its own import batch, labelled *(part 2)*. A bundle that fits in one is a single
   batch, as before.
 - **Links between pages in different parts** are made last, once both pages exist.
+- **Sources:** each part carries only the sources its pages cite (an exported bundle has every source its pages cite, often hundreds), and existing ones are found by id, link or title through indexes.
 - **Pages with similar names in the same bundle** are never held back as possible duplicates of each other.
 - **The report** covers the whole bundle, and the import page's *Undo the whole import* takes back every part. `POST /api/import` returns them all as `batch_ids`.
 - **If a part fails,** the parts before it stay in, and the error says how many.

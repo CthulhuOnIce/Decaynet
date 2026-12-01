@@ -443,6 +443,22 @@ function takePart(pages: CanonicalPage[], from: number, n: number): CanonicalPag
 	return out;
 }
 
+/**
+ * The bundle's sources these pages cite (by key in a fact's "source", a [cite:key] in an article,
+ * or by id or title), and the import's default one. An exported bundle carries every source its
+ * pages cite, hundreds of them; each part needs only its own. Matching by text can take one too
+ * many, never one too few.
+ */
+function citedSources(sources: unknown[], pages: CanonicalPage[], fallback?: string): unknown[] {
+	if (sources.length <= 20) return sources;
+	const text = JSON.stringify(pages);
+	return sources.filter((x) => {
+		const src = x as { key?: string; id?: string; title?: string };
+		// as it's written in the JSON (a quote or backslash in a title is escaped there)
+		return [src.key, src.id, src.title].some((k) => !!k && (text.includes(JSON.stringify(k).slice(1, -1)) || k === fallback));
+	});
+}
+
 type Link = { target?: string; target_key?: string; [k: string]: unknown };
 type PageResult = ImportReport['pages'][number];
 
@@ -493,7 +509,7 @@ async function runInParts(
 			const n = partNo + 1;
 			const started = Date.now();
 			const { data, error } = await sb.rpc('import_pages', {
-				p_bundle: { sources: bundle.sources, pages },
+				p_bundle: { sources: citedSources(bundle.sources, pages, opts.source), pages },
 				p_opts: { ...opts, label: whole ? label || undefined : `${label ? `${label} ` : ''}(part ${n})`, not_similar: made },
 				p_preview: preview
 			});
@@ -590,7 +606,7 @@ async function runInParts(
 						const own = results.get(keyOf.get(pr.entity_id ?? '') ?? '');
 						if (own) {
 							addCounts((own.counts ??= {}), pr.counts);
-							own.warnings = [...(own.warnings ?? []), ...(pr.warnings ?? [])];
+							own.warnings = [...new Set([...(own.warnings ?? []), ...(pr.warnings ?? [])])];
 						}
 					}
 				}
