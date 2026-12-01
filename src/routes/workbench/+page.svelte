@@ -40,7 +40,8 @@
 		type XY
 	} from '$lib/map/georef';
 	import type { CrossingHit, CrossingLookup } from '$lib/map/crossings';
-	import { baseStyle, colorFeatures, mapView, snapshotLayers, type ColorBy } from '$lib/map/style';
+	import { baseStyle, colorFeatures, mapView, snapshotLayers, visibleFeatures, type ColorBy } from '$lib/map/style';
+	import { aerialForYear, aerialsFor, loadBase, saveBase, setAerial, type BaseChoice } from '$lib/map/baselayers';
 	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
 	import { can } from '$lib/perms';
 	import { yearToDate } from '$lib/time';
@@ -108,6 +109,16 @@
 	// What the map shows (the View controls on the map, in every tool)
 	let showShapes = $state(true); // existing shapes: hide them to trace without the old footprint in the way (H)
 	let showBase = $state(true);
+	// kinds of shape and types of district switched off: left out of the map's data, so they can't be
+	// seen, selected (click, box or lasso) or snapped to
+	let hiddenKinds = $state<string[]>([]);
+	let hiddenDistrictTypes = $state<string[]>([]);
+	/** the snapshot as shown: without what's switched off */
+	const shownSnap = () => visibleFeatures(lastSnap, { kinds: hiddenKinds, districtTypes: hiddenDistrictTypes });
+	// an aerial photo over the streets (kept in this browser)
+	const aerials = aerialsFor(untrack(() => data.settings));
+	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
+	let baseLoaded = false;
 	let scanOff = $state(false);
 	// condition (with "no condition yet" in the site's colour) or article status: shows the work left
 	let colorBy = $state<ColorBy>('condition');
@@ -1300,7 +1311,7 @@
 			if (Array.isArray(c) && typeof c[0] === 'number') out.push([c[0] as number, c[1] as number]);
 			else if (Array.isArray(c)) c.forEach(walk);
 		};
-		for (const f of lastSnap.features) if (f.geometry && 'coordinates' in f.geometry) walk(f.geometry.coordinates);
+		for (const f of shownSnap().features) if (f.geometry && 'coordinates' in f.geometry) walk(f.geometry.coordinates);
 		return out;
 	}
 
@@ -1314,11 +1325,39 @@
 		void [showShapes, showBase];
 		untrack(applyView);
 	});
+	// a kind or district type switched off: off the map, and out of the selection
+	$effect(() => {
+		void [hiddenKinds.join(','), hiddenDistrictTypes.join(',')];
+		untrack(() => {
+			if (map && ready && map.getSource('snapshot')) {
+				(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
+				highlight(highlightIds);
+			}
+			const on = new Set(shownSnap().features.map((f) => String(f.properties?.id)));
+			if (selected.some((x) => !on.has(x.id))) selected = selected.filter((x) => on.has(x.id));
+		});
+	});
+	// the aerial photo, and the viewer's choice of it kept for next time
+	onMount(() => {
+		base = loadBase('workbench', base);
+		baseLoaded = true;
+	});
+	$effect(() => {
+		const b = $state.snapshot(base);
+		if (baseLoaded) saveBase('workbench', b);
+	});
+	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year) : (aerials.find((a) => a.id === base.aerial) ?? null));
+	$effect(() => {
+		const a = aerial;
+		const o = base.opacity;
+		if (!ready || !map) return;
+		untrack(() => setAerial(map!, a, o));
+	});
 	// re-colour what's loaded when the colouring changes
 	$effect(() => {
 		const by = colorBy;
 		untrack(() => {
-			if (map && ready && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(lastSnap, by));
+			if (map && ready && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), by));
 		});
 	});
 
@@ -1674,7 +1713,7 @@
 		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1&_=${refreshKey}`);
 		if (!res.ok) return;
 		lastSnap = await res.json();
-		(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(lastSnap, colorBy));
+		(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
 		highlight(highlightIds);
 	}
 
@@ -2322,6 +2361,11 @@
 					onorder={setRows}
 					bind:showShapes
 					bind:showBase
+					bind:hiddenKinds
+					bind:hiddenDistrictTypes
+					{aerials}
+					bind:aerial={base.aerial}
+					bind:aerialOpacity={base.opacity}
 					bind:scanOff
 					bind:colorBy
 					bind:opacity

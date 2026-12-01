@@ -2,7 +2,8 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { GeoJSONSource, Map as MLMap, MapGeoJSONFeature, Popup } from 'maplibre-gl';
-	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, type ColorBy } from '$lib/map/style';
+	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, visibleFeatures, type ColorBy } from '$lib/map/style';
+	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { yearToDate } from '$lib/time';
 	import type { Picked } from '$lib/types';
 	import { page } from '$app/state';
@@ -16,6 +17,9 @@
 		moments = true,
 		tag = null,
 		basemap = 'fade',
+		aerial = null,
+		aerialOpacity = 1,
+		hiddenDistrictTypes = [],
 		colorBy = 'condition',
 		selected = null,
 		center = undefined,
@@ -39,6 +43,11 @@
 		tag?: string | null;
 		/** fade: modern map fades as you go back · always · hidden */
 		basemap?: 'fade' | 'always' | 'hidden';
+		/** an aerial photo over the streets (see baselayers.ts), and how strongly it shows */
+		aerial?: Aerial | null;
+		aerialOpacity?: number;
+		/** district types not drawn ('' = districts with no type) */
+		hiddenDistrictTypes?: string[];
 		/** colour features by their condition or by their article's status */
 		colorBy?: ColorBy;
 		selected?: string | null;
@@ -69,12 +78,24 @@
 	let fetchedBox: number[] = [];
 	let fitNext = false;
 	let lastFc: GeoJSON.FeatureCollection | null = null;
-	// switching what the map is coloured by re-colours what's loaded (no refetch)
+	/** what's loaded, as shown: without the district types switched off, coloured as chosen */
+	const shown = (fc: GeoJSON.FeatureCollection) => colorFeatures(visibleFeatures(fc, { districtTypes: hiddenDistrictTypes }), colorBy);
+	// switching the colouring or a district type re-draws what's loaded (no refetch)
 	$effect(() => {
-		const by = colorBy;
+		void [colorBy, hiddenDistrictTypes.join(',')];
 		untrack(() => {
-			if (map && lastFc && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(lastFc, by));
+			if (map && lastFc && map.getSource('snapshot')) {
+				(map.getSource('snapshot') as GeoJSONSource).setData(shown(lastFc));
+				applySelection(true);
+			}
 		});
+	});
+	// the aerial photo
+	$effect(() => {
+		const a = aerial;
+		const o = aerialOpacity;
+		if (!ready || !map) return;
+		untrack(() => setAerial(map!, a, o));
 	});
 
 	/** Current view expanded by half its size on each side, rounded so cache keys repeat. */
@@ -121,7 +142,7 @@
 			if (ctrl.signal.aborted) return;
 			const fc = snap as GeoJSON.FeatureCollection;
 			lastFc = fc;
-			(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(fc, colorBy));
+			(map.getSource('snapshot') as GeoJSONSource).setData(shown(fc));
 			// A neutral install has no configured view; frame its data instead of the whole world.
 			if (fitNext) {
 				fitNext = false;

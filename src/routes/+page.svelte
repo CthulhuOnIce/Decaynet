@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import TimeMachineMap from '$lib/components/TimeMachineMap.svelte';
 	import YearSlider from '$lib/components/YearSlider.svelte';
 	import TagSelect from '$lib/components/TagSelect.svelte';
@@ -13,6 +13,9 @@
 	import { looksLikeAddress } from '$lib/address';
 	import { coordsLabel, nearestReading, parseCoords } from '$lib/coords';
 	import { TIME_WINDOW, type SearchResult } from '$lib/advancedSearch';
+	import { aerialForYear, aerialsFor, loadBase, saveBase, type BaseChoice } from '$lib/map/baselayers';
+	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
+	import DistrictTypeToggles from '$lib/components/map/DistrictTypeToggles.svelte';
 
 	let { data } = $props();
 
@@ -22,6 +25,21 @@
 		untrack(() => Math.max(data.minYear, Math.min(data.maxYear, Number(params.get('y')) || loadYear() || data.settings.default_year)))
 	);
 	let basemap = $state(untrack(() => data.settings.basemap_mode));
+	// an aerial photo over the streets (kept in this browser)
+	const aerials = $derived(aerialsFor(data.settings));
+	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
+	let baseLoaded = false;
+	onMount(() => {
+		base = loadBase('map', base);
+		baseLoaded = true;
+	});
+	$effect(() => {
+		const b = $state.snapshot(base);
+		if (baseLoaded) saveBase('map', b);
+	});
+	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year) : (aerials.find((a) => a.id === base.aerial) ?? null));
+	/** district types switched off ('' = districts with no type) */
+	let hiddenDistrictTypes = $state<string[]>([]);
 	/** what the map's colours mean: each place's condition, or its article's status (where the writing is) */
 	let colorBy = $state<ColorBy>('condition');
 	let selected = $state<string | null>(params.get('sel'));
@@ -243,6 +261,9 @@
 			moments={showMoments}
 			{selected}
 			{basemap}
+			{aerial}
+			aerialOpacity={base.opacity}
+			{hiddenDistrictTypes}
 			{colorBy}
 			center={initialView?.center}
 			zoom={initialView?.zoom}
@@ -341,16 +362,7 @@
 							<span class="sw" style:background={k.color}></span>{k.plural}
 						</label>
 						{#if k.id === 'district' && kindsOn.district && data.vocab.districtTypes?.length}
-							<!-- how each kind of district is drawn -->
-							<ul class="dt-key" aria-label="District types">
-								{#each data.vocab.districtTypes as t (t.id)}
-									<li>
-										<svg width="22" height="10" aria-hidden="true"
-											><line x1="1" y1="5" x2="21" y2="5" stroke={t.color} stroke-width={Math.max(1, Math.min(3, t.line_width))} stroke-linecap="round" stroke-dasharray={t.line_style === 'dashed' ? '4 3' : t.line_style === 'dotted' ? '0.5 3' : null} /></svg
-										>{t.plural ?? t.label}
-									</li>
-								{/each}
-							</ul>
+							<DistrictTypeToggles types={data.vocab.districtTypes} bind:hidden={hiddenDistrictTypes} />
 						{/if}
 					{/each}
 					<label class="check" title="Draw demolished buildings and vacated streets as dashed outlines">
@@ -364,13 +376,15 @@
 				</div>
 
 				<div class="group">
-					<div class="eyebrow">Modern basemap</div>
-					<div class="seg" role="radiogroup" aria-label="Modern basemap">
+					<div class="eyebrow">Base map</div>
+					<div class="small sub">Streets (OpenStreetMap)</div>
+					<div class="seg" role="radiogroup" aria-label="Streets (OpenStreetMap)">
 						{#each [['fade', 'Fade with time'], ['always', 'Always'], ['hidden', 'Hidden']] as [v, l] (v)}
 							<button class:on={basemap === v} onclick={() => (basemap = v as typeof basemap)} role="radio" aria-checked={basemap === v}>{l}</button>
 						{/each}
 					</div>
 					<p class="hint">Hide it when the historical layout differs from today's streets.</p>
+					<AerialPicker id="map-aerial" {aerials} {year} bind:aerial={base.aerial} bind:opacity={base.opacity} />
 					{#if data.user}<p class="hint"><a href="/workbench">Trace from a scanned map in the workbench →</a></p>{/if}
 				</div>
 
@@ -623,18 +637,8 @@
 			width: 210px;
 		}
 	}
-	.dt-key {
-		list-style: none;
-		margin: -2px 0 4px 26px;
-		padding: 0;
-		display: grid;
-		gap: 1px;
-		font-size: 0.78rem;
-		color: var(--muted);
-	}
-	.dt-key li {
-		display: flex;
-		align-items: center;
-		gap: 6px;
+	.sub {
+		color: var(--ink-2);
+		margin: 0 0 3px;
 	}
 </style>

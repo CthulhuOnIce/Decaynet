@@ -401,6 +401,24 @@ export function colorFeatures(fc: GeoJSON.FeatureCollection, by: ColorBy): GeoJS
 	return { ...fc, features: [...features, ...districtLabels(fc.features)] };
 }
 
+/**
+ * Only what's switched on: leaves out the kinds hidden, and districts of the types hidden ('' is a
+ * district with no type). What isn't in the map's data can't be seen, clicked, selected or snapped to.
+ */
+export function visibleFeatures(fc: GeoJSON.FeatureCollection, hide: { kinds?: string[]; districtTypes?: string[] } = {}): GeoJSON.FeatureCollection {
+	const kinds = new Set(hide.kinds ?? []);
+	const types = new Set(hide.districtTypes ?? []);
+	if (!kinds.size && !types.size) return fc;
+	return {
+		...fc,
+		features: fc.features.filter((f) => {
+			const k = f.properties?.kind;
+			if (kinds.has(k)) return false;
+			return !(k === 'district' && types.has(f.properties?.district_type ?? ''));
+		})
+	};
+}
+
 type Ring = [number, number][];
 const ringArea = (r: Ring) => r.reduce((a, [x, y], i) => { const [x2, y2] = r[(i + 1) % r.length]; return a + x * y2 - x2 * y; }, 0) / 2;
 function insideRing(r: Ring, x: number, y: number) {

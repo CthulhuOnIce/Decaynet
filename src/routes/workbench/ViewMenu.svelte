@@ -2,6 +2,9 @@
 	// What the map shows, in every tool: the existing shapes and how they're coloured, the scan
 	// (opacity, blend or swipe), the base map and the order of the layers.
 	import type { ColorBy } from '$lib/map/style';
+	import type { Aerial } from '$lib/map/baselayers';
+	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
+	import DistrictTypeToggles from '$lib/components/map/DistrictTypeToggles.svelte';
 	import LayerList, { type LayerRow } from './LayerList.svelte';
 	import type { PageData } from './$types';
 
@@ -15,6 +18,11 @@
 		onorder,
 		showShapes = $bindable(),
 		showBase = $bindable(),
+		hiddenKinds = $bindable([]),
+		hiddenDistrictTypes = $bindable([]),
+		aerials,
+		aerial = $bindable(null),
+		aerialOpacity = $bindable(1),
 		scanOff = $bindable(),
 		colorBy = $bindable(),
 		opacity = $bindable(),
@@ -30,11 +38,23 @@
 		onorder: (keys: string[]) => void;
 		showShapes: boolean;
 		showBase: boolean;
+		/** kinds of shape and district types switched off (not drawn, selected or snapped to) */
+		hiddenKinds: string[];
+		hiddenDistrictTypes: string[];
+		aerials: Aerial[];
+		aerial: string | null;
+		aerialOpacity: number;
 		scanOff: boolean;
 		colorBy: ColorBy;
 		opacity: number;
 		compare: 'blend' | 'swipe';
 	} = $props();
+
+	const NON_SPATIAL = ['person', 'organization', 'event', 'media'];
+	const kinds = $derived(data.vocab.kinds.filter((k) => !NON_SPATIAL.includes(k.id)));
+	function toggleKind(id: string, on: boolean) {
+		hiddenKinds = on ? hiddenKinds.filter((x) => x !== id) : [...hiddenKinds, id];
+	}
 
 	let menu: HTMLDetailsElement;
 	// Escape closes the menu (and gives focus back to its button)
@@ -56,6 +76,24 @@
 	<div class="viewpanel">
 		<label class="check"><input type="checkbox" bind:checked={showShapes} /> Existing shapes <kbd>H</kbd></label>
 		<p class="hint">Hidden: only the base map and scan show, and new corners don't snap to the old shapes.</p>
+		{#if showShapes}
+			<ul class="kinds" aria-label="Kinds of shape shown">
+				{#each kinds as k (k.id)}
+					<li>
+						<label class="check"
+							><input type="checkbox" checked={!hiddenKinds.includes(k.id)} onchange={(e) => toggleKind(k.id, e.currentTarget.checked)} /><span
+								class="sw"
+								style:background={k.color}
+							></span>{k.plural}</label
+						>
+						{#if k.id === 'district' && !hiddenKinds.includes('district') && data.vocab.districtTypes?.length}
+							<DistrictTypeToggles types={data.vocab.districtTypes} bind:hidden={hiddenDistrictTypes} />
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if hiddenKinds.length || hiddenDistrictTypes.length}<p class="hint">What's switched off can't be selected or snapped to.</p>{/if}
+		{/if}
 		<div class="seg color-by" role="radiogroup" aria-label="Colour the shapes by">
 			<button class:on={colorBy === 'condition'} role="radio" aria-checked={colorBy === 'condition'} onclick={() => (colorBy = 'condition')}>Condition</button>
 			<button class:on={colorBy === 'article'} role="radio" aria-checked={colorBy === 'article'} onclick={() => (colorBy = 'article')}>Article status</button>
@@ -79,7 +117,8 @@
 			</div>
 			<p class="hint">Hold <kbd>F</kbd> to flicker the scan.</p>
 		{/if}
-		<label class="check"><input type="checkbox" bind:checked={showBase} /> Base map</label>
+		<label class="check"><input type="checkbox" bind:checked={showBase} /> Streets (OpenStreetMap)</label>
+		<div class="field"><AerialPicker id="wb-aerial" {aerials} {year} bind:aerial bind:opacity={aerialOpacity} /></div>
 		{#if layerRows.length > 1}<LayerList rows={layerRows} shown={layerShown} ontoggle={ontogglelayer} {onorder} />{/if}
 	</div>
 </details>
@@ -113,6 +152,20 @@
 	}
 	.viewpanel .hint {
 		margin: -2px 0 4px 22px;
+	}
+	.kinds {
+		list-style: none;
+		margin: -2px 0 2px 22px;
+		padding: 0;
+		display: grid;
+		gap: 1px;
+	}
+	.kinds .sw {
+		display: inline-block;
+		width: 10px;
+		height: 10px;
+		border-radius: 2px;
+		margin-right: 5px;
 	}
 	.legend-row {
 		display: flex;

@@ -260,7 +260,9 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
 - **Layers panel:**
   - **Find in 1945–1950**: search what was there in the slider's year and the five before, by the names and addresses it had then. Type "Gary Arcade" with the slider at 1950 and the building comes up under that name, with its later name beside it, and anything already gone by the year is marked *gone*. Click a result to fly to it. The years follow the slider, and *More filters* opens advanced search with the same words and years;
   - toggle kinds (streets, buildings, spaces, water…);
-  - choose how the modern basemap behaves (*fade with time*, *always*, *hidden*);
+  - choose how the modern street map (OpenStreetMap) behaves (*fade with time*, *always*, *hidden*);
+  - lay an **aerial photo** over it: Indiana's statewide orthophotos from IndianaMap (newest 2022–2025, 2016–2019, 2011–2013, 2005, 1998 and, for part of the state, the 1970s; public domain, up to 3–6 inches a pixel), or the USGS National Map's imagery anywhere in the US. *Match the year* shows the newest one flown by the slider's year. Indiana's are offered when the site's map is in Indiana. The choice and its strength are kept in the browser;
+  - switch each type of district (cities, historic districts, neighborhoods…) on or off;
   - filter to things carrying a tag, including its sub-traits.
 - **Events ±5 years** appear as glowing dots and in a list. Things fade with distance in time.
 - **Districts have types:** city, historic district, neighborhood, ward or subdivision, chosen on the district's page (*Edit facts*).
@@ -418,7 +420,8 @@ The modern grid is a poor guide to the past. The lakefront was filled for the mi
 
 - **Everything has dated geometry.** Streets, parcels, shorelines (`water`) and terrain (`landform`) can each carry several shapes over time.
 - **Ended things become ghosts.** You can still see the old grid after it's gone.
-- **The basemap can be hidden** (Layers → Modern basemap → *Hidden*, or as the site default) when today's streets mislead.
+- **The basemap can be hidden** (Layers → Base map → *Hidden*, or as the site default) when today's streets mislead.
+- **View** in the workbench: switch off the streets, add an aerial photo (as on the map), and switch off kinds of shape (buildings, streets, districts…) and district types. What's switched off isn't drawn, can't be clicked, boxed or lassoed into the selection, and isn't snapped to; anything selected that's switched off leaves the selection.
 - **Select the area and mark it gone:** lasso a cleared block or highway corridor in the workbench (see below), Shift-click whatever survived to untick it, and mark the rest *Gone by* that year, with a condition, a note and the source you're working from. A street that's gone is *vacated* rather than demolished. Nothing is deleted; it just becomes history.
 - Then **trace the new layout** from a later scan or import it.
 - **Select buildings** (Shift-click, Shift-drag a box, or Shift+Alt-drag a **lasso** around any area; on a phone, *Select*, then *Box* or *Lasso*) to work on several at once. The lasso takes everything whose middle is inside it, streets, parcels and water included. Anything you mark can be **cited**: pick the aerial or map you're working from (and the frame or sheet), and what it adds (the new condition or name) cites it.
