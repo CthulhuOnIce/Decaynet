@@ -30,7 +30,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	const set = cookies.get(SET_COOKIE) ?? null;
 	const sb = locals.supabase;
 	const needSet = () => {
-		if (!set) error(400, 'Set the year and the source you’re working from first (the bar at the top).');
+		if (!set) error(400, 'Set the year (and the source) you’re working from first (the bar at the top).');
 		return set;
 	};
 

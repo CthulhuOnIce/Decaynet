@@ -511,7 +511,7 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 |---|---|
 | **As of** | The year (1925), or a range for *Only* (1925 to 1930). Fuzzy dates work: *1920s*, *May 1925*. The grid shows what every page was like then. |
 | **Edits land** | How an edit goes into the timeline (below). |
-| **Citing** | The map, directory or photo you're working from, plus *Where in it* (sheet 14, p. 214). Required, except for corrections. |
+| **Citing** | The map, directory or photo you're working from, plus *Where in it* (sheet 14, p. 214). Required, except for corrections, and for admins: an admin can pick *Nothing (uncited)*, and the edits are made without a source (Maintenance lists them as uncited, like any other). |
 | **Confidence** | Given to everything you add. |
 | **If another source disagrees** | What to do when an edit would cut a fact cited to a different source: skip that row (the default), add yours alongside it marked *disputed*, or cut it back anyway. |
 
@@ -823,7 +823,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

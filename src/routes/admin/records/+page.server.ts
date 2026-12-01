@@ -70,6 +70,14 @@ const failed = (e: unknown) => {
 	throw e;
 };
 
+/** Is the signed-in person an admin (who may edit without citing a source)? */
+async function isAdmin(locals: App.Locals): Promise<boolean> {
+	const { user } = await locals.safeGetSession();
+	if (!user) return false;
+	const { data } = await locals.supabase.from('profiles').select('role, suspended').eq('id', user.id).maybeSingle();
+	return data?.role === 'admin' && !data.suspended;
+}
+
 /** The context bar's fields: the year or range, how edits land, the source, confidence. */
 async function contextFromForm(locals: App.Locals, fd: FormData): Promise<{ ctx: RecordsContext; made: MadeSource | null }> {
 	const at = parseFuzzyDate(str(fd, 'at'));
@@ -87,7 +95,8 @@ async function contextFromForm(locals: App.Locals, fd: FormData): Promise<{ ctx:
 		made = await createPageSource(locals.supabase, fd, null);
 		source = made.id;
 	}
-	if (!source && mode !== 'correct') throw new FormError('Pick the source you’re working from: every edit is cited to it.');
+	// an admin may work uncited; everyone else cites every edit to the source they're working from
+	if (!source && mode !== 'correct' && !(await isAdmin(locals))) throw new FormError('Pick the source you’re working from: every edit is cited to it.');
 	return {
 		ctx: {
 			at: at.date,

@@ -767,6 +767,7 @@
 	// ------------------------------------------------------------ the context bar
 	// svelte-ignore state_referenced_locally
 	let sourceId = $state(data.context.source_id ?? '');
+	const isAdmin = $derived(data.profile?.role === 'admin' && !data.profile?.suspended);
 	// svelte-ignore state_referenced_locally
 	let mode = $state(data.context.mode);
 	$effect(() => {
@@ -807,7 +808,7 @@
 	{#if !ctxOpen}
 		<button class="ctx-summary" onclick={() => (ctxOpen = true)}>
 			<strong>{ctx.at ? toFuzzyInput(ctx.at, ctx.at_p as never) : year}</strong> · {MODES.find((m) => m.id === ctx.mode)?.label} ·
-			{data.sources.find((s) => s.id === ctx.source_id)?.title ?? 'a source'} <span class="muted">· change</span>
+			{data.sources.find((s) => s.id === ctx.source_id)?.title ?? (ctx.source_id || !isAdmin ? 'a source' : 'uncited')} <span class="muted">· change</span>
 		</button>
 	{/if}
 	<form
@@ -840,7 +841,16 @@
 		</div>
 		<div class="f src">
 			<span>Citing</span>
-			<SourcePicker name="source_id" sources={data.sources} bind:value={sourceId} allowNone={false} newLabel="New source…" placeholder="The map, directory or photo you're working from…" />
+			<!-- an admin may work uncited -->
+			<SourcePicker
+				name="source_id"
+				sources={data.sources}
+				bind:value={sourceId}
+				allowNone={isAdmin}
+				noneLabel="Nothing (uncited: admins only)"
+				newLabel="New source…"
+				placeholder="The map, directory or photo you're working from…"
+			/>
 		</div>
 		<label class="f detail"><span>Where in it</span><input name="source_detail" value={ctx.source_detail ?? ''} placeholder="sheet 14, p. 214" /></label>
 		<label class="f conf"
