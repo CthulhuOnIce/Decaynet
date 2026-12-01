@@ -3,6 +3,7 @@ import { librarySources } from '$lib/server/sources';
 import { newPagesPrivate, requirePermission } from '$lib/server/db';
 import { FormError, dbMessage, str } from '$lib/server/forms';
 import { readBundleText, readChoices, runImport } from '$lib/server/bundle';
+import { schemaStatus } from '$lib/server/schema';
 import type { BundleOptions } from '$lib/bundle';
 import { env } from '$env/dynamic/public';
 import type { Actions, PageServerLoad } from './$types';
@@ -11,13 +12,15 @@ export const load: PageServerLoad = async ({ parent, locals }) => {
 	const { user, perms } = await parent();
 	if (!user) redirect(303, '/login?next=/import/pages');
 	if (!perms.includes('bulk_edit')) redirect(303, '/');
-	const [sources, batches, privateDefault] = await Promise.all([
+	const [sources, batches, privateDefault, schema] = await Promise.all([
 		librarySources(locals.supabase),
 		locals.supabase.from('import_batches').select('*, by:profiles(display_name)').contains('sources', ['pages']).order('created_at', { ascending: false }).limit(10),
-		newPagesPrivate(locals.supabase)
+		newPagesPrivate(locals.supabase),
+		schemaStatus(locals.supabase)
 	]);
 	type Batch = { id: string; summary: Record<string, unknown> | null; created_at: string; undone_at: string | null; created_entity_ids: string[]; by: { display_name: string } | null };
-	return { sources, batches: (batches.data ?? []) as Batch[], privateDefault, supabaseUrl: env.PUBLIC_SUPABASE_URL ?? '' };
+	// imports on a database behind this app are slow (and can run out of time): say so up front
+	return { sources, batches: (batches.data ?? []) as Batch[], privateDefault, supabaseUrl: env.PUBLIC_SUPABASE_URL ?? '', schemaBehind: schema.ok ? null : schema };
 };
 
 function options(fd: FormData): BundleOptions {

@@ -134,6 +134,12 @@
 <div class="page">
 	<ImportTabs current="pages" />
 	<h1>Import whole pages</h1>
+	{#if data.schemaBehind}
+		<p class="notice error">
+			<strong>Run the migrate step before a big import.</strong> The database is behind this version of the site (it has migration {data.schemaBehind.have ?? 'older than 0021'};
+			this needs {data.schemaBehind.need}). The newer migrations are what make imports fast: without them every name is looked up row by row, and pages can run out of time.
+		</p>
+	{/if}
 	<p class="lede">
 		Paste or upload a <strong>page bundle</strong>: JSON with whole pages in it, articles and every dated, cited fact. It's what
 		<a href="/export">Export</a> writes, and what a script or a research agent can write knowing very little about the site.

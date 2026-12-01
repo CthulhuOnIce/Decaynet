@@ -8,6 +8,7 @@ import { BUNDLE_VERSION, fuzzyOut, normalizeBundle, type Bundle, type BundleOpti
 import { toCsv } from '$lib/csv';
 import { parseDelimited } from '$lib/tableImport';
 import { FormError, dbMessage } from './forms';
+import { schemaStatus } from './schema';
 
 const CHUNK = 200;
 const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, (i + 1) * CHUNK));
@@ -507,9 +508,17 @@ async function runInParts(
 				}
 				const done = batchIds.length ? ` ${batchIds.length} part${batchIds.length === 1 ? ' was' : 's were'} already imported: undo them from the list of imports if you need to.` : '';
 				const which = whole ? '' : `Part ${n} (${what(at + 1, at + ps.length)}): `;
-				const why = isTimeout(error)
+				let why = isTimeout(error)
 					? `${ps.length === 1 ? `the page “${ps[0].name ?? ps[0].key}”` : 'it'} took longer than the database allows for one request, even on its own.`
 					: `${dbMessage(error)}.`;
+				if (isTimeout(error)) {
+					// a page takes well under a second on an up-to-date database: an old one looks every
+					// name up row by row (migrations 0069 on make that use the indexes)
+					const schema = await schemaStatus(sb);
+					why += schema.ok
+						? ' One page normally takes well under a second: tell the site’s maintainers, with the bundle.'
+						: ` The database is behind this version of the site (it has migration ${schema.have ?? 'older than 0021'}, this needs ${schema.need}), and the newer migrations are what make imports fast. Run the migrate step, then import again.`;
+				}
 				throw new FormError(`${which}${why}${preview ? '' : done}`);
 			}
 			partNo = n;
