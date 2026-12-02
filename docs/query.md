@@ -176,3 +176,6 @@ Field ids in JSON: the text names above, except facts (`fact:<key>`) and links (
   group; groups collapse one at a time or all at once.
 - **Saved filters** keep the conditions, columns, sort and grouping, for you (*Me*) or every admin
   (*Everyone*). The ready-made ones are queries too: open one and change it in the builder.
+  Opened on a subset (pages picked in the workbench, or the spaces inside a building), a saved or
+  ready-made filter narrows that subset rather than showing the whole site; saving one doesn't keep
+  which pages were picked.

@@ -174,7 +174,8 @@ export const actions: Actions = {
 		const name = (str(fd, 'name') ?? '').slice(0, 120);
 		if (!name) return fail(400, { error: 'Give the filter a name.' });
 		const query = new URLSearchParams(str(fd, 'query') ?? '');
-		query.delete('page');
+		// the filter, not the pages picked when it was saved: it applies to whatever's open
+		for (const k of ['page', 'ids', 'inside']) query.delete(k);
 		const { error: err } = await locals.supabase.from('records_views').insert({ name, query: `?${query}`, shared: fd.get('shared') === 'on' });
 		if (err) return fail(400, { error: dbMessage(err) });
 		return { savedView: name };

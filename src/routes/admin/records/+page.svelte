@@ -212,6 +212,29 @@
 		return out;
 	});
 	let viewsOpen = $state(false);
+	/**
+	 * A saved (or ready-made) filter's link, applied to what's open now: the pages picked (from the
+	 * workbench, say) or "inside a building" stay, so the filter narrows that subset instead of
+	 * showing the whole site; the year stays too, unless the filter sets its own.
+	 */
+	function onSubset(href: string): string {
+		const [path, query = ''] = href.split('?');
+		if (path !== '/admin/records') return href;
+		const u = new URLSearchParams(query);
+		const now = page.url.searchParams;
+		for (const k of ['ids', 'inside']) if (now.get(k)) u.set(k, now.get(k)!);
+		if (now.get('y') && !u.get('y')) u.set('y', now.get('y')!);
+		u.delete('page');
+		return `${path}?${u}`;
+	}
+	const subsetNote = $derived(grid.ids.length ? `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}` : grid.inside ? 'the pages inside this building' : null);
+	/** what a saved filter keeps: the conditions, columns, sort and grouping, not which pages were picked */
+	const savedQuery = $derived.by(() => {
+		const u = new URLSearchParams(page.url.search);
+		for (const k of ['ids', 'inside', 'page']) u.delete(k);
+		const q = u.toString();
+		return q ? `?${q}` : '';
+	});
 	/** a drop-down menu opens to whichever side of its button has room */
 	function alignMenu(d: HTMLDetailsElement) {
 		if (!d.open) return;
@@ -936,27 +959,28 @@
 		<div class="col-menu view-menu">
 			<div class="col-group">
 				<div class="eyebrow">Ready-made</div>
-				{#each PRESET_VIEWS as v (v.href)}<a class="view" href={v.href} data-sveltekit-reload={!v.href.startsWith('/admin/records?')}>{v.name}</a>{/each}
+				{#if subsetNote}<p class="small subset-note">Applied to the {subsetNote} open now.</p>{/if}
+				{#each PRESET_VIEWS as v (v.href)}<a class="view" href={onSubset(v.href)} data-sveltekit-reload={!v.href.startsWith('/admin/records?')}>{v.name}</a>{/each}
 			</div>
 			<div class="col-group">
 				<div class="eyebrow">Saved</div>
 				{#each data.views as v (v.id)}
 					<div class="view-row">
-						<a class="view" href="/admin/records{v.query}">{v.name}<span class="muted small">{v.owner_id === data.me ? (v.shared ? ' · everyone' : ' · me') : ' · shared with you'}</span></a>
+						<a class="view" href={onSubset(`/admin/records${v.query}`)}>{v.name}<span class="muted small">{v.owner_id === data.me ? (v.shared ? ' · everyone' : ' · me') : ' · shared with you'}</span></a>
 						{#if v.owner_id === data.me}
 							<form method="post" action="?/deleteView" use:enhance><input type="hidden" name="id" value={v.id} /><button class="x" aria-label="Delete {v.name}" title="Delete">×</button></form>
 						{/if}
 					</div>
 				{:else}<p class="muted small">None yet.</p>{/each}
 				<form method="post" action="?/saveView" use:enhance={() => async ({ update }) => update()} class="save-view">
-					<input type="hidden" name="query" value={page.url.search} />
+					<input type="hidden" name="query" value={savedQuery} />
 					<input name="name" placeholder="Name this filter…" aria-label="Filter name" required />
 					<fieldset class="vis">
 						<legend class="small">Who sees it</legend>
 						<label class="check small"><input type="radio" name="shared" value="" checked /> Me</label>
 						<label class="check small"><input type="radio" name="shared" value="on" /> Everyone (all admins)</label>
 					</fieldset>
-					<p class="muted small">Saves the conditions, columns, sort and grouping.</p>
+					<p class="muted small">Saves the conditions, columns, sort and grouping (not the pages picked: it applies to whatever's open).</p>
 					<button class="ghost">Save filter</button>
 				</form>
 			</div>
@@ -1991,5 +2015,9 @@
 		.grid-wrap {
 			max-height: none;
 		}
+	}
+	.subset-note {
+		margin: 0 0 6px;
+		color: var(--amber);
 	}
 </style>
