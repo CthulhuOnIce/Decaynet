@@ -139,6 +139,16 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				}
 			})
 		),
+		// a place already gone is drawn as a dashed outline; this invisible fill is what makes the
+		// inside of it clickable (otherwise a click there goes to the district around it)
+		{
+			id: `${source}-ghost-fill`,
+			type: 'fill',
+			source,
+			filter: ['all', isPoly, ghost, ['!=', ['get', 'kind'], 'district']],
+			layout: { 'fill-sort-key': BIG_FIRST },
+			paint: { 'fill-color': GHOST, 'fill-opacity': 0 }
+		},
 		{
 			id: `${source}-ghost-area`,
 			type: 'line',
@@ -369,6 +379,7 @@ export const interactiveLayers = (source: string) =>
 		'district-fill',
 		'space-fill',
 		'area-fill',
+		'ghost-fill',
 		'ghost-area',
 		'line',
 		'ghost-line',
