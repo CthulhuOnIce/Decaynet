@@ -19,6 +19,9 @@
 	import { PRECISIONS, CONFIDENCES, type TemporalFact } from '$lib/types';
 
 	let { data, form } = $props();
+	// the danger zone: delete outright, or first move its links to another page (a duplicate's)
+	let deleteHow = $state<'plain' | 'merge'>(untrack(() => (data.mergeInto ? 'merge' : 'plain')));
+	const linkCount = $derived(data.relations.length);
 	// replacing a media page's file: its preview until saved
 	let newPreview = $state<string | null>(null);
 	let newPreviewVideo = $state(false);
@@ -796,15 +799,41 @@
 	<section class="card danger-zone" id="danger">
 		<h2>Danger zone</h2>
 		{@render status('danger')}
-		<form
-			method="post"
-			action="?/deleteEntity"
-			use:enhance={({ cancel }) => {
-				if (!confirm(`Delete “${e.name}” and every fact attached to it? The change log keeps a record.`)) cancel();
-			}}
-		>
-			<button class="danger">Delete this page</button>
-		</form>
+		<div class="seg del-how" role="radiogroup" aria-label="How to delete it">
+			<button type="button" role="radio" aria-checked={deleteHow === 'plain'} class:on={deleteHow === 'plain'} onclick={() => (deleteHow = 'plain')}>Delete</button>
+			<button type="button" role="radio" aria-checked={deleteHow === 'merge'} class:on={deleteHow === 'merge'} onclick={() => (deleteHow = 'merge')}>Merge relations, then delete</button>
+		</div>
+		{#if deleteHow === 'plain'}
+			<form
+				method="post"
+				action="?/deleteEntity"
+				use:enhance={({ cancel }) => {
+					if (!confirm(`Delete “${e.name}” and every fact attached to it? The change log keeps a record.`)) cancel();
+				}}
+			>
+				<button class="danger">Delete this page</button>
+			</form>
+		{:else}
+			<form
+				method="post"
+				action="?/mergeRelationsAndDelete"
+				class="stack"
+				use:enhance={({ cancel }) => {
+					if (!confirm(`Move ${linkCount} link${linkCount === 1 ? '' : 's'} to the page you picked, then delete “${e.name}”?`)) cancel();
+				}}
+			>
+				<p class="hint">
+					For a duplicate: every link to or from this page ({linkCount}: what it's in, who occupied it, the photos that show it…) moves to the page you
+					pick, with its dates and sources, and then this page is deleted. A link the other page already has isn't doubled, and one between
+					the two pages goes. Its other facts (names, conditions, shapes) aren't moved: copy what's worth keeping first.
+				</p>
+				<div>
+					<label for="merge-into">Move the links to</label>
+					<EntityPicker id="merge-into" name="into_id" value={data.mergeInto} required placeholder="The page to keep…" />
+				</div>
+				<div><button class="danger">Move the links and delete this page</button></div>
+			</form>
+		{/if}
 	</section>
 </div>
 
@@ -923,5 +952,21 @@
 		.media-edit {
 			grid-template-columns: 1fr;
 		}
+	}
+	.del-how {
+		display: flex;
+		gap: 2px;
+		margin: 4px 0 10px;
+		max-width: 460px;
+	}
+	.del-how button {
+		flex: 1;
+		font-size: 0.82rem;
+		padding: 5px 8px;
+	}
+	.del-how button.on {
+		background: var(--rust);
+		border-color: var(--rust);
+		color: #fff;
 	}
 </style>

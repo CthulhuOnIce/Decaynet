@@ -6,6 +6,7 @@
 		[
 			{ href: '/admin', label: 'Overview', exact: true },
 			can('manage_records') && { href: '/admin/records', label: 'Records' },
+			can('manage_records') && { href: '/admin/duplicates', label: 'Duplicates' },
 			can('clean_timelines') && { href: '/admin/timelines', label: 'Timelines' },
 			can('manage_users') && { href: '/admin/users', label: 'Users' },
 			can('manage_settings') && { href: '/admin/roles', label: 'Roles & permissions' },

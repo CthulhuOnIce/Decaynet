@@ -86,6 +86,10 @@
 	const canModerate = $derived(!!data.user && (data.perms ?? []).includes('moderate'));
 	let moreOpen = $state(false);
 	const copiedFrom = $derived(page.url.searchParams.get('copied_from'));
+	// after "Merge relations, then delete" on another page
+	const mergedFrom = $derived(page.url.searchParams.get('from'));
+	const merged = $derived(Number(page.url.searchParams.get('merged') ?? NaN));
+	const mergedAlready = $derived(Number(page.url.searchParams.get('already') ?? 0));
 	let moreEl: HTMLDetailsElement | undefined = $state();
 	// Close the More / Export menus on an outside click or Escape (reads the elements: their toggle event lands a tick later)
 	function closeMore(ev: Event) {
@@ -141,6 +145,11 @@
 				</form>
 			{/if}
 		</div>
+	{/if}
+	{#if mergedFrom && Number.isFinite(merged)}
+		<p class="notice ok">
+			“{mergedFrom}” was deleted and its {merged} link{merged === 1 ? '' : 's'} moved here{mergedAlready ? ` (${mergedAlready} this page already had weren't doubled)` : ''}.
+		</p>
 	{/if}
 	{#if copiedFrom}
 		<p class="notice ok">

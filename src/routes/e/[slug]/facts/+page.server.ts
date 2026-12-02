@@ -14,7 +14,7 @@ const COMPONENTS = ['entity_names', 'entity_states', 'entity_attributes', 'addre
 type Component = (typeof COMPONENTS)[number];
 const isComponent = (t: string | null): t is Component => !!t && (COMPONENTS as readonly string[]).includes(t);
 
-export const load: PageServerLoad = async ({ params, locals }) => {
+export const load: PageServerLoad = async ({ params, locals, url }) => {
 	const { user } = await locals.safeGetSession();
 	if (!user) redirect(303, `/login?next=/e/${params.slug}/facts`);
 	const sb = locals.supabase;
@@ -42,8 +42,13 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	// a district's type (city, historic district, neighborhood…)
 	const district = entity.kind === 'district' ? (await sb.from('district_details').select('district_type').eq('entity_id', id).maybeSingle()).data : null;
 
+	// "Merge into…" from Admin → Duplicates: the page to move this one's links to
+	const mergeSlug = url.searchParams.get('merge_into');
+	const mergeInto = mergeSlug ? ((await sb.from('entities').select('id, name, slug').eq('slug', mergeSlug).maybeSingle()).data ?? null) : null;
+
 	return {
 		entity,
+		mergeInto,
 		districtType: (district?.district_type as string | undefined) ?? null,
 		names: names.data ?? [],
 		states: states.data ?? [],
@@ -456,6 +461,19 @@ export const actions: Actions = {
 		check(res);
 		if (!res.data?.length) throw new FormError('Not deleted: only moderators or the person who added a fact can remove it.');
 	}),
+
+	/** Move every link to or from this page onto another, then delete it (one step: all or nothing). */
+	mergeRelationsAndDelete: async ({ locals, params, request }) => {
+		await requireEditor(locals);
+		const entity = await entityBySlug(locals.supabase, params.slug);
+		const into = String((await request.formData()).get('into_id') ?? '');
+		if (!/^[0-9a-f-]{36}$/i.test(into)) return fail(400, { section: 'danger', error: 'Pick the page to move the links to.' });
+		const { data, error } = await locals.supabase.rpc('merge_relations_and_delete', { p_from: entity.id, p_into: into });
+		if (error) return fail(400, { section: 'danger', error: dbMessage(error) });
+		const { data: target } = await locals.supabase.from('entities').select('slug').eq('id', into).maybeSingle();
+		const r = data as { moved: number; already: number; between: number };
+		redirect(303, `/e/${target?.slug ?? ''}?merged=${r.moved}&already=${r.already}&from=${encodeURIComponent(entity.name)}`);
+	},
 
 	deleteEntity: async ({ locals, params }) => {
 		await requireEditor(locals);
