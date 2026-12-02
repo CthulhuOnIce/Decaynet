@@ -15,6 +15,12 @@
 	const matched = $derived(aerialForYear(aerials, year, at));
 	const current = $derived(aerial === 'year' ? matched : (aerials.find((a) => a.id === aerial) ?? null));
 	const indiana = $derived(aerials.some((a) => a.indiana));
+	/** the aerials by source (the county's, the state's, the site's own, the national one), in order */
+	const groups = $derived.by(() => {
+		const m = new Map<string, Aerial[]>();
+		for (const a of aerials) m.set(a.group ?? 'Other', [...(m.get(a.group ?? 'Other') ?? []), a]);
+		return [...m.entries()];
+	});
 </script>
 
 <div class="aerial">
@@ -22,7 +28,11 @@
 	<select {id} value={aerial ?? ''} onchange={(e) => (aerial = e.currentTarget.value || null)}>
 		<option value="">None</option>
 		<option value="year">Match the year ({matched ? matched.label : 'none yet'})</option>
-		{#each aerials as a (a.id)}<option value={a.id}>{a.label}{covers(a, at) ? '' : ' — none here'}</option>{/each}
+		{#each groups as [g, list] (g)}
+			<optgroup label={g}>
+				{#each list as a (a.id)}<option value={a.id}>{a.label}{covers(a, at) ? '' : ' — none here'}</option>{/each}
+			</optgroup>
+		{/each}
 	</select>
 	{#if aerial}
 		<label class="op" for="{id}-op">Strength {Math.round(opacity * 100)}%</label>
@@ -35,7 +45,7 @@
 			<p class="hint">{current.note}</p>
 		{/if}
 	{/if}
-	{#if indiana}<p class="hint">Indiana's statewide orthophotos (IndianaMap, public domain), up to 3–6 inches a pixel. Each tile is drawn by the state's server, so it can take a moment.</p>{/if}
+	{#if indiana}<p class="hint">Lake County's own flights (1978–2026) and Indiana's statewide orthophotos (IndianaMap, public domain). The state's tiles are drawn on request, so they can take a moment.</p>{/if}
 </div>
 
 <style>

@@ -25,6 +25,8 @@ export interface Aerial {
 	note?: string;
 	/** an Indiana flight (offered when the site's map is in Indiana) */
 	indiana?: boolean;
+	/** how the picker groups it */
+	group?: string;
 }
 
 type Box = [number, number, number, number];
@@ -47,12 +49,42 @@ const IGIO = '<a href="https://www.indianamap.org/" target="_blank" rel="noopene
 const igio = (service: string) =>
 	`https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/${service}/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng&f=image`;
 
+/** Lake County, Indiana (Gary, Hammond, East Chicago, Crown Point…) */
+export const LAKE_COUNTY: Box = [-87.54, 41.156, -87.217, 41.716];
+const LAKE = '<a href="https://lakecountyhub-lakeingispro.hub.arcgis.com/" target="_blank" rel="noopener">Lake County, Indiana GIS</a>';
+/** one of the county's own flights, as map tiles it serves */
+const lake = (year: number, service: string, maxzoom: number, note?: string): Aerial => ({
+	id: `lake-${year}`,
+	label: `Lake County ${year}${note ? ` (${note})` : ''}`,
+	from: year,
+	to: year,
+	tiles: [`https://lcsogis.lakecountyin.org/server/rest/services/Hosted/${service}/MapServer/tile/{z}/{y}/{x}`],
+	tileSize: 256,
+	maxzoom,
+	bounds: LAKE_COUNTY,
+	attribution: LAKE,
+	indiana: true,
+	group: 'Lake County, Indiana'
+});
+
 export const AERIALS: Aerial[] = [
-	{ id: 'in-current', label: 'Indiana, newest (2022–2025)', from: 2022, to: 2025, tiles: [igio('Indiana_Current_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true },
-	{ id: 'in-2016', label: 'Indiana 2016–2019', from: 2016, to: 2019, tiles: [igio('Indiana_2016_2019_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true },
-	{ id: 'in-2011', label: 'Indiana 2011–2013', from: 2011, to: 2013, tiles: [igio('Indiana_2011_2013_Imagery')], tileSize: 512, maxzoom: 20, bounds: INDIANA, attribution: IGIO, indiana: true },
-	{ id: 'in-2005', label: 'Indiana 2005', from: 2005, to: 2005, tiles: [igio('Indiana_2005_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true },
-	{ id: 'in-1998', label: 'Indiana 1998 (black & white)', from: 1998, to: 1998, tiles: [igio('NRCS_1998')], tileSize: 512, maxzoom: 18, bounds: INDIANA, attribution: IGIO, indiana: true },
+	// the county's own flights first: where the county and the state flew the same year, the county's
+	// is the one "Match the year" picks
+	{ ...lake(2026, 'LakeIN2026', 21), tiles: ['https://tiles.arcgis.com/tiles/8CXRnvSfSpwdf0R6/arcgis/rest/services/LakeIN2026/MapServer/tile/{z}/{y}/{x}'] },
+	lake(2025, 'LakeIN2025', 21),
+	lake(2023, 'LakeCountyAerial2023', 21),
+	lake(2018, 'LakeIN2018', 20),
+	lake(2013, 'LakeIN2013', 20),
+	lake(2008, 'LakeIN2008', 20),
+	lake(2005, 'LakeIN2005', 20),
+	lake(1998, 'LakeIN1998', 19),
+	lake(1980, 'LakeIN1980', 19, 'black & white'),
+	lake(1978, 'LakeIN1978', 19, 'black & white'),
+	{ id: 'in-current', label: 'Indiana, newest (2022–2025)', from: 2022, to: 2025, tiles: [igio('Indiana_Current_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true, group: 'Indiana, statewide' },
+	{ id: 'in-2016', label: 'Indiana 2016–2019', from: 2016, to: 2019, tiles: [igio('Indiana_2016_2019_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true, group: 'Indiana, statewide' },
+	{ id: 'in-2011', label: 'Indiana 2011–2013', from: 2011, to: 2013, tiles: [igio('Indiana_2011_2013_Imagery')], tileSize: 512, maxzoom: 20, bounds: INDIANA, attribution: IGIO, indiana: true, group: 'Indiana, statewide' },
+	{ id: 'in-2005', label: 'Indiana 2005', from: 2005, to: 2005, tiles: [igio('Indiana_2005_Imagery')], tileSize: 512, maxzoom: 21, bounds: INDIANA, attribution: IGIO, indiana: true, group: 'Indiana, statewide' },
+	{ id: 'in-1998', label: 'Indiana 1998 (black & white)', from: 1998, to: 1998, tiles: [igio('NRCS_1998')], tileSize: 512, maxzoom: 18, bounds: INDIANA, attribution: IGIO, indiana: true, group: 'Indiana, statewide' },
 	{
 		id: 'in-1970s',
 		label: 'Indiana 1970s (6 counties, black & white)',
@@ -65,7 +97,8 @@ export const AERIALS: Aerial[] = [
 		areas: COUNTIES_1970S,
 		attribution: IGIO,
 		note: 'Only Vigo, Sullivan, Knox, Greene, Daviess and Clay counties (1976–1979).',
-		indiana: true
+		indiana: true,
+		group: 'Indiana, statewide'
 	},
 	{
 		id: 'usgs',
@@ -75,7 +108,8 @@ export const AERIALS: Aerial[] = [
 		tiles: ['https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'],
 		tileSize: 256,
 		maxzoom: 16,
-		attribution: '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a>'
+		attribution: '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a>',
+		group: 'United States'
 	}
 ];
 
@@ -122,7 +156,8 @@ function fromSite(x: SiteAerial, i: number): Aerial | null {
 		tiles: [t],
 		tileSize: t.includes('{z}') ? 256 : 512,
 		maxzoom: 21,
-		attribution: x.attribution || ''
+		attribution: x.attribution || '',
+		group: 'Added for this site'
 	};
 }
 
