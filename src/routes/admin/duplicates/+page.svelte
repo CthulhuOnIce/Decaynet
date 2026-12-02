@@ -32,8 +32,8 @@
 <h1>Duplicates</h1>
 <p class="muted lede">
 	Pages whose footprints overlap <strong>too much</strong> while both stood: probably the same place entered twice. Neighbours traced a little
-	wide clip each other all the time, so a pair is listed only when the overlap covers most of the smaller footprint, for most of the shorter
-	lifespan. A building replaced by another on the same lot isn't listed (they never stood together).
+	wide clip each other all the time, so a pair is listed only when the overlap covers most of the larger footprint (so most of both), for most of
+	the shorter lifespan. A smaller place inside a bigger one (a neighbourhood in its city) isn't a duplicate. A building replaced by another on the same lot isn't listed (they never stood together).
 </p>
 {#if form?.error}<p class="notice error">{form.error}</p>{/if}
 
@@ -46,7 +46,7 @@
 	</div>
 	<div>
 		<label for="area">Footprint overlap, at least</label>
-		<span class="unit"><input id="area" name="area" type="number" min="1" max="100" value={Math.round(data.area * 100)} />% of the smaller</span>
+		<span class="unit"><input id="area" name="area" type="number" min="1" max="100" value={Math.round(data.area * 100)} />% of the larger</span>
 	</div>
 	<div>
 		<label for="time">Stood together, at least</label>
@@ -71,7 +71,7 @@
 					<div><a href="/e/{p.a_slug}">{p.a_name}</a> <span class="muted small">{span(p.a_from, p.a_to)}</span></div>
 					<div><a href="/e/{p.b_slug}">{p.b_name}</a> <span class="muted small">{span(p.b_from, p.b_to)}</span></div>
 					<div class="small">
-						<strong>{pctText(p.area_share)}</strong> of the smaller footprint · stood together <strong>{pctText(p.time_share)}</strong> of the shorter lifespan{p.together
+						<strong>{pctText(p.area_share)}</strong> of the larger footprint · stood together <strong>{pctText(p.time_share)}</strong> of the shorter lifespan{p.together
 							? ` (${p.together})`
 							: ''}
 					</div>
