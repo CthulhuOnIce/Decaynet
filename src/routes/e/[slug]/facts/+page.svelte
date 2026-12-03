@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { untrack } from 'svelte';
+	import { slugifyClient } from '$lib/slug';
 	import { can } from '$lib/perms';
 	import { page } from '$app/state';
 	import TemporalFields from '$lib/components/TemporalFields.svelte';
@@ -20,7 +21,11 @@
 
 	let { data, form } = $props();
 	// the danger zone: delete outright, or first move its links to another page (a duplicate's)
-	let deleteHow = $state<'plain' | 'merge'>(untrack(() => (data.mergeInto ? 'merge' : 'plain')));
+	let deleteHow = $state<'plain' | 'merge' | 'slug'>(untrack(() => (data.mergeInto ? 'merge' : page.url.searchParams.get('reslugged') ? 'slug' : 'plain')));
+	// a new address (slug): starts as the current one
+	let newSlug = $state(untrack(() => data.entity.slug));
+	const slugOk = $derived(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(newSlug) && newSlug.length <= 120);
+	const reslugged = $derived(page.url.searchParams.get('reslugged'));
 	const linkCount = $derived(data.relations.length);
 	// replacing a media page's file: its preview until saved
 	let newPreview = $state<string | null>(null);
@@ -802,8 +807,30 @@
 		<div class="seg del-how" role="radiogroup" aria-label="How to delete it">
 			<button type="button" role="radio" aria-checked={deleteHow === 'plain'} class:on={deleteHow === 'plain'} onclick={() => (deleteHow = 'plain')}>Delete</button>
 			<button type="button" role="radio" aria-checked={deleteHow === 'merge'} class:on={deleteHow === 'merge'} onclick={() => (deleteHow = 'merge')}>Merge relations, then delete</button>
+			<button type="button" role="radio" aria-checked={deleteHow === 'slug'} class:on={deleteHow === 'slug'} onclick={() => (deleteHow = 'slug')}>Change address</button>
 		</div>
-		{#if deleteHow === 'plain'}
+		{#if reslugged && deleteHow === 'slug'}<p class="notice ok small">Address changed: <code>/e/{reslugged}</code> now leads here.</p>{/if}
+		{#if deleteHow === 'slug'}
+			<form method="post" action="?/reslug" class="stack" use:enhance={({ cancel }) => {
+				if (!confirm(`Move this page from /e/${e.slug} to /e/${newSlug}? The old address will lead here.`)) cancel();
+			}}>
+				<p class="hint">
+					The page's address: <code>/e/{e.slug}</code>. Change it (to match a new name, say) and the old one keeps working: links to it,
+					bookmarks, and imports that name the page by it all reach the page at its new address.
+				</p>
+				<div>
+					<label for="new-slug">New address</label>
+					<div class="row slug-row">
+						<span class="muted">/e/</span>
+						<input id="new-slug" name="slug" bind:value={newSlug} required pattern={'[a-z0-9]+(-[a-z0-9]+)*'} maxlength="120" autocomplete="off" spellcheck="false" />
+						<button type="button" class="ghost small" onclick={() => (newSlug = slugifyClient(e.name))} title="Make it from the page's name">From the name</button>
+					</div>
+					{#if newSlug && !slugOk}<p class="hint warn-text">Lower-case letters and numbers, with single dashes between words.</p>{/if}
+				</div>
+				{#if data.oldSlugs.length}<p class="hint">Old addresses that lead here: {#each data.oldSlugs as o, i (o)}{i ? ', ' : ''}<code>/e/{o}</code>{/each}</p>{/if}
+				<div><button class="danger" disabled={!slugOk || newSlug === e.slug}>Change the address</button></div>
+			</form>
+		{:else if deleteHow === 'plain'}
 			<form
 				method="post"
 				action="?/deleteEntity"
@@ -968,5 +995,14 @@
 		background: var(--rust);
 		border-color: var(--rust);
 		color: #fff;
+	}
+	.slug-row {
+		align-items: center;
+		gap: 6px;
+		max-width: 560px;
+	}
+	.slug-row input {
+		flex: 1;
+		font-family: var(--mono);
 	}
 </style>

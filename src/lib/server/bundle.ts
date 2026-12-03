@@ -422,6 +422,21 @@ export async function runImport(sb: SupabaseClient, input: unknown, opts: Bundle
 		});
 		if (!bundle.pages.length) throw new FormError('Every page is left out: nothing to import.');
 	}
+	// a page named by an address it had before it was renamed: by the one it has now
+	const slugs = [...new Set(bundle.pages.map((p) => p.slug).filter((x): x is string => typeof x === 'string' && !!x))];
+	if (slugs.length) {
+		const moved = new Map<string, string>();
+		for (let i = 0; i < slugs.length; i += 200) {
+			const { data } = await sb.from('slug_redirects').select('old_slug, entity:entities(slug)').in('old_slug', slugs.slice(i, i + 200));
+			for (const r of (data ?? []) as unknown as { old_slug: string; entity: { slug: string } | null }[]) if (r.entity?.slug) moved.set(r.old_slug, r.entity.slug);
+		}
+		// unless a page has since been given that address: it's that page's now
+		if (moved.size) {
+			const { data: taken } = await sb.from('entities').select('slug').in('slug', [...moved.keys()]);
+			for (const t of taken ?? []) moved.delete(t.slug as string);
+		}
+		if (moved.size) bundle.pages = bundle.pages.map((p) => (typeof p.slug === 'string' && moved.has(p.slug) ? { ...p, slug: moved.get(p.slug) } : p));
+	}
 	return runInParts(sb, bundle, opts, preview, problems);
 }
 

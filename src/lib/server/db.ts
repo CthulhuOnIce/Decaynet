@@ -1,11 +1,20 @@
-import { error } from '@sveltejs/kit';
+import { getRequestEvent } from '$app/server';
+import { error, redirect } from '@sveltejs/kit';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Entity, Permission, SiteSettings, TagRow, Vocabulary } from '$lib/types';
 
 export async function entityBySlug(supabase: SupabaseClient, slug: string): Promise<Entity> {
 	const { data, error: err } = await supabase.from('entities').select('*').eq('slug', slug).maybeSingle();
 	if (err) error(500, err.message);
-	if (!data) error(404, `No page called “${slug}” yet.`);
+	if (!data) {
+		// an address the page had before it was renamed: go to where it is now
+		const { data: now } = await supabase.rpc('slug_target', { p_slug: slug });
+		if (typeof now === 'string' && now && now !== slug) {
+			const { url, request } = getRequestEvent();
+			if (request.method === 'GET' || request.method === 'HEAD') redirect(301, url.pathname.replace(`/e/${slug}`, `/e/${now}`) + url.search);
+		}
+		error(404, `No page called “${slug}” yet.`);
+	}
 	return data as Entity;
 }
 

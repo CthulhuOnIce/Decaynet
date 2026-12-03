@@ -333,6 +333,10 @@ When a place becomes an occupant (building → organization, person or event), i
 - **Admin → Duplicates** lists pairs of pages (buildings by default; any kind of place) whose footprints overlap *too much* while both stood: by default the overlap covers at least 60% of the larger footprint (so most of both), for at least 50% of the shorter lifespan (both adjustable). A smaller place inside a bigger one, like a neighbourhood in its city, isn't a duplicate. Neighbours traced a little wide clip each other by a few percent, so they aren't listed; nor is a building replaced by another on the same lot, since they never stood together. Each pair shows both outlines, the years both stood, *On the map*, and *Merge into the first / second…*. *Not duplicates* hides a pair for good (tick *Include pairs marked not duplicates* to see them again, and undo).
 - **Merge relations, then delete** (*Edit facts → Danger zone*, beside plain *Delete*): every link to or from the page (what it's in, its tenants, the photos that depict it…) moves to the page you pick, with its dates and sources; a link the other page already has isn't doubled, and one between the two goes. Then the page is deleted. It's one step: if the page can't be deleted (only moderators or its creator can), nothing is moved. Its other facts aren't moved, so copy what's worth keeping first.
 
+### Changing a page's address
+
+*Edit facts → Danger zone → Change address* gives the page a new slug (`/e/palace-theater` → `/e/palace-theatre`), say after a rename; *From the name* makes one from the page's name. **The old address keeps working**: it leads to the page (and to its history, facts and the rest), an import that names the page by it still finds the page, and so does a link written with it. The old addresses are listed there. Moderators can change any page's address, and others only the pages they made, as for deleting. Taking back an old address just removes its redirect; an old address of another page can be taken over (it then leads to the new page).
+
 ### Private pages (drafts)
 
 ![A private page waiting to be published](docs/images/private-page.png)
@@ -828,7 +832,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines · 0078 page addresses
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

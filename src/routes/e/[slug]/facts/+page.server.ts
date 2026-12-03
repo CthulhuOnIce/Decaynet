@@ -45,10 +45,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// "Merge into…" from Admin → Duplicates: the page to move this one's links to
 	const mergeSlug = url.searchParams.get('merge_into');
 	const mergeInto = mergeSlug ? ((await sb.from('entities').select('id, name, slug').eq('slug', mergeSlug).maybeSingle()).data ?? null) : null;
+	// the addresses it had before (they lead here)
+	const { data: oldSlugs } = await sb.from('slug_redirects').select('old_slug').eq('entity_id', id).order('created_at', { ascending: false });
 
 	return {
 		entity,
 		mergeInto,
+		oldSlugs: (oldSlugs ?? []).map((r) => r.old_slug as string),
 		districtType: (district?.district_type as string | undefined) ?? null,
 		names: names.data ?? [],
 		states: states.data ?? [],
@@ -461,6 +464,16 @@ export const actions: Actions = {
 		check(res);
 		if (!res.data?.length) throw new FormError('Not deleted: only moderators or the person who added a fact can remove it.');
 	}),
+
+	/** A new address (slug); the old one keeps leading here. */
+	reslug: async ({ locals, params, request }) => {
+		await requireEditor(locals);
+		const entity = await entityBySlug(locals.supabase, params.slug);
+		const slug = String((await request.formData()).get('slug') ?? '').trim().toLowerCase();
+		const { data, error } = await locals.supabase.rpc('reslug_entity', { p_id: entity.id, p_slug: slug });
+		if (error) return fail(400, { section: 'danger', error: dbMessage(error) });
+		redirect(303, `/e/${data as string}/facts?reslugged=${encodeURIComponent(entity.slug)}#danger`);
+	},
 
 	/** Move every link to or from this page onto another, then delete it (one step: all or nothing). */
 	mergeRelationsAndDelete: async ({ locals, params, request }) => {
