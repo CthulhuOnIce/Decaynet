@@ -3,7 +3,7 @@
 // map (which building is nearest at each spot of a grid; for a storefront, whether its front is the
 // face of its building that's seen); `drawBase` lays the photo and the map as the filter shows them;
 // `compose` adds the numbers, the key and the caption.
-import { project, rayThrough, type Frame, type V3, type VitroCamera } from './camera';
+import { cameraAxes, project, rayThrough, type Frame, type V3, type VitroCamera } from './camera';
 import { heightOf, hitOf, type Caster, type Hit } from './snaps';
 
 export interface InShot {
@@ -195,7 +195,16 @@ export const keyLine = (n: number, s: InShot) => {
  * The picture to share: the base, a numbered marker on each of `items`, and below it the caption and
  * the key (several columns, as many as fit).
  */
-export function compose(base: HTMLCanvasElement, items: InShot[], caption: Caption | null, opts: { numbers: boolean }): HTMLCanvasElement {
+export function compose(
+	base: HTMLCanvasElement,
+	items: InShot[],
+	caption: Caption | null,
+	opts: {
+		numbers: boolean;
+		/** the buildings drawn over it, coloured and outlined (see shotFaces) */
+		shapes?: { faces: ShotFace[]; fill: number; line: number; palette: 'each' | 'map' } | null;
+	}
+): HTMLCanvasElement {
 	const w = base.width;
 	const h = base.height;
 	const k = Math.max(0.9, w / 1300);
@@ -220,17 +229,28 @@ export function compose(base: HTMLCanvasElement, items: InShot[], caption: Capti
 	const ctx = out.getContext('2d')!;
 	ctx.drawImage(base, 0, 0);
 
+	// each building's colour: one each (so the picture and the key match), or the map's
+	const colourOf = new Map<string, string>();
+	const sh = opts.shapes;
+	if (sh) {
+		const mapColour = new Map(sh.faces.map((f) => [f.id, f.color]));
+		items.filter((s) => !s.space).forEach((s, i) => colourOf.set(s.hit.id, sh.palette === 'each' ? KEY_COLOURS[i % KEY_COLOURS.length] : (mapColour.get(s.hit.id) ?? KEY_COLOURS[0])));
+		if (sh.fill > 0 || sh.line > 0) drawShapes(ctx, w, h, sh.faces, { colours: colourOf, fill: sh.fill, line: sh.line });
+	}
+	const discColour = (s: InShot) => colourOf.get(s.hit.id) ?? '#f2c14e';
+
 	// the numbers on the picture, nudged apart where they'd overlap
 	const placed: [number, number][] = [];
-	const disc = (x: number, y: number, n: number, rr: number) => {
+	const disc = (x: number, y: number, n: number, rr: number, colour = '#f2c14e') => {
 		ctx.beginPath();
 		ctx.arc(x, y, rr, 0, Math.PI * 2);
-		ctx.fillStyle = '#f2c14e';
+		ctx.fillStyle = colour;
 		ctx.fill();
 		ctx.lineWidth = Math.max(1.5, 2 * k);
 		ctx.strokeStyle = '#17130f';
 		ctx.stroke();
-		ctx.fillStyle = '#17130f';
+		// dark figures on a light colour, light on a dark one
+		ctx.fillStyle = luminance(colour) > 0.45 ? '#17130f' : '#f3ece2';
 		ctx.font = `700 ${Math.round(rr * (n > 99 ? 0.85 : 1.05))}px ${sans}`;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
@@ -247,7 +267,7 @@ export function compose(base: HTMLCanvasElement, items: InShot[], caption: Capti
 		x = Math.min(w - r - 2, Math.max(r + 2, x));
 		y = Math.min(h - r - 2, Math.max(r + 2, y));
 		placed.push([x, y]);
-		disc(x, y, i + 1, r);
+		disc(x, y, i + 1, r, discColour(s));
 	});
 	if (!below) return out;
 
@@ -282,7 +302,7 @@ export function compose(base: HTMLCanvasElement, items: InShot[], caption: Capti
 			const row = i % rows;
 			const x = pad + c * colW;
 			const cy = y + row * rowH + rowH / 2;
-			disc(x + rr, cy, i + 1, rr);
+			disc(x + rr, cy, i + 1, rr, discColour(s));
 			ctx.textAlign = 'left';
 			ctx.textBaseline = 'middle';
 			const tx = x + rr * 2 + Math.round(8 * k);
@@ -327,3 +347,166 @@ export function captionFor(o: { name: string; photoYear: number | null; year: nu
 }
 export const pictureName = (name: string, year: number) =>
 	`${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'vitro'}-${year}.png`;
+
+// ------------------------------------------------------------ the buildings, drawn over the picture
+
+/** a wall or a roof of a building in shot, in the picture (0–1 across and down), farthest first */
+export interface ShotFace {
+	id: string;
+	/** the map's colour for it */
+	color: string;
+	/** how much light it catches (0–1): roofs most, walls by which way they face */
+	light: number;
+	pts: [number, number][];
+}
+
+/**
+ * Every building's walls and roof as seen from the camera, farthest first (so drawing them in order,
+ * the nearer hide the farther). Walls facing away and roofs seen from below are left out; what's
+ * behind the camera is cut off.
+ */
+export function shotFaces(fc: GeoJSON.FeatureCollection, camera: VitroCamera, frame: Frame, aspect: number, storeyM: number, maxDist = 4000): ShotFace[] {
+	const [ex, ey] = frame.toXY(camera.lon, camera.lat);
+	const ez = camera.height;
+	const { right, up, forward } = cameraAxes(camera);
+	const t = Math.tan((camera.fov * Math.PI) / 360);
+	const NEAR = 0.5;
+	const toCam = (p: V3): V3 => {
+		const d = [p[0] - ex, p[1] - ey, p[2] - ez];
+		return [d[0] * right[0] + d[1] * right[1] + d[2] * right[2], d[0] * up[0] + d[1] * up[1] + d[2] * up[2], d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2]];
+	};
+	/** a face in the picture, cut where it passes behind the camera (null: not in shot) */
+	const flat = (poly: V3[]): [number, number][] | null => {
+		const cam = poly.map(toCam);
+		const cut: V3[] = [];
+		for (let i = 0; i < cam.length; i++) {
+			const a = cam[i];
+			const b = cam[(i + 1) % cam.length];
+			if (a[2] >= NEAR) cut.push(a);
+			if (a[2] >= NEAR !== b[2] >= NEAR) {
+				const s = (NEAR - a[2]) / (b[2] - a[2]);
+				cut.push([a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1]), NEAR]);
+			}
+		}
+		if (cut.length < 3) return null;
+		const pts = cut.map(([x, y, z]) => [(x / (z * t * aspect) + 1) / 2, (1 - y / (z * t)) / 2] as [number, number]);
+		if (pts.every((p) => p[0] < 0) || pts.every((p) => p[0] > 1) || pts.every((p) => p[1] < 0) || pts.every((p) => p[1] > 1)) return null;
+		return pts;
+	};
+	const faces: (ShotFace & { depth: number })[] = [];
+	for (const f of fc.features) {
+		const p = f.properties ?? {};
+		if (!f.geometry || p.label_point || p.ghost || !['building', 'infrastructure'].includes(String(p.kind)) || !/Polygon$/.test(f.geometry.type)) continue;
+		const id = String(p.id ?? '');
+		const color = String(p.color ?? '#c9a96e');
+		const h = heightOf(p, storeyM);
+		for (const poly of polysOf(f.geometry)) {
+			const ring = (poly[0] ?? []).map((c) => frame.toXY(c[0], c[1]));
+			if (ring.length < 4) continue;
+			const n = ring.length - 1;
+			const cx = ring.slice(0, n).reduce((s, q) => s + q[0], 0) / n;
+			const cy = ring.slice(0, n).reduce((s, q) => s + q[1], 0) / n;
+			if (Math.hypot(cx - ex, cy - ey) > maxDist) continue;
+			// which way round the outline goes, for which side of a wall is outside
+			let area = 0;
+			for (let i = 0; i < n; i++) area += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+			const ccw = area > 0;
+			for (let i = 0; i < n; i++) {
+				const [ax, ay] = ring[i];
+				const [bx, by] = ring[i + 1];
+				const len = Math.hypot(bx - ax, by - ay);
+				if (len < 0.05) continue;
+				// outward normal
+				const nx = (ccw ? by - ay : ay - by) / len;
+				const ny = (ccw ? ax - bx : bx - ax) / len;
+				const mx = (ax + bx) / 2;
+				const my = (ay + by) / 2;
+				if (nx * (ex - mx) + ny * (ey - my) <= 0) continue;
+				const pts = flat([[ax, ay, 0], [bx, by, 0], [bx, by, h], [ax, ay, h]]);
+				if (!pts) continue;
+				// light from the south-west, low: walls facing it are lighter
+				const light = 0.55 + 0.3 * Math.max(0, -0.6 * nx - 0.8 * ny);
+				faces.push({ id, color, light, pts, depth: Math.hypot(mx - ex, my - ey, h / 2 - ez) });
+			}
+			if (ez > h) {
+				const pts = flat(ring.slice(0, n).map(([x, y]) => [x, y, h] as V3));
+				if (pts) faces.push({ id, color, light: 1, pts, depth: Math.hypot(cx - ex, cy - ey, h - ez) });
+			}
+		}
+	}
+	return faces.sort((a, b) => b.depth - a.depth).map(({ depth: _d, ...f }) => f);
+}
+
+/** colours that tell buildings apart, one for each number in the key */
+export const KEY_COLOURS = ['#f2c14e', '#5ec8e5', '#f08a5d', '#8bd17c', '#c792ea', '#ff6b8b', '#4fd1b5', '#e6e36b', '#7aa2ff', '#ffa94d', '#b5e48c', '#f78fb3'];
+
+export interface ShapeStyle {
+	/** the buildings to colour (by page id), and their colour: the rest only hide what's behind them */
+	colours: Map<string, string>;
+	/** how strongly the colour and the outlines show (0–1) */
+	fill: number;
+	line: number;
+}
+
+/** Draw the buildings' faces over the picture: coloured and outlined, the nearer hiding the farther. */
+export function drawShapes(ctx: CanvasRenderingContext2D, w: number, h: number, faces: ShotFace[], style: ShapeStyle) {
+	const k = Math.max(0.9, w / 1300);
+	const layer = () => {
+		const c = document.createElement('canvas');
+		c.width = w;
+		c.height = h;
+		return [c, c.getContext('2d')!] as const;
+	};
+	const [fillC, f] = layer();
+	const [lineC, l] = layer();
+	l.lineWidth = Math.max(1.5, 2.2 * k);
+	l.lineJoin = 'round';
+	const path = (g: CanvasRenderingContext2D, pts: [number, number][]) => {
+		g.beginPath();
+		pts.forEach(([u, v], i) => (i ? g.lineTo(u * w, v * h) : g.moveTo(u * w, v * h)));
+		g.closePath();
+	};
+	for (const face of faces) {
+		const colour = style.colours.get(face.id);
+		// whatever is behind this face is hidden by it, coloured or not
+		for (const g of [f, l]) {
+			g.globalCompositeOperation = 'destination-out';
+			path(g, face.pts);
+			g.fill();
+			g.globalCompositeOperation = 'source-over';
+		}
+		if (!colour) continue;
+		path(f, face.pts);
+		f.fillStyle = shade(colour, face.light);
+		f.fill();
+		path(l, face.pts);
+		l.strokeStyle = colour;
+		l.stroke();
+	}
+	ctx.save();
+	ctx.globalAlpha = style.fill;
+	ctx.drawImage(fillC, 0, 0);
+	ctx.globalAlpha = style.line;
+	ctx.drawImage(lineC, 0, 0);
+	ctx.restore();
+}
+
+/** a colour, darker by `light` (1: as it is) */
+function shade(hex: string, light: number) {
+	const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+	if (!m) return hex;
+	const n = parseInt(m[1], 16);
+	const c = (s: number) => Math.round(((n >> s) & 255) * light);
+	return `rgb(${c(16)}, ${c(8)}, ${c(0)})`;
+}
+
+/** how light a colour is (0–1) */
+function luminance(hex: string) {
+	const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+	if (!m) return 1;
+	const n = parseInt(m[1], 16);
+	return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+
+/** the view as a picture, with what's in shot and the buildings' faces (VitroMap's `picture`) */
+export type MakePicture = (opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number }) => Promise<{ base: HTMLCanvasElement; items: InShot[]; faces: ShotFace[] }>;

@@ -461,13 +461,14 @@ Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ 
 
 **Save as image.** In the viewer's bar, or next to *Export* in the workbench. It makes a picture to share: the photo (or the view as shown, or the map alone) with a number on every building in shot, and a key below listing each one's name that year, who was in it and its state. A caption gives the photo's title, its date, its credit and its page's address.
 - Untick a building in the list to leave it out of the key (*all* / *none* for many at once); the rest are numbered again, left to right.
+- **Outline and colour the buildings** draws each building in the key over the picture as it stands in 3D (its walls and roof), filled and outlined, the nearer hiding the farther. Set how strongly the **colour** and the **outlines** show (0–100% each), and the **colours**: *one each, as in the key* (the numbers and the key take the same colour, so it's easy to tell which is which) or *as on the map*. A building left out of the key isn't coloured, but still hides what's behind it.
 - *Storefronts and spaces too* numbers the spaces as well, with their tenants. *List what fills at least…* drops buildings that are barely in shot.
 - **Download PNG** saves it, at the photo's size (at least 1,600 px wide, so the key reads). **Copy the key as text** puts the numbered list on the clipboard, to paste beside the picture. Nothing is saved to the site.
 - What's "in shot" is what the map shows from the camera (worked out building by building, nearest first, so one hidden behind another isn't numbered), so the numbers are only as good as the camera's placing and the map: a building in the photo that the map doesn't have (or that has no shape that year) gets no number.
 
 | Save as image | The picture |
 |---|---|
-| ![The Save as image dialog: a preview, options, and the list of buildings in shot](docs/images/vitro-save-image.jpg) | ![The saved picture: the 1950 aerial with numbered buildings and a key](docs/images/vitro-picture.jpg) |
+| ![The Save as image dialog: a preview, options, and the list of buildings in shot](docs/images/vitro-save-image.jpg) | ![The saved picture: the 1950 aerial with each building outlined and coloured, numbered, and a key](docs/images/vitro-picture.jpg) |
 
 **Indoors.** A photo taken inside a space can be placed too, with *Indoors* ticked. It's only roughly right at best (there's nothing on the map but the room's corners), so the fact is saved as *approximate*. It still records which room and which way, for later.
 

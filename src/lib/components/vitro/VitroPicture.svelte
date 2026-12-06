@@ -3,7 +3,7 @@
 	// key below (its name that year, who was in it, its state). Untick a building to leave it out of the
 	// key; nothing is saved to the site.
 	import { onDestroy, untrack } from 'svelte';
-	import { compose, keyLine, type Caption, type InShot, type PictureMode } from '$lib/vitro/picture';
+	import { compose, keyLine, type Caption, type InShot, type MakePicture, type PictureMode, type ShotFace } from '$lib/vitro/picture';
 
 	let {
 		make,
@@ -12,7 +12,7 @@
 		onclose
 	}: {
 		/** the view as a picture (VitroMap's `picture`) */
-		make: (opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number }) => Promise<{ base: HTMLCanvasElement; items: InShot[] }>;
+		make: MakePicture;
 		caption: Caption;
 		filename: string;
 		onclose: () => void;
@@ -22,6 +22,12 @@
 	let spaces = $state(false);
 	let minShare = $state(0.001);
 	let numbers = $state(true);
+	// the buildings drawn over it: coloured and outlined, as strongly as asked
+	let shapes = $state(true);
+	let fill = $state(0.35);
+	let line = $state(0.9);
+	let palette = $state<'each' | 'map'>('each');
+	let faces = $state<ShotFace[]>([]);
 	let withCaption = $state(true);
 	let title = $state(untrack(() => caption.title));
 	let base = $state<HTMLCanvasElement | null>(null);
@@ -29,6 +35,7 @@
 	let left = $state<Set<string>>(new Set());
 	let url = $state<string | null>(null);
 	let blob: Blob | null = null;
+	let drawn = 0;
 	let busy = $state(false);
 	let problem = $state<string | null>(null);
 	let copied = $state(false);
@@ -46,6 +53,7 @@
 				const r = await make(o);
 				base = r.base;
 				items = r.items;
+				faces = r.faces;
 			} catch (e) {
 				problem = e instanceof Error ? e.message : String(e);
 			}
@@ -58,10 +66,14 @@
 		const list = shown;
 		const cap = withCaption ? { ...caption, title } : null;
 		const n = numbers;
+		const sh = shapes ? { faces, fill, line, palette } : null;
 		if (!b) return;
 		untrack(() => {
-			const out = compose(b, list, cap, { numbers: n });
+			const mine = ++drawn;
+			const out = compose(b, list, cap, { numbers: n, shapes: sh });
 			out.toBlob((bl) => {
+				// a later drawing (the slider moved on) wins
+				if (mine !== drawn) return;
 				if (!bl) return void (problem = 'The picture could not be made (is the photo from another site?).');
 				blob = bl;
 				if (url) URL.revokeObjectURL(url);
@@ -133,6 +145,23 @@
 				</div>
 			</div>
 			<label class="check small"><input type="checkbox" bind:checked={numbers} /> Number the buildings, with a key</label>
+			<label class="check small"><input type="checkbox" bind:checked={shapes} /> Outline and colour the buildings</label>
+			{#if shapes}
+				<div class="shapes small">
+					<label for="vp-fill">Colour</label>
+					<input id="vp-fill" type="range" min="0" max="1" step="0.05" bind:value={fill} />
+					<span class="pct">{Math.round(fill * 100)}%</span>
+					<label for="vp-line">Outlines</label>
+					<input id="vp-line" type="range" min="0" max="1" step="0.05" bind:value={line} />
+					<span class="pct">{Math.round(line * 100)}%</span>
+					<label for="vp-palette">Colours</label>
+					<select id="vp-palette" bind:value={palette}>
+						<option value="each">one each, as in the key</option>
+						<option value="map">as on the map</option>
+					</select>
+				</div>
+				<p class="hint">The buildings in the key are coloured; those left out still hide what's behind them.</p>
+			{/if}
 			<label class="check small"><input type="checkbox" bind:checked={spaces} /> Storefronts and spaces too</label>
 			<div class="small">
 				List what fills at least
@@ -236,6 +265,21 @@
 		background: var(--rust);
 		border-color: var(--rust);
 		color: #fff;
+	}
+	.shapes {
+		display: grid;
+		grid-template-columns: auto 1fr 3em;
+		gap: 4px 8px;
+		align-items: center;
+		padding-left: 22px;
+	}
+	.shapes select {
+		grid-column: span 2;
+	}
+	.pct {
+		color: var(--muted);
+		text-align: right;
+		font-variant-numeric: tabular-nums;
 	}
 	.check {
 		display: inline-flex;

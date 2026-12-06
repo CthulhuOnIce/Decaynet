@@ -41,7 +41,7 @@
 	import { cameraAxes, localFrame, project, rayThrough, type Frame, type V3, type VitroCamera } from '$lib/vitro/camera';
 	import { applyCamera, freeTheCamera } from '$lib/vitro/mapCamera';
 	import { caster, heightSigma, hitOf, vitroSnaps, type Caster, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
-	import { drawBase, inShot, type InShot, type PictureMode } from '$lib/vitro/picture';
+	import { drawBase, inShot, shotFaces, type InShot, type PictureMode, type ShotFace } from '$lib/vitro/picture';
 
 	let {
 		fc,
@@ -396,7 +396,7 @@
 	 * and the map as `mode` mixes them ('shown': as the view is now), and what's in shot, for the
 	 * numbers and the key.
 	 */
-	export async function picture(opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number; maxWidth?: number }): Promise<{ base: HTMLCanvasElement; items: InShot[] }> {
+	export async function picture(opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number; maxWidth?: number }): Promise<{ base: HTMLCanvasElement; items: InShot[]; faces: ShotFace[] }> {
 		if (!map || !ready || !fc) throw new Error('The map isn’t ready yet.');
 		const mode: PictureMode = opts.mode === 'shown' ? filter : opts.mode;
 		const max = opts.maxWidth ?? 2400;
@@ -421,7 +421,9 @@
 		base.width = w;
 		base.height = h;
 		drawBase(base.getContext('2d')!, w, h, img, modelC, mode, amount);
-		return { base, items };
+		// the buildings' walls and roofs, to draw over it coloured and outlined
+		const faces = shotFaces(fc, camera, frame, aspect, storeyM);
+		return { base, items, faces };
 	}
 
 	// the photo over the map (fade, swipe, difference), or under it (overlay); faint while a spot on

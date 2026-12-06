@@ -5,7 +5,7 @@
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
 	import { page } from '$app/state';
 	import VitroPicture from '$lib/components/vitro/VitroPicture.svelte';
-	import { captionFor, pictureName, type InShot, type PictureMode } from '$lib/vitro/picture';
+	import { captionFor, pictureName, type MakePicture } from '$lib/vitro/picture';
 	import type { VitroSession } from '$lib/vitro/session.svelte';
 
 	let {
@@ -24,7 +24,7 @@
 		/** set the model's year (the photo's, say) */
 		onyear: (y: number) => void;
 		/** the view as a picture (for Save as image) */
-		picture: (opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number }) => Promise<{ base: HTMLCanvasElement; items: InShot[] }>;
+		picture: MakePicture;
 	} = $props();
 	let saving = $state(false);
 	const photoName = $derived(vitro.media?.name ?? vitro.photo?.name.replace(/\.[^.]+$/, '') ?? 'A photo');

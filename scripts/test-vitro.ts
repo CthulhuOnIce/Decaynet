@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { fitCamera, freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
 import { caster } from '../src/lib/vitro/snaps.ts';
+import { shotFaces } from '../src/lib/vitro/picture.ts';
 
 let n = 0;
 const t = (name: string, fn: () => void) => {
@@ -125,5 +126,22 @@ t('on the ground: a street near the spot, else the area it is in', () => {
 	assert.equal(c.ground(1.5, 30, 3)?.properties?.name, 'Broadway');
 	assert.equal(c.ground(8, 30, 3)?.properties?.name, 'Downtown');
 	assert.equal(c.ground(900, 30, 3), null);
+});
+t('a building seen from the street shows the walls facing the camera, nearest drawn last; nothing behind it', () => {
+	const eye: VitroCamera = { ...(() => { const [lon, lat] = frame.toLonLat(0, -10); return { lon, lat }; })(), height: 1.7, heading: 0, pitch: 5, roll: 0, fov: 100 };
+	const faces = shotFaces(fc, eye, frame, aspect, 3.66);
+	const near = faces.filter((f) => f.id === 'a');
+	const tall = faces.filter((f) => f.id === 'b');
+	// Near (x −30…−12, y 0…20) from (0, −10), with a wide lens: its south and east walls, no roof (it's above the eye)
+	assert.equal(near.length, 2, JSON.stringify(near));
+	assert.ok(tall.length >= 1 && tall.length <= 2);
+	// farthest first: the tall one (behind) before the near one
+	assert.ok(faces.findIndex((f) => f.id === 'b') < faces.findIndex((f) => f.id === 'a'));
+	assert.ok(faces.every((f) => f.pts.every(([u, v]) => Number.isFinite(u) && Number.isFinite(v))));
+	// turned round, they're behind it
+	assert.equal(shotFaces(fc, { ...eye, heading: 180, pitch: 0 }, frame, aspect, 3.66).length, 0);
+	// from above, the roofs too
+	const above = shotFaces(fc, { ...eye, height: 200, pitch: -45 }, frame, aspect, 3.66);
+	assert.ok(above.some((f) => f.light === 1));
 });
 console.log(`${n} vitro tests passed${process.exitCode ? ', some failed' : ''}`);
