@@ -505,15 +505,17 @@ function districtLabels(features: GeoJSON.Feature[]): GeoJSON.Feature[] {
 
 /**
  * Raise the buildings (to their height in the year shown) and tilt the camera, or lay them flat again.
+ * `tilt` false keeps the camera as it is (the map opening where it was left).
  * The snapshot layers must be on the map.
  */
-export function setThreeD(map: import('maplibre-gl').Map, source: string, on: boolean) {
+export function setThreeD(map: import('maplibre-gl').Map, source: string, on: boolean, tilt = true) {
 	const id = `${source}-extrude`;
 	if (!map.getLayer(id)) return;
 	map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
 	if (on) {
 		map.setMaxPitch(80);
-		if (map.getPitch() < 30) map.easeTo({ pitch: 60, duration: 600 });
+		// tilt it, so the heights show (not when it was left flat on purpose: `tilt` false)
+		if (tilt && map.getPitch() < 30) map.easeTo({ pitch: 55, duration: 600 });
 	} else {
 		if (map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: map.getBearing(), duration: 400 });
 	}

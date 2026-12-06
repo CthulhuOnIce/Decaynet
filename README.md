@@ -257,6 +257,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
     - *Linger on eventful years* (3× as long on the years with amber ticks) and *Skip quiet years*;
     - *Wait for the map to draw each year* (on by default): a year's pause starts once the map has drawn it, so on a slow connection no year flashes past undrawn.
   - The options are kept in your browser, and *Reset* puts them back.
+- **In 3D:** the map opens tilted, with buildings raised to their height in the year shown (see [The 3D city](#vitro-old-photos-in-the-3d-city)). Tilt or turn it with right-drag (Ctrl-drag, or two fingers on a touch screen) or the compass. The **2D / 3D** button under the zoom buttons lays the buildings flat and the map level, or raises them again; the choice is kept in your browser.
 - **Click anything** to see it *as of that year*: its name then, its condition, address, tenants, connections and photos. Links in the panel jump to other pages at the same year.
 - **Colours** show condition: green for active, amber for declining or vacant, rust for abandoned, dark red for ruin. Water, streets and roads (highways, rail lines) that are simply in use keep their own colour; only a change, such as a vacated street, shows its condition colour. *Ghosts* (dashed outlines) are places already gone by the chosen year.
 - **Layers panel:**
@@ -272,7 +273,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
   - **Nested areas:** bigger areas are drawn behind smaller ones, so a click goes to the smallest thing under it: a neighborhood rather than the city around it, a building rather than its site.
   - **Labels:** each district's name is written once, however big it is.
   - **In imports and exports:** a page bundle's `district_type` sets a district's type (`city`, `historic_district`, or the type's name), and exports include it.
-- **Share a view:** the URL keeps the year, selection, map position and tag filter, for example `/?y=1955&sel=…&c=-87.338,41.601,15.4&tag=entertainment`.
+- **Share a view:** the URL keeps the year, selection, map position (with its tilt and turn, in 3D) and tag filter, for example `/?y=1955&sel=…&c=-87.338,41.601,15.4,55,20&tag=entertainment`.
 - **Advanced search** (`/search/advanced`, linked from the search page) combines any of these filters. The whole search is in the URL, so a link brings it back:
   - **Text** in names (every name a page had), addresses, summaries or article text. It can match *fuzzy* (close spellings and parts of words: "Hotl Gary"), *contains*, *starts with* or *exactly*. An address with a house number only matches that number.
   - **Kind**.
@@ -441,7 +442,7 @@ Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ 
 
 *(The model in these screenshots is a test one: Lake County's 2023 building footprints, mostly at the default height of one storey, with a few landmarks given their floors. Most 1950 and 1970s buildings aren't in it, so the cameras were placed roughly, by hand.)*
 
-**The 3D city.** Buildings and infrastructure are raised by their **Height** fact (in feet). Without one, they use **Floors** × the site's storey height (12 ft unless *Administration → Site settings* says otherwise). Without either, they're one storey high. Spaces stand on their floor, so storefronts inside a bigger building show as divisions along its front. Turn on **3D buildings** in the map's layers (or under *View* in the workbench) to see the extrusions on the map itself.
+**The 3D city.** Buildings and infrastructure are raised by their **Height** fact (in feet). Without one, they use **Floors** × the site's storey height (12 ft unless *Administration → Site settings* says otherwise). Without either, they're one storey high. Spaces stand on their floor, so storefronts inside a bigger building show as divisions along its front. The map shows them in 3D from the start (the **2D** button lays them flat); in the workbench, turn on **3D buildings** under *View*.
 
 **What's kept.** Only the camera: a **Camera (Vitro)** fact on the media page, holding where it stood (longitude, latitude, height), which way it faced (heading, tilt, roll) and its lens (field of view). That's enough to rebuild the view for any year. Saving it also sets the page's **Where it was taken** (its viewpoint) to where the camera stood, replacing an undated one. The clicks used to place it aren't kept.
 

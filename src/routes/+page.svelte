@@ -7,7 +7,7 @@
 	import TagSelect from '$lib/components/TagSelect.svelte';
 	import EntityPanel from '$lib/components/EntityPanel.svelte';
 	import { hasConfiguredView, type ColorBy } from '$lib/map/style';
-	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
+	import { loadView, saveView, loadYear, saveYear, loadTilt, saveTilt, load3D, save3D } from '$lib/mapMemory';
 	import { formatFuzzy, yearToDate } from '$lib/time';
 	import type { EntitySnapshot, GeoAddressHit, Picked } from '$lib/types';
 	import { looksLikeAddress } from '$lib/address';
@@ -41,8 +41,9 @@
 	});
 	/** district types switched off ('' = districts with no type) */
 	let hiddenDistrictTypes = $state<string[]>([]);
-	/** buildings raised to their height that year */
-	let threeD = $state(false);
+	/** buildings raised to their height that year (on unless turned off in this browser) */
+	let threeD = $state(load3D());
+	$effect(() => save3D(threeD));
 	/** a placed photo open in the model (?vitro=<media page>) */
 	let vitroSlug = $state<string | null>(untrack(() => params.get('vitro')));
 	function closeVitro() {
@@ -54,14 +55,21 @@
 	/** what the map's colours mean: each place's condition, or its article's status (where the writing is) */
 	let colorBy = $state<ColorBy>('condition');
 	let selected = $state<string | null>(params.get('sel'));
+	// ?c=lon,lat,zoom[,pitch,bearing]
 	const c = params.get('c')?.split(',').map(Number);
 	const urlView =
-		c?.length === 3 && c.every(Number.isFinite)
+		(c?.length === 3 || c?.length === 5) && c.every(Number.isFinite)
 			? { center: [c[0], c[1]] as [number, number], zoom: c[2] }
 			: undefined;
+	// the tilt the map opens with: the link's, or where it was left; else tilted in 3D, flat in 2D
+	const startTilt = untrack(() =>
+		c?.length === 5 && urlView ? { pitch: c[3], bearing: c[4] } : (loadTilt() ?? { pitch: threeD ? 55 : 0, bearing: 0 })
+	);
 	// Without ?c=, resume wherever the map (or workbench) was last left, unless following a link to an entity
 	const startView = urlView ?? (params.get('sel') ? undefined : loadView());
-	let view = $state(startView);
+	let view = $state<{ center: [number, number]; zoom: number; pitch?: number; bearing?: number } | undefined>(
+		untrack(() => (startView ? { ...startView, ...startTilt } : undefined))
+	);
 	// Temporary pin (?pin=1 with ?c=): marks a searched address with no page; not kept in the URL
 	let pin = $state<[number, number] | null>(params.get('pin') && urlView ? urlView.center : null);
 	// Where the camera starts. `?c=` wins; otherwise Site settings, unless the
@@ -242,6 +250,7 @@
 		const tg = tag;
 		saveYear(y);
 		if (v) saveView(v);
+		if (v?.pitch !== undefined) saveTilt({ pitch: v.pitch, bearing: v.bearing ?? 0 });
 		untrack(() => {
 			clearTimeout(urlTimer);
 			urlTimer = setTimeout(() => {
@@ -250,7 +259,11 @@
 				if (s) u.searchParams.set('sel', s);
 				else u.searchParams.delete('sel');
 				u.searchParams.delete('pin');
-				if (v) u.searchParams.set('c', `${v.center[0]},${v.center[1]},${v.zoom}`);
+				if (v) {
+					const tilted = (v.pitch ?? 0) > 0.5 || Math.abs(v.bearing ?? 0) > 0.5;
+					const t = tilted ? `,${Math.round(v.pitch ?? 0)},${Math.round(v.bearing ?? 0)}` : '';
+					u.searchParams.set('c', `${v.center[0]},${v.center[1]},${v.zoom}${t}`);
+				}
 				if (tg) u.searchParams.set('tag', tg);
 				else u.searchParams.delete('tag');
 				replaceState(u, {});
@@ -288,10 +301,12 @@
 			{aerial}
 			aerialOpacity={base.opacity}
 			{hiddenDistrictTypes}
-			{threeD}
+			bind:threeD
 			{colorBy}
 			center={initialView?.center}
 			zoom={initialView?.zoom}
+			pitch={startTilt.pitch}
+			bearing={startTilt.bearing}
 			autoFit={!initialView && !selected}
 			{pin}
 			onselect={(p: Picked | null) => {

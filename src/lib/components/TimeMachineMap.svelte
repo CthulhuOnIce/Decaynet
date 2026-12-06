@@ -20,11 +20,13 @@
 		aerial = null,
 		aerialOpacity = 1,
 		hiddenDistrictTypes = [],
-		threeD = false,
+		threeD = $bindable(false),
 		colorBy = 'condition',
 		selected = null,
 		center = undefined,
 		zoom = undefined,
+		pitch = 0,
+		bearing = 0,
 		/** fit to the first snapshot when the site has no configured view */
 		autoFit = false,
 		pin = null,
@@ -57,12 +59,15 @@
 		/** defaults to Site settings */
 		center?: [number, number];
 		zoom?: number;
+		/** the camera's tilt and turn at the start */
+		pitch?: number;
+		bearing?: number;
 		autoFit?: boolean;
 		/** temporary marker, e.g. for an address that has no page */
 		pin?: [number, number] | null;
 		onselect?: (p: Picked | null) => void;
 		onmoments?: (fc: { features: GeoJSON.Feature[]; unplaced: unknown[] }) => void;
-		onview?: (v: { center: [number, number]; zoom: number }) => void;
+		onview?: (v: { center: [number, number]; zoom: number; pitch: number; bearing: number }) => void;
 		onready?: () => void;
 		/** fetching the year's map (the slider's playback waits for it) */
 		loading?: boolean;
@@ -93,12 +98,19 @@
 			}
 		});
 	});
-	// 3D: the buildings raised
+	// 3D: the buildings raised. At the start the camera stays where it was put (its own tilt);
+	// switching 3D on later tilts it so the heights show.
+	let firstThreeD = true;
 	$effect(() => {
 		const on = threeD;
 		if (!ready || !map) return;
-		untrack(() => setThreeD(map!, 'snapshot', on));
+		untrack(() => {
+			setThreeD(map!, 'snapshot', on, !firstThreeD);
+			firstThreeD = false;
+			threeDButton?.update(on);
+		});
 	});
+	let threeDButton: { update: (on: boolean) => void } | undefined;
 	// the aerial photo
 	$effect(() => {
 		const a = aerial;
@@ -109,17 +121,32 @@
 
 	/** Current view expanded by half its size on each side, rounded so cache keys repeat. */
 	function paddedBounds(): number[] {
-		const b = map!.getBounds();
-		const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
+		const [w, s, e, n] = viewBox();
 		const dx = (e - w) / 2, dy = (n - s) / 2;
 		const r = (v: number) => Math.round(v * 1000) / 1000;
 		return [r(Math.max(-180, w - dx)), r(Math.max(-85, s - dy)), r(Math.min(180, e + dx)), r(Math.min(85, n + dy))];
 	}
 	const covered = () => {
 		if (!map || fetchedBox.length !== 4) return false;
-		const b = map.getBounds();
-		return b.getWest() >= fetchedBox[0] && b.getSouth() >= fetchedBox[1] && b.getEast() <= fetchedBox[2] && b.getNorth() <= fetchedBox[3];
+		const [w, s, e, n] = viewBox();
+		return w >= fetchedBox[0] && s >= fetchedBox[1] && e <= fetchedBox[2] && n <= fetchedBox[3];
 	};
+	/** What's in view [w, s, e, n]. Tilted, the far edge runs out to the horizon: keep to a few
+	 * screens' width around the centre, so a tilted map doesn't fetch the whole region. */
+	function viewBox(): number[] {
+		const b = map!.getBounds();
+		let box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+		if (map!.getPitch() > 1) {
+			const c = map!.getCenter();
+			const cv = map!.getCanvas();
+			const cos = Math.cos((c.lat * Math.PI) / 180);
+			const mpp = (156543.03 * cos) / 2 ** map!.getZoom(); // metres per pixel, flat
+			const half = (2 * Math.max(cv.clientWidth, cv.clientHeight) * mpp) / 111320;
+			const lim = [c.lng - half / cos, c.lat - half, c.lng + half / cos, c.lat + half];
+			box = [Math.max(box[0], lim[0]), Math.max(box[1], lim[1]), Math.min(box[2], lim[2]), Math.min(box[3], lim[3])];
+		}
+		return box;
+	}
 
 	async function getJSON(url: string, signal: AbortSignal) {
 		if (cache.has(url)) return cache.get(url);
@@ -230,6 +257,9 @@
 			style: baseStyle(page.data.settings),
 			center: center ?? view.center,
 			zoom: zoom ?? view.zoom,
+			pitch,
+			bearing,
+			maxPitch: 80,
 			maxBounds: view.maxBounds,
 			attributionControl: {
 				compact: true,
@@ -237,7 +267,26 @@
 			},
 			maxZoom: 20
 		});
-		map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
+		map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+		// 3D / 2D, right on the map
+		{
+			const box = document.createElement('div');
+			box.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'tm-3d';
+			b.addEventListener('click', () => (threeD = !threeD));
+			box.append(b);
+			threeDButton = {
+				update(on) {
+					b.textContent = on ? '2D' : '3D';
+					b.title = on ? 'Lay the buildings flat (2D)' : 'Raise the buildings (3D)';
+					b.setAttribute('aria-label', b.title);
+				}
+			};
+			threeDButton.update(threeD);
+			map.addControl({ onAdd: () => box, onRemove: () => box.remove() }, 'top-right');
+		}
 		map.addControl(new maplibregl.ScaleControl({ unit: page.data.settings?.units === 'imperial' ? 'imperial' : 'metric' }), 'bottom-right');
 		popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
 
@@ -300,7 +349,12 @@
 					debounce = setTimeout(refresh, 150);
 				}
 				const c = map!.getCenter();
-				onview?.({ center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map!.getZoom().toFixed(2) });
+				onview?.({
+					center: [+c.lng.toFixed(5), +c.lat.toFixed(5)],
+					zoom: +map!.getZoom().toFixed(2),
+					pitch: +map!.getPitch().toFixed(1),
+					bearing: +map!.getBearing().toFixed(1)
+				});
 			});
 
 			ready = true;
@@ -339,6 +393,10 @@
 </div>
 
 <style>
+	.map-wrap :global(button.tm-3d) {
+		font: 700 12px/1 system-ui, sans-serif;
+		color: var(--ink);
+	}
 	.map-wrap {
 		position: relative;
 		width: 100%;

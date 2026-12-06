@@ -40,3 +40,44 @@ export function saveYear(y: number) {
 		/* ignore */
 	}
 }
+
+const TILT_KEY = 'decaynet:tilt';
+const THREE_D_KEY = 'decaynet:3d';
+
+/** The main map's tilt and turn (kept apart from the view, which flat maps elsewhere share). */
+export function loadTilt(): { pitch: number; bearing: number } | undefined {
+	if (!browser) return undefined;
+	try {
+		const v = JSON.parse(sessionStorage.getItem(TILT_KEY) ?? 'null');
+		if (v && Number.isFinite(v.pitch) && Number.isFinite(v.bearing)) return { pitch: v.pitch, bearing: v.bearing };
+	} catch {
+		/* storage unavailable or corrupt */
+	}
+	return undefined;
+}
+export function saveTilt(t: { pitch: number; bearing: number }) {
+	if (!browser) return;
+	try {
+		sessionStorage.setItem(TILT_KEY, JSON.stringify({ pitch: t.pitch, bearing: t.bearing }));
+	} catch {
+		/* ignore */
+	}
+}
+
+/** Whether the main map shows the buildings in 3D: yes, unless turned off in this browser. */
+export function load3D(): boolean {
+	if (!browser) return true;
+	try {
+		return localStorage.getItem(THREE_D_KEY) !== 'off';
+	} catch {
+		return true;
+	}
+}
+export function save3D(on: boolean) {
+	if (!browser) return;
+	try {
+		localStorage.setItem(THREE_D_KEY, on ? 'on' : 'off');
+	} catch {
+		/* ignore */
+	}
+}
