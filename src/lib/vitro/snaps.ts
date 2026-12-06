@@ -29,6 +29,8 @@ export interface SnapPoint {
 	lat: number;
 	/** metres above the ground */
 	h: number;
+	/** how sure that height is (metres, one standard deviation; 0: known) */
+	hSigma: number;
 	label: string;
 }
 /** an upright between two spaces (or a space's corner), from its floor to its top */
@@ -48,6 +50,15 @@ export interface VitroSnaps {
 
 /** a building's or infrastructure's height (as the map draws it) */
 export const heightOf = (p: Record<string, unknown> | null | undefined, storeyM = 3.66) => Math.max(2, Number(p?.height_m) || storeyM);
+/**
+ * How sure a height `h` metres up a building is (one standard deviation, in metres): known from a
+ * Height fact, roughly from its Floors, and hardly at all from the one-storey default.
+ */
+export function heightSigma(p: Record<string, unknown> | null | undefined, h: number) {
+	if (h <= 0.05) return 0;
+	const basis = String(p?.height_basis ?? 'default');
+	return basis === 'height' ? 0 : basis === 'floors' ? 1 + 0.15 * h : Math.max(10, h * 4);
+}
 
 const polysOf = (g: GeoJSON.Geometry): number[][][][] => (g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []);
 const linesOf = (g: GeoJSON.Geometry): number[][][] => (g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []);
@@ -78,13 +89,14 @@ export function vitroSnaps(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 		const kind = String(p.kind ?? '');
 		if ((kind === 'building' || kind === 'infrastructure') && /Polygon$/.test(f.geometry.type)) {
 			const h = heightOf(p, storeyM);
+			const hSigma = heightSigma(p, h);
 			const name = String(p.name ?? 'a building');
 			for (const poly of polysOf(f.geometry)) {
 				const ring = poly[0] ?? [];
 				if (!ring.some(near)) continue;
 				for (const c of ring.slice(0, -1)) {
-					points.push({ lon: c[0], lat: c[1], h: 0, label: `${name}: a corner, at the ground` });
-					points.push({ lon: c[0], lat: c[1], h, label: `${name}: a corner, at the roof` });
+					points.push({ lon: c[0], lat: c[1], h: 0, hSigma: 0, label: `${name}: a corner, at the ground` });
+					points.push({ lon: c[0], lat: c[1], h, hSigma, label: `${name}: a corner, at the roof` });
 				}
 			}
 		} else if (kind === 'space' && /Polygon$/.test(f.geometry.type)) {
@@ -98,8 +110,8 @@ export function vitroSnaps(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 				if (!ring.some(near)) continue;
 				for (const c of ring.slice(0, -1)) {
 					divisions.push({ lon: c[0], lat: c[1], base, top, label });
-					points.push({ lon: c[0], lat: c[1], h: base, label: `${label}: a division${floor > 1 ? `, floor ${floor}` : ', at the ground'}` });
-					points.push({ lon: c[0], lat: c[1], h: top, label: `${label}: a division, at its top` });
+					points.push({ lon: c[0], lat: c[1], h: base, hSigma: base > 0 ? 0.5 + 0.1 * base : 0, label: `${label}: a division${floor > 1 ? `, floor ${floor}` : ', at the ground'}` });
+					points.push({ lon: c[0], lat: c[1], h: top, hSigma: 0.5 + 0.1 * top, label: `${label}: a division, at its top` });
 				}
 				spaceTops.push({ ring: ring.map((c) => [c[0], c[1]] as [number, number]), h: top, label });
 			}
@@ -124,7 +136,7 @@ export function vitroSnaps(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 			seen.add(key);
 			const [lon, lat] = frame.toLonLat(x[0], x[1]);
 			const names = [m[i].name, m[j].name].sort();
-			points.push({ lon, lat, h: 0, label: `${names[0]} & ${names[1]}` });
+			points.push({ lon, lat, h: 0, hSigma: 0, label: `${names[0]} & ${names[1]}` });
 		}
 	return { points, divisions, spaceTops };
 }

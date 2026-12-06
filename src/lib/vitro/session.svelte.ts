@@ -1,6 +1,6 @@
 // The workbench's Vitro editor: a photo, its camera, and the point pairs it's being placed by.
 // Nothing here is kept unless it's saved to a media page (as its Camera (Vitro) fact) or exported.
-import { EYE_HEIGHT, freeFor, localFrame, readCamera, solveCameraRobust, type CameraFact, type PointPair, type VitroCamera } from './camera';
+import { EYE_HEIGHT, fitCamera, localFrame, readCamera, type CameraFact, type PointPair, type VitroCamera } from './camera';
 import type { DrawnPair, MapSpot, VitroFilter } from '$lib/components/vitro/VitroMap.svelte';
 
 export interface VitroPhoto {
@@ -118,7 +118,7 @@ export class VitroSession {
 		if (this.picking === 'stand') return this.standAt(spot);
 		const last = this.pairs.at(-1);
 		if (!last || last.lon != null) return;
-		this.pairs = [...this.pairs.slice(0, -1), { ...last, lon: spot.lon, lat: spot.lat, h: spot.h, label: spot.label }];
+		this.pairs = [...this.pairs.slice(0, -1), { ...last, lon: spot.lon, lat: spot.lat, h: spot.h, hSigma: spot.hSigma ?? 0, label: spot.label }];
 		this.picking = null;
 		this.solve();
 	}
@@ -136,9 +136,9 @@ export class VitroSession {
 		this.message = `Standing at ${spot.label}. The pairs now only aim the camera (untick “where it stood” to let them move it).`;
 		if (this.complete) this.solve();
 	}
-	/** Change a pair's height on the map (the ground, the roof, a floor). */
+	/** Change a pair's height on the map (the ground, the roof, a floor): it's known now. */
 	setPairHeight(i: number, h: number) {
-		this.pairs = this.pairs.map((p, j) => (j === i ? { ...p, h } : p));
+		this.pairs = this.pairs.map((p, j) => (j === i ? { ...p, h, hSigma: 0, fit: undefined } : p));
 		if (this.complete) this.solve();
 	}
 	removePair(i: number) {
@@ -151,13 +151,22 @@ export class VitroSession {
 		this.picking = null;
 	}
 
-	/** The camera that fits the pairs best (what's held stays as it is). */
+	/**
+	 * The camera that fits the pairs best (what's held stays as it is). Unsure heights (a roof whose
+	 * height is a guess) are worked out with it, and a pair that disagrees with the rest is left out.
+	 */
 	solve() {
-		const pairs = this.pairs.filter((p) => p.lon != null).map((p) => ({ u: p.u, v: p.v, lon: p.lon!, lat: p.lat!, h: p.h ?? 0 })) as PointPair[];
+		const done = this.pairs.map((p, i) => ({ p, i })).filter(({ p }) => p.lon != null);
+		const pairs: PointPair[] = done.map(({ p }) => ({ u: p.u, v: p.v, lon: p.lon!, lat: p.lat!, h: p.h ?? 0, hSigma: p.hSigma ?? 0 }));
 		if (!pairs.length) return;
 		const frame = localFrame(this.origin[0], this.origin[1]);
-		const free = freeFor(pairs.length, this.hold);
-		const r = solveCameraRobust({ ...this.camera }, frame, this.aspect, pairs, free);
+		const r = fitCamera({ ...this.camera }, frame, this.aspect, pairs, this.hold);
+		const next = [...this.pairs];
+		done.forEach(({ p, i }, k) => {
+			const fit = r.heights[k];
+			next[i] = { ...p, fit: Math.abs(fit - (p.h ?? 0)) > 0.25 ? fit : undefined, miss: r.misses[k], left: r.left.includes(k) };
+		});
+		this.pairs = next;
 		this.camera = r.camera;
 		this.error = r.error;
 	}

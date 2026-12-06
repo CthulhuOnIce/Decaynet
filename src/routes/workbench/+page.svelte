@@ -118,6 +118,8 @@
 	// ---------------------------------------------------------------- Vitro (a photo placed in the 3D model)
 	const vitro = new VitroSession();
 	let vitroView = $state<VitroMap>();
+	/** the year slider's height: the Vitro stage stops above it */
+	let dockH = $state(0);
 	/** the year's map, for Vitro's model (what's switched off in View stays off) */
 	let vitroFc = $state<GeoJSON.FeatureCollection | null>(null);
 	const vitroCenter = (): [number, number] => (map ? [map.getCenter().lng, map.getCenter().lat] : [data.settings.map_center_lon, data.settings.map_center_lat]);
@@ -2348,7 +2350,8 @@
 		<div class="mapwrap" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
 			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
 			{#if tool === 'vitro'}
-				<div class="vitro-stage">
+				<!-- above the year slider, so none of the photo is under it -->
+				<div class="vitro-stage" style:bottom="{dockH}px">
 					<VitroMap
 						bind:this={vitroView}
 						fc={vitroFc}
@@ -2457,7 +2460,7 @@
 					style:height="{Math.abs(box.y1 - box.y0)}px"
 				></div>
 			{/if}
-			<div class="dock">
+			<div class="dock" bind:clientHeight={dockH}>
 				<YearSlider bind:year min={Math.min(data.minYear, data.settings.min_year)} max={data.maxYear} compact={narrow} keyboard={!moving} />
 			</div>
 		</div>

@@ -1,6 +1,6 @@
 // Tests for Vitro's camera solver: npm run test:vitro
 import assert from 'node:assert/strict';
-import { freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
+import { fitCamera, freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
 import { caster } from '../src/lib/vitro/snaps.ts';
 
 let n = 0;
@@ -72,6 +72,25 @@ t('a stored camera is read back, and anything else refused', () => {
 	assert.deepEqual(readCamera({ ...truth, extra: 1 }), { ...truth });
 	assert.equal(readCamera({ lon: 1 }), null);
 	assert.equal(readCamera('x'), null);
+});
+t('a pair that does not fit the others is left out, and the rest place the camera', () => {
+	const pairs = pairsFor(truth, corners);
+	assert.ok(pairs.length >= 6);
+	pairs[2] = { ...pairs[2], u: pairs[2].u + 0.1 };
+	const r = fitCamera({ ...truth, heading: 30, fov: 60, ...(() => { const [lon, lat] = frame.toLonLat(20, -90); return { lon, lat }; })() }, frame, aspect, pairs);
+	assert.deepEqual(r.left, [2]);
+	assert.ok(r.error < 2, String(r.error));
+	assert.ok(r.misses[2] > 50 && r.misses.filter((_, i) => i !== 2).every((m) => m < 3), JSON.stringify(r.misses));
+});
+t('a roof whose height was only guessed is worked out with the camera', () => {
+	// the map says one storey (3.7 m) for every roof; they're really 9 to 40 m up
+	const pairs = pairsFor(truth, corners).map((p) => (p.h > 0 ? { ...p, h: 3.7, hSigma: 14.8 } : p));
+	const wrong = solveCameraRobust({ ...truth, heading: 30, fov: 60 }, frame, aspect, pairs.map((p) => ({ ...p, hSigma: 0 })));
+	const r = fitCamera({ ...truth, heading: 30, fov: 60 }, frame, aspect, pairs);
+	assert.ok(wrong.error > 20, `with the guesses as fact: ${wrong.error}`);
+	assert.ok(r.error < 2 && r.left.length === 0, JSON.stringify(r));
+	const roofs = pairsFor(truth, corners).map((p, i) => [p.h, r.heights[i]]).filter(([h]) => h > 0);
+	assert.ok(roofs.every(([h, fit]) => Math.abs(h - fit) < 1.5), JSON.stringify(roofs));
 });
 // two buildings in a row on the street's left, a street, and a district around them all
 const sq = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map(([x, y]) => frame.toLonLat(x, y));

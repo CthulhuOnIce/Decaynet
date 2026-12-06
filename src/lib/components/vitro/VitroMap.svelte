@@ -8,13 +8,20 @@
 		lon?: number;
 		lat?: number;
 		h?: number;
+		/** how sure the height is (metres; 0 or missing: known) */
+		hSigma?: number;
 		label?: string;
+		/** the height worked out with the camera, how far the camera misses it (px in 1000), and whether it was left out */
+		fit?: number;
+		miss?: number;
+		left?: boolean;
 	}
 	/** a spot picked on the map (snapped to a corner, a storefront division or a street crossing) */
 	export interface MapSpot {
 		lon: number;
 		lat: number;
 		h: number;
+		hSigma?: number;
 		label: string;
 	}
 </script>
@@ -33,7 +40,7 @@
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { cameraAxes, localFrame, project, rayThrough, type Frame, type V3, type VitroCamera } from '$lib/vitro/camera';
 	import { applyCamera, freeTheCamera } from '$lib/vitro/mapCamera';
-	import { caster, hitOf, vitroSnaps, type Caster, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
+	import { caster, heightSigma, hitOf, vitroSnaps, type Caster, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
 	import { drawBase, inShot, type InShot, type PictureMode } from '$lib/vitro/picture';
 
 	let {
@@ -115,7 +122,12 @@
 			canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true }
 		});
 		map = m;
-		if (import.meta.env.DEV) (window as unknown as { __vitroMap?: MLMap }).__vitroMap = m;
+		if (import.meta.env.DEV) {
+			const w = window as unknown as { __vitroMap?: MLMap; __vitroAt?: (lon: number, lat: number, h: number) => [number, number] | null };
+			w.__vitroMap = m;
+			// where a spot is in the frame (0–1), for tests
+			w.__vitroAt = (lon, lat, h) => project(camera, frame, aspect, local(lon, lat, h));
+		}
 		m.on('load', () => {
 			m.addSource(SRC, { type: 'geojson', data: fc ?? { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
 			for (const l of snapshotLayers(SRC)) m.addLayer(l);
@@ -180,7 +192,7 @@
 	// ------------------------------------------------------------ drawn over the map
 	/** the storefront divisions, the pairs and the snap under the pointer, in the frame's pixels */
 	let lines = $state<{ x1: number; y1: number; x2: number; y2: number }[]>([]);
-	let markers = $state<{ n: number; photo: [number, number]; map: [number, number] | null }[]>([]);
+	let markers = $state<{ n: number; photo: [number, number]; map: [number, number] | null; left: boolean }[]>([]);
 	let hint = $state<{ x: number; y: number; label: string } | null>(null);
 	const px = (p: V3): [number, number] | null => {
 		const q = project(camera, frame, aspect, p);
@@ -211,7 +223,8 @@
 		markers = pairs.map((q, i) => ({
 			n: i + 1,
 			photo: [q.u * rect.w, q.v * rect.h] as [number, number],
-			map: q.lon != null && q.lat != null ? px(local(q.lon, q.lat, q.h ?? 0)) : null
+			map: q.lon != null && q.lat != null ? px(local(q.lon, q.lat, q.fit ?? q.h ?? 0)) : null,
+			left: !!q.left
 		}));
 	}
 
@@ -220,7 +233,7 @@
 	const SNAP_PX = 16;
 	/** the snap point nearest a spot in the frame (pixels), if one is close */
 	function snapAt(x: number, y: number) {
-		let best: { lon: number; lat: number; h: number; label: string; d: number; at: [number, number] } | null = null;
+		let best: { lon: number; lat: number; h: number; hSigma: number; label: string; d: number; at: [number, number] } | null = null;
 		for (const s of snaps.points) {
 			const q = px(local(s.lon, s.lat, s.h));
 			if (!q) continue;
@@ -249,12 +262,12 @@
 	/** a click on the map: a snap point, else the spot on a building's face or roof, else the ground */
 	function spotAt(x: number, y: number): MapSpot | null {
 		const s = snapAt(x, y);
-		if (s) return { lon: s.lon, lat: s.lat, h: s.h, label: s.label };
+		if (s) return { lon: s.lon, lat: s.lat, h: s.h, hSigma: s.hSigma, label: s.label };
 		const w = whatAt(x, y);
 		if (!w.at) return null;
 		const [lon, lat] = frame.toLonLat(w.at[0], w.at[1]);
 		const name = w.feature?.properties?.name;
-		if (w.building) return { lon, lat, h: w.at[2], label: `${name ?? 'a building'}: a spot on it` };
+		if (w.building) return { lon, lat, h: w.at[2], hSigma: heightSigma(w.feature?.properties, w.at[2]), label: `${name ?? 'a building'}: a spot on it` };
 		return { lon, lat, h: 0, label: name ? `the ground, on ${name}` : 'the ground' };
 	}
 
@@ -453,6 +466,7 @@
 				{#each lines as l, i (i)}<line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} class="div" />{/each}
 			{/if}
 			{#each markers as m (m.n)}
+				<g class:left={m.left}>
 				{#if m.map}<line x1={m.photo[0]} y1={m.photo[1]} x2={m.map[0]} y2={m.map[1]} class="miss" />{/if}
 				<circle cx={m.photo[0]} cy={m.photo[1]} r="8" class="pp" />
 				<text x={m.photo[0]} y={m.photo[1] + 3.5} class="pn">{m.n}</text>
@@ -460,6 +474,7 @@
 					<circle cx={m.map[0]} cy={m.map[1]} r="8" class="mp" />
 					<text x={m.map[0]} y={m.map[1] + 3.5} class="pn dark">{m.n}</text>
 				{/if}
+				</g>
 			{/each}
 			{#if hint}<circle cx={hint.x} cy={hint.y} r="9" class="hint" />{/if}
 		</svg>
@@ -558,6 +573,9 @@
 		stroke: #f2c14e;
 		stroke-width: 1.4;
 		stroke-dasharray: 3 2;
+	}
+	.marks .left {
+		opacity: 0.4;
 	}
 	.hint {
 		fill: none;

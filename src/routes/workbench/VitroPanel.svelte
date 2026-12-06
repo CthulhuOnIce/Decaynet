@@ -123,10 +123,20 @@
 				<ol class="pairs">
 					{#each vitro.pairs as p, i (i)}
 						<li>
-							<span>{p.label ?? '(the same spot on the map next)'}</span>
+							<span>
+								{p.label ?? '(the same spot on the map next)'}
+								{#if p.left}
+									<em class="bad">Left out: it doesn't fit the others (off {num(p.miss ?? 0, 0)} px). Check it, or remove it.</em>
+								{:else if p.miss != null && Number.isFinite(p.miss)}
+									<em class:bad={p.miss > 15}>off {num(p.miss, 0)} px</em>
+								{/if}
+								{#if p.fit != null && !p.left}
+									<em title="The map's height for it was only a guess (from its floors, or one storey): this is the height that fits the photo. Type a height to fix it.">· its height works out at ≈ {num(p.fit, 0)} m</em>
+								{/if}
+							</span>
 							{#if p.lon != null}
-								<label class="h" title="How high the spot is above the ground (m)">
-									<input type="number" step="0.5" min="0" value={Math.round((p.h ?? 0) * 10) / 10} onchange={(e) => vitro.setPairHeight(i, Math.max(0, Number(e.currentTarget.value) || 0))} aria-label="Height of spot {i + 1} (m)" /> m
+								<label class="h" title={p.hSigma ? 'How high the spot is above the ground (m): a guess, worked out with the camera' : 'How high the spot is above the ground (m)'}>
+									<input type="number" step="0.5" min="0" value={Math.round((p.h ?? 0) * 10) / 10} onchange={(e) => vitro.setPairHeight(i, Math.max(0, Number(e.currentTarget.value) || 0))} aria-label="Height of spot {i + 1} (m)" />{p.hSigma ? ' m?' : ' m'}
 								</label>
 							{/if}
 							<button type="button" class="x" aria-label="Remove pair {i + 1}" onclick={() => vitro.removePair(i)}>×</button>
@@ -135,7 +145,15 @@
 				</ol>
 			{/if}
 			{#if vitro.error !== null}
-				<p class="small">Off by about <strong>{num(vitro.error, 0)} px</strong> (in a photo 1000 px wide){vitro.error < 8 ? ': a good fit.' : vitro.error < 25 ? '.' : ': check the pairs.'}</p>
+				{@const used = vitro.pairs.filter((p) => p.lon != null && !p.left).length}
+				<p class="small">
+					Off by about <strong>{num(vitro.error, 0)} px</strong> (in a photo 1000 px wide){vitro.error < 8 ? ': a good fit.' : vitro.error < 25 ? '.' : ': check the pairs (each says how far off it is).'}
+					{#if used < 3 && !vitro.hold.position}
+						<br /><strong>{used === 1 ? 'One pair only turns the camera' : 'Two pairs only turn the camera and set the lens'}</strong>: add {3 - used} more to move it to where the photo was taken, or use <em>Stand here</em>.
+					{:else if used < 4 && !vitro.hold.position}
+						<br />Three pairs move it along the ground; a fourth sets its height and tilt too.
+					{/if}
+				</p>
 			{/if}
 			<div class="holds small">
 				Keep as they are:
@@ -233,6 +251,14 @@
 	.pairs li span {
 		flex: 1;
 		color: var(--ink-2);
+	}
+	.pairs em {
+		font-style: normal;
+		color: var(--muted);
+		margin-left: 4px;
+	}
+	.pairs em.bad {
+		color: var(--amber);
 	}
 	.h {
 		display: inline-flex;

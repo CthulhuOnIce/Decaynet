@@ -28,6 +28,13 @@ export interface PointPair {
 	lon: number;
 	lat: number;
 	h: number;
+	/**
+	 * How sure the height is, in metres (one standard deviation): 0 or missing for a known height (the
+	 * ground, a Height fact), more for a roof whose height is only guessed from its floors or is the
+	 * one-storey default. An unsure height is worked out with the camera, kept near `h` unless the
+	 * photo says otherwise.
+	 */
+	hSigma?: number;
 	/** what it is ("corner of the Hotel Gary, at the roof") */
 	label?: string;
 }
@@ -172,39 +179,59 @@ export function reprojectionError(c: VitroCamera, frame: Frame, aspect: number, 
  * The camera that best fits the pairs, starting from `start` (Levenberg–Marquardt, with the
  * derivatives worked out numerically: there are at most seven values). Only `free` values change.
  */
-export function solveCamera(start: VitroCamera, frame: Frame, aspect: number, pairs: PointPair[], free: Key[] = freeFor(pairs.length)): { camera: VitroCamera; error: number } {
-	const pts = pairs.map((q) => ({ q, p: [...frame.toXY(q.lon, q.lat), q.h] as V3 }));
+export function solveCamera(
+	start: VitroCamera,
+	frame: Frame,
+	aspect: number,
+	pairs: PointPair[],
+	free: Key[] = freeFor(pairs.length)
+): { camera: VitroCamera; error: number; heights: number[]; cost: number } {
+	const pts = pairs.map((q) => ({ q, xy: frame.toXY(q.lon, q.lat) }));
+	// the unsure heights, worked out too (only once the camera is being placed, not just aimed)
+	const soft = free.includes('x') || free.includes('height') ? pts.map((p, i) => (p.q.hSigma ? i : -1)).filter((i) => i >= 0) : [];
 	const [sx, sy] = frame.toXY(start.lon, start.lat);
-	let vals: Record<Key, number> = { x: sx, y: sy, height: start.height, heading: start.heading, pitch: start.pitch, roll: start.roll, fov: start.fov };
+	type Vals = { cam: Record<Key, number>; h: number[] };
+	let vals: Vals = { cam: { x: sx, y: sy, height: start.height, heading: start.heading, pitch: start.pitch, roll: start.roll, fov: start.fov }, h: pts.map((p) => p.q.h) };
 	const cam = (v: Record<Key, number>): VitroCamera => {
 		const [lon, lat] = frame.toLonLat(v.x, v.y);
 		return { lon, lat, height: Math.max(0.3, v.height), heading: ((v.heading % 360) + 360) % 360, pitch: Math.max(-89, Math.min(89, v.pitch)), roll: v.roll, fov: Math.max(5, Math.min(140, v.fov)) };
 	};
-	const residuals = (v: Record<Key, number>): number[] => {
-		const c = cam(v);
+	// a height one standard deviation off costs as much as missing by half a percent of the picture
+	const PRIOR = 0.005;
+	const residuals = (v: Vals): number[] => {
+		const c = cam(v.cam);
 		const out: number[] = [];
-		for (const { q, p } of pts) {
-			const r = project(c, frame, aspect, p);
+		pts.forEach(({ q, xy }, i) => {
+			const r = project(c, frame, aspect, [xy[0], xy[1], Math.max(0, v.h[i])]);
 			out.push(r ? (r[0] - q.u) * aspect : 2, r ? r[1] - q.v : 2);
-		}
+		});
+		for (const i of soft) out.push(((v.h[i] - pts[i].q.h) / pts[i].q.hSigma!) * PRIOR);
 		return out;
 	};
-	const cost = (r: number[]) => r.reduce((s, x) => s + x * x, 0);
-	if (!free.length || !pts.length) return { camera: cam(vals), error: reprojectionError(cam(vals), frame, aspect, pairs) };
+	const n = free.length + soft.length;
+	const nudge = (v: Vals, j: number, by: number): Vals =>
+		j < free.length ? { cam: { ...v.cam, [free[j]]: v.cam[free[j]] + by }, h: v.h } : { cam: v.cam, h: v.h.map((x, i) => (i === soft[j - free.length] ? x + by : x)) };
+	const stepOf = (j: number) => (j < free.length ? STEP[free[j]] : 0.05);
+	const cost = (r: number[]) => r.reduce((t, x) => t + x * x, 0);
+	const done = (v: Vals) => {
+		const camera = cam(v.cam);
+		const heights = v.h.map((h) => Math.max(0, h));
+		return { camera, heights, cost: cost(residuals(v)), error: reprojectionError(camera, frame, aspect, pairs.map((q, i) => ({ ...q, h: heights[i] }))) };
+	};
+	if (!n || !pts.length) return done(vals);
 
 	let lambda = 1e-3;
 	let r = residuals(vals);
 	let c0 = cost(r);
 	for (let it = 0; it < 200; it++) {
 		// the Jacobian, by small steps
-		const J = r.map(() => new Array<number>(free.length).fill(0));
-		free.forEach((k, j) => {
-			const v2 = { ...vals, [k]: vals[k] + STEP[k] };
-			const r2 = residuals(v2);
-			for (let i = 0; i < r.length; i++) J[i][j] = (r2[i] - r[i]) / STEP[k];
-		});
-		const JtJ = free.map((_, a) => free.map((_, b) => J.reduce((s, row) => s + row[a] * row[b], 0)));
-		const Jtr = free.map((_, a) => J.reduce((s, row, i) => s + row[a] * r[i], 0));
+		const J = r.map(() => new Array<number>(n).fill(0));
+		for (let j = 0; j < n; j++) {
+			const r2 = residuals(nudge(vals, j, stepOf(j)));
+			for (let i = 0; i < r.length; i++) J[i][j] = (r2[i] - r[i]) / stepOf(j);
+		}
+		const JtJ = Array.from({ length: n }, (_, a) => Array.from({ length: n }, (_, b) => J.reduce((t, row) => t + row[a] * row[b], 0)));
+		const Jtr = Array.from({ length: n }, (_, a) => J.reduce((t, row, i) => t + row[a] * r[i], 0));
 		let improved = false;
 		for (let tries = 0; tries < 10 && !improved; tries++) {
 			const A = JtJ.map((row, a) => row.map((x, b) => (a === b ? x * (1 + lambda) + 1e-12 : x)));
@@ -213,8 +240,8 @@ export function solveCamera(start: VitroCamera, frame: Frame, aspect: number, pa
 				lambda *= 10;
 				continue;
 			}
-			const v2 = { ...vals };
-			free.forEach((k, j) => (v2[k] += delta[j]));
+			let v2 = vals;
+			for (let j = 0; j < n; j++) v2 = nudge(v2, j, delta[j]);
 			const r2 = residuals(v2);
 			const c2 = cost(r2);
 			if (c2 < c0) {
@@ -229,8 +256,7 @@ export function solveCamera(start: VitroCamera, frame: Frame, aspect: number, pa
 		}
 		if (!improved) break;
 	}
-	const camera = cam(vals);
-	return { camera, error: reprojectionError(camera, frame, aspect, pairs) };
+	return done(vals);
 }
 
 /**
@@ -242,7 +268,7 @@ export function solveCameraRobust(start: VitroCamera, frame: Frame, aspect: numb
 	if (!free.includes('heading')) return best;
 	for (let h = 0; h < 360; h += 45) {
 		const r = solveCamera({ ...start, heading: (start.heading + h) % 360 }, frame, aspect, pairs, free);
-		if (r.error < best.error) best = r;
+		if (r.cost < best.cost) best = r;
 	}
 	// where it stood is free too: also start from around the points, at street level and above,
 	// facing them (a start far off, at the map's middle, can settle in the wrong place)
@@ -259,10 +285,51 @@ export function solveCameraRobust(start: VitroCamera, frame: Frame, aspect: numb
 					const heading = ((((Math.atan2(mx - x, my - y) * 180) / Math.PI) % 360) + 360) % 360;
 					const pitch = (-Math.atan2(hgt, d) * 180) / Math.PI;
 					const r = solveCamera({ ...start, lon, lat, height: hgt, heading, pitch, roll: 0 }, frame, aspect, pairs, free);
-					if (r.error < best.error) best = r;
+					if (r.cost < best.cost) best = r;
 				}
 	}
 	return best;
+}
+
+/** how far each pair is missed (in pixels, in a photo 1000 px wide) */
+export function pairMisses(c: VitroCamera, frame: Frame, aspect: number, pairs: PointPair[]): number[] {
+	return pairs.map((q) => {
+		const p = project(c, frame, aspect, [...frame.toXY(q.lon, q.lat), q.h] as V3);
+		return p ? Math.hypot((p[0] - q.u) * aspect, p[1] - q.v) * (1000 / aspect) : Infinity;
+	});
+}
+
+/**
+ * Place the camera by the pairs (what's held stays as it is), and say how far each is missed. A
+ * pair that doesn't agree with the others (a slip of the mouse, the wrong corner) is left out, once
+ * there are enough to tell: the camera that fits the rest, much better, is the one kept.
+ */
+export function fitCamera(start: VitroCamera, frame: Frame, aspect: number, pairs: PointPair[], hold: Parameters<typeof freeFor>[1] = {}) {
+	let left: number[] = [];
+	const use = () => pairs.filter((_, i) => !left.includes(i));
+	let best = solveCameraRobust(start, frame, aspect, use(), freeFor(use().length, hold));
+	// leave out the worst, while that helps a lot (one in five at most)
+	while (best.error > 6 && use().length >= 5 && left.length < Math.floor(pairs.length / 5)) {
+		const kept = pairs.map((_, i) => i).filter((i) => !left.includes(i));
+		let alt: { i: number; r: typeof best } | null = null;
+		for (const i of kept) {
+			const rest = kept.filter((j) => j !== i).map((j) => pairs[j]);
+			// from the camera that fits them all (close): quick
+			const r = solveCamera(best.camera, frame, aspect, rest, freeFor(rest.length, hold));
+			if (!alt || r.cost < alt.r.cost) alt = { i, r };
+		}
+		if (!alt || alt.r.error > best.error * 0.5) break;
+		left = [...left, alt.i];
+		const rest = use();
+		const polished = solveCameraRobust(alt.r.camera, frame, aspect, rest, freeFor(rest.length, hold));
+		best = polished.cost < alt.r.cost ? polished : alt.r;
+	}
+	// the heights as worked out (for the pairs used), and how far each pair is missed
+	const kept = pairs.map((_, i) => i).filter((i) => !left.includes(i));
+	const heights = pairs.map((q) => q.h);
+	kept.forEach((i, k) => (heights[i] = best.heights[k]));
+	const misses = pairMisses(best.camera, frame, aspect, pairs.map((q, i) => ({ ...q, h: heights[i] })));
+	return { camera: best.camera, error: best.error, heights, misses, left };
 }
 
 export const KEYS_ORDER = KEYS;
