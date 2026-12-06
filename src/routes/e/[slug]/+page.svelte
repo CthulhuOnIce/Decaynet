@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { can } from '$lib/perms';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { readCamera } from '$lib/vitro/camera';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { untrack } from 'svelte';
@@ -20,6 +21,36 @@
 	import type { TocItem } from '$lib/toc';
 
 	let { data, form } = $props();
+
+	// a camera exported from Vitro, put on this photo: its Camera (Vitro) fact and where it was taken
+	let vitroMsg = $state<string | null>(null);
+	async function importVitro(ev: Event) {
+		const input = ev.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (!f) return;
+		let camera;
+		try {
+			const o = JSON.parse(await f.text());
+			camera = readCamera(o.camera ?? o);
+		} catch {
+			camera = null;
+		}
+		if (!camera) return void (vitroMsg = 'That file has no camera in it (a .vitro.json from Vitro’s Export).');
+		const r = await fetch('/api/vitro', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: data.entity.id, camera }) });
+		if (!r.ok) {
+			const t = await r.text();
+			let m = t;
+			try {
+				m = JSON.parse(t).message ?? t;
+			} catch {
+				// not JSON
+			}
+			return void (vitroMsg = `It could not be saved: ${m || r.status}`);
+		}
+		vitroMsg = 'Camera saved: it’s placed in 3D, and where it was taken is set.';
+		await invalidateAll();
+	}
 	const e = $derived(data.entity);
 	const snap = $derived(data.snapshot);
 	const kind = $derived(data.vocab.kinds.find((k) => k.id === e.kind));
@@ -304,8 +335,14 @@
 				{#if data.media && isImage(data.media.media_type)}
 					<p class="vitro-links small">
 						{#if data.placed}<a class="btn small" href="/?vitro={e.slug}{e.exists_from ? `&y=${e.exists_from.slice(0, 4)}` : ''}">See it in 3D (Vitro)</a>{/if}
-						{#if can('edit_content')}<a href="/workbench?tool=vitro&media={e.slug}">{data.placed ? 'Re-place it in the workbench' : 'Place it in 3D (Vitro)'}</a>{/if}
+						{#if can('edit_content')}
+							<a href="/workbench?tool=vitro&media={e.slug}">{data.placed ? 'Re-place it in the workbench' : 'Place it in 3D (Vitro)'}</a>
+							<label class="linkish filebtn" title="A camera exported from Vitro (.vitro.json): it becomes this photo's camera, and where it was taken">
+								Import a Vitro camera…<input type="file" accept=".json,application/json" onchange={importVitro} />
+							</label>
+						{/if}
 					</p>
+					{#if vitroMsg}<p class="notice small" role="status">{vitroMsg}</p>{/if}
 				{/if}
 			{/if}
 
@@ -522,6 +559,29 @@
 </div>
 
 <style>
+	.vitro-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+		align-items: center;
+	}
+	.linkish {
+		color: var(--rust-2);
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.filebtn {
+		position: relative;
+		overflow: hidden;
+		margin: 0;
+		font-size: inherit;
+	}
+	.filebtn input {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
 	.head {
 		margin-bottom: 26px;
 	}

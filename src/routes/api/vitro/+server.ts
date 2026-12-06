@@ -37,9 +37,23 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// one camera per photo: the new one replaces any before it
 	const del = await sb.from('entity_attributes').delete().eq('entity_id', body.id).eq('key', 'camera');
 	if (del.error) error(400, del.error.message);
+	let placed = false;
 	if (camera) {
 		const r = await sb.from('entity_attributes').insert({ entity_id: body.id, key: 'camera', value: camera, confidence: camera.indoors ? 'approximate' : 'probable' });
 		if (r.error) error(400, r.error.message);
+		// and where it was taken (the page's viewpoint) is where the camera stood: it replaces an
+		// undated viewpoint (a dated one, for a photo re-taken from elsewhere, is left as it is)
+		const old = await sb.from('entity_geometries').delete().eq('entity_id', body.id).eq('role', 'viewpoint').is('valid_from', null).is('valid_to', null);
+		if (old.error) error(400, old.error.message);
+		const g = await sb.rpc('add_geometry', {
+			p_entity: body.id,
+			p_geojson: { type: 'Point', coordinates: [camera.lon, camera.lat] },
+			p_role: 'viewpoint',
+			p_confidence: camera.indoors ? 'approximate' : 'probable',
+			p_note: 'Where its Vitro camera stood'
+		});
+		if (g.error) error(400, g.error.message);
+		placed = true;
 	}
-	return json({ ok: true, camera });
+	return json({ ok: true, camera, placed });
 };

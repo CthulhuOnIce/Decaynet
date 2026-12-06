@@ -67,7 +67,8 @@
 			<EntityPicker id="vitro-media" name="vitro_media" kinds={['media']} placeholder="Search media…" onpick={(p) => p?.slug && openMedia(p.slug)} />
 		</div>
 	</div>
-	{#if vitro.message}<p class="notice small">{vitro.message}</p>{/if}
+	<!-- what happened: by the buttons once a photo is open (saving is at the bottom) -->
+	{#if vitro.message && !vitro.photo}<p class="notice small" role="status">{vitro.message}</p>{/if}
 
 	{#if vitro.photo}
 		<div class="small">
@@ -181,11 +182,19 @@
 		</details>
 
 		<div class="row wrap">
-			{#if vitro.media}<button type="button" class="primary" disabled={vitro.busy} onclick={() => vitro.save()} title="Keep the camera as {vitro.media.name}'s Camera (Vitro) fact">Save to its page</button>{/if}
+			{#if vitro.media}<button type="button" class="primary" disabled={vitro.busy} onclick={() => vitro.save()} title="Keep the camera on {vitro.media.name}: its Camera (Vitro) fact, and where it was taken">Save to its page</button>{/if}
 			<button type="button" class="ghost" onclick={() => (saving = true)} title="The view as a picture, with a key to the buildings in it">Save as image</button>
 			<button type="button" class="ghost" onclick={() => vitro.exportFile()} title="The camera as a file">Export</button>
 			<label class="btn ghost filebtn">Import<input type="file" accept=".json,application/json" onchange={importFile} /></label>
 		</div>
+		{#if vitro.message}<p class="notice small" role="status">{vitro.message}</p>{/if}
+		{#if !vitro.media}
+			<div class="save-to stack tight">
+				<label for="vitro-save-to" class="small"><strong>Save it to a media page</strong>: its camera, and where it was taken</label>
+				<EntityPicker id="vitro-save-to" name="vitro_save_to" kinds={['media']} placeholder="The photo's media page…" onpick={(p) => p?.slug && vitro.saveTo(p.slug)} />
+				<p class="hint">Not on the site yet? <a href="/media/new?title={encodeURIComponent(photoName)}" target="_blank" rel="noopener">Upload it</a> (in a new tab, so the camera here is kept), then pick it here.</p>
+			</div>
+		{/if}
 	{/if}
 	{#if saving && vitro.photo}
 		<VitroPicture

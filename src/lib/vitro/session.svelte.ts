@@ -11,6 +11,18 @@ export interface VitroPhoto {
 	/** opened from this computer (nothing uploaded) */
 	local?: boolean;
 }
+/** what the server said went wrong (its message, not its error page) */
+async function failure(r: Response, fallback: string) {
+	const text = await r.text().catch(() => '');
+	try {
+		const j = JSON.parse(text) as { message?: string };
+		if (j.message) return j.message;
+	} catch {
+		// not JSON
+	}
+	return text && !text.trimStart().startsWith('<') ? text : `${fallback} (${r.status})`;
+}
+
 export interface VitroMedia {
 	id: string;
 	slug: string;
@@ -73,7 +85,7 @@ export class VitroSession {
 		this.message = null;
 		const r = await fetch(`/api/vitro?media=${encodeURIComponent(slug)}`);
 		if (!r.ok) {
-			this.message = (await r.text()) || 'That media page could not be opened.';
+			this.message = await failure(r, 'That media page could not be opened.');
 			return null;
 		}
 		const m = (await r.json()) as VitroMedia & { src: string | null; credit: string | null; camera: CameraFact | null };
@@ -182,9 +194,29 @@ export class VitroSession {
 		if (!this.media) return;
 		this.busy = true;
 		this.message = null;
-		const r = await fetch('/api/vitro', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: this.media.id, camera: this.fact() }) });
-		this.busy = false;
-		this.message = r.ok ? `Saved: ${this.media.name} is placed.` : (await r.text()) || 'It could not be saved.';
+		try {
+			const r = await fetch('/api/vitro', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: this.media.id, camera: this.fact() }) });
+			this.message = r.ok ? `Saved to ${this.media.name}: its camera, and where it was taken.` : await failure(r, 'It could not be saved.');
+		} catch {
+			this.message = 'It could not be saved: the site could not be reached.';
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	/**
+	 * Save the camera to a media page chosen now (for a photo opened from this computer, or to put it
+	 * on another copy of the same photo). The photo shown stays as it is.
+	 */
+	async saveTo(slug: string) {
+		const r = await fetch(`/api/vitro?media=${encodeURIComponent(slug)}`);
+		if (!r.ok) {
+			this.message = await failure(r, 'That media page could not be opened.');
+			return;
+		}
+		const m = (await r.json()) as VitroMedia & { credit: string | null };
+		this.media = { id: m.id, slug: m.slug, name: m.name, year: m.year, credit: m.credit };
+		await this.save();
 	}
 
 	/** The camera as a file (for a photo that isn't on the site, or to keep a copy). */

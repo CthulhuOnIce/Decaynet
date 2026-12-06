@@ -16,6 +16,7 @@
 		slug = v.slug ?? data.preset.slug;
 	});
 	const creatableKinds = $derived(data.vocab.kinds.filter((k) => k.id !== 'media'));
+	const mediaKind = $derived(data.vocab.kinds.find((k) => k.id === 'media'));
 	let slugTouched = $state(false);
 	$effect(() => {
 		if (!slugTouched && !data.preset.slug) slug = autoSlug(name);
@@ -40,6 +41,10 @@
 					{kk.label}
 				</label>
 			{/each}
+			<!-- photos, maps, documents: added through the uploader (several at once, with the files) -->
+			<a class="kind media" href="/media/new{name ? `?title=${encodeURIComponent(name)}` : ''}" style:--c={mediaKind?.color ?? 'var(--amber)'}>
+				{mediaKind?.label ?? 'Media'}: upload photos, maps, documents →
+			</a>
 		</div>
 		{#if k?.description}<p class="hint">{k.description}</p>{/if}
 
@@ -146,6 +151,14 @@
 	}
 	.kind input {
 		display: none;
+	}
+	.kind.media {
+		text-decoration: none;
+		border-style: dashed;
+	}
+	.kind.media:hover {
+		border-color: var(--c);
+		color: var(--ink);
 	}
 	.kind.on {
 		border-color: var(--c);
