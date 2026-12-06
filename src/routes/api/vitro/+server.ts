@@ -10,7 +10,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	const { data: e } = await locals.supabase.from('entities').select('id, slug, name, kind, exists_from').eq('slug', slug).maybeSingle();
 	if (!e || e.kind !== 'media') error(404, 'No media page with that address.');
 	const [{ data: mi }, { data: fact }] = await Promise.all([
-		locals.supabase.from('media_items').select('storage_path, external_url, media_type, mime_type').eq('entity_id', e.id).maybeSingle(),
+		locals.supabase.from('media_items').select('storage_path, external_url, media_type, mime_type, creator, rights').eq('entity_id', e.id).maybeSingle(),
 		locals.supabase.from('entity_attributes').select('id, value').eq('entity_id', e.id).eq('key', 'camera').order('created_at', { ascending: false }).limit(1).maybeSingle()
 	]);
 	return json({
@@ -19,6 +19,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		name: e.name,
 		year: e.exists_from ? Number(String(e.exists_from).slice(0, 4)) : null,
 		src: mediaSrc(mi?.storage_path, mi?.external_url),
+		credit: [mi?.creator, mi?.rights].filter(Boolean).join(' · ') || null,
 		camera: readCamera(fact?.value)
 	});
 };

@@ -6,7 +6,10 @@
 	import { yearToDate } from '$lib/time';
 	import type { CameraFact, VitroCamera } from '$lib/vitro/camera';
 	import type { Hit } from '$lib/vitro/scene';
+	import { page } from '$app/state';
+	import { captionFor, pictureName } from '$lib/vitro/picture';
 	import VitroView, { type VitroFilter } from './VitroView.svelte';
+	import VitroPicture from './VitroPicture.svelte';
 
 	let {
 		slug,
@@ -28,7 +31,9 @@
 		onyear?: (y: number) => void;
 	} = $props();
 
-	let media = $state<{ name: string; slug: string; year: number | null; src: string; camera: CameraFact } | null>(null);
+	let media = $state<{ name: string; slug: string; year: number | null; src: string; credit: string | null; camera: CameraFact } | null>(null);
+	let view = $state<VitroView>();
+	let saving = $state(false);
 	let photo = $state<{ src: string; width: number; height: number } | null>(null);
 	let camera = $state<VitroCamera | null>(null);
 	let origin = $state<[number, number]>([0, 0]);
@@ -78,7 +83,7 @@
 
 <div class="viewer" role="dialog" aria-label="Vitro: {media?.name ?? 'a photo'} in the model">
 	{#if camera}
-		<VitroView {fc} bind:camera {origin} {photo} {storeyM} bind:filter bind:amount navigable {onopen} />
+		<VitroView bind:this={view} {fc} bind:camera {origin} {photo} {storeyM} bind:filter bind:amount navigable {onopen} />
 	{/if}
 	<div class="bar">
 		<strong class="name">{media?.name ?? 'Opening…'}</strong>
@@ -93,10 +98,19 @@
 		{/if}
 		<span class="muted small">The model as of {year}{media?.year && media.year !== year ? ` (photo: ${media.year})` : ''}</span>
 		<button type="button" class="ghost small" onclick={reset} title="Back to the photo's own view">Reset view</button>
+		<button type="button" class="ghost small" disabled={!fc || !photo} onclick={() => (saving = true)} title="The view as a picture, with a key to the buildings in it">Save as image</button>
 		{#if media}<a class="small" href="/e/{media.slug}">The photo's page</a>{/if}
 		{#if canEdit && media}<a class="small" href="/workbench?tool=vitro&media={media.slug}">Edit in the workbench</a>{/if}
 		<button type="button" class="ghost small close" onclick={onclose} aria-label="Close">×</button>
 	</div>
+	{#if saving && media && view}
+		<VitroPicture
+			make={(o) => view!.picture(o)}
+			caption={captionFor({ name: media.name, photoYear: media.year, year, credit: media.credit, siteName: page.data.settings?.site_name ?? 'Decaynet', pageUrl: `${page.url.host}/e/${media.slug}` })}
+			filename={pictureName(media.name, year)}
+			onclose={() => (saving = false)}
+		/>
+	{/if}
 </div>
 
 <style>

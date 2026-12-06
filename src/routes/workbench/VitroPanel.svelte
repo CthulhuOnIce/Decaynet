@@ -3,6 +3,9 @@
 	// by point pairs, and see the model of its year over it. Kept only if it's saved to the media
 	// page (its Camera (Vitro) fact) or exported as a file.
 	import EntityPicker from '$lib/components/EntityPicker.svelte';
+	import { page } from '$app/state';
+	import VitroPicture from '$lib/components/vitro/VitroPicture.svelte';
+	import { captionFor, pictureName, type InShot, type PictureMode } from '$lib/vitro/picture';
 	import type { VitroSession } from '$lib/vitro/session.svelte';
 
 	let {
@@ -10,7 +13,8 @@
 		year,
 		center,
 		bearing,
-		onyear
+		onyear,
+		picture
 	}: {
 		vitro: VitroSession;
 		year: number;
@@ -19,7 +23,11 @@
 		bearing: () => number;
 		/** set the model's year (the photo's, say) */
 		onyear: (y: number) => void;
+		/** the view as a picture (for Save as image) */
+		picture: (opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number }) => Promise<{ base: HTMLCanvasElement; items: InShot[] }>;
 	} = $props();
+	let saving = $state(false);
+	const photoName = $derived(vitro.media?.name ?? vitro.photo?.name.replace(/\.[^.]+$/, '') ?? 'A photo');
 
 	async function openFile(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
@@ -138,9 +146,25 @@
 
 		<div class="row wrap">
 			{#if vitro.media}<button type="button" class="primary" disabled={vitro.busy} onclick={() => vitro.save()} title="Keep the camera as {vitro.media.name}'s Camera (Vitro) fact">Save to its page</button>{/if}
-			<button type="button" class="ghost" onclick={() => vitro.exportFile()}>Export</button>
+			<button type="button" class="ghost" onclick={() => (saving = true)} title="The view as a picture, with a key to the buildings in it">Save as image</button>
+			<button type="button" class="ghost" onclick={() => vitro.exportFile()} title="The camera as a file">Export</button>
 			<label class="btn ghost filebtn">Import<input type="file" accept=".json,application/json" onchange={importFile} /></label>
 		</div>
+	{/if}
+	{#if saving && vitro.photo}
+		<VitroPicture
+			make={picture}
+			caption={captionFor({
+				name: photoName,
+				photoYear: vitro.media?.year ?? null,
+				year,
+				credit: vitro.media?.credit ?? null,
+				siteName: page.data.settings?.site_name ?? 'Decaynet',
+				pageUrl: vitro.media ? `${page.url.host}/e/${vitro.media.slug}` : null
+			})}
+			filename={pictureName(photoName, year)}
+			onclose={() => (saving = false)}
+		/>
 	{/if}
 </section>
 

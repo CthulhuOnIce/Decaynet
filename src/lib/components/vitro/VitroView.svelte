@@ -18,6 +18,7 @@
 	import * as THREE from 'three';
 	import { cameraAxes, localFrame, project, type Frame, type VitroCamera } from '$lib/vitro/camera';
 	import { buildModel, fromThree, toThree, type Hit, type VitroModel } from '$lib/vitro/scene';
+	import { drawBase, inShot, type InShot, type PictureMode } from '$lib/vitro/picture';
 
 	let {
 		fc,
@@ -75,7 +76,8 @@
 		return { w, h, x: (box.w - w) / 2, y: (box.h - h) / 2 };
 	});
 
-	function render() {
+	/** `as`: draw as that filter does (for a picture), not as the view is set */
+	function render(as: VitroFilter = filter) {
 		if (!renderer) return;
 		const [cx, cy] = frame.toXY(camera.lon, camera.lat);
 		const { up, forward } = cameraAxes(camera);
@@ -86,10 +88,10 @@
 		cam.aspect = aspect;
 		cam.updateProjectionMatrix();
 		// over the photo (outlines, difference) the model has no sky or ground of its own
-		const over = filter === 'outlines' || filter === 'difference';
+		const over = as === 'outlines' || as === 'difference';
 		scene.background = over ? null : new THREE.Color(0x8fa3b3);
 		if (model) {
-			model.solids.visible = filter !== 'outlines';
+			model.solids.visible = as !== 'outlines';
 			const ground = model.pickables.find((o) => o.userData.ground);
 			if (ground) ground.visible = !over;
 		}
@@ -253,6 +255,56 @@
 		else if (e.key === 'ArrowDown') camera.pitch = Math.max(-89, camera.pitch - step * 0.5);
 		else return;
 		e.preventDefault();
+	}
+
+	// ------------------------------------------------------------ as a picture
+	const loadPhoto = (src: string) =>
+		new Promise<HTMLImageElement>((resolve, reject) => {
+			const img = new Image();
+			img.crossOrigin = 'anonymous';
+			img.onload = () => resolve(img);
+			img.onerror = () => reject(new Error('The photo could not be read for the picture.'));
+			img.src = src;
+		});
+	/**
+	 * The view as a picture, at the photo's own size (up to `maxWidth`): the photo and the model as
+	 * `mode` mixes them ('shown': as the view is now), and what's in shot, for the numbers and the key.
+	 */
+	export async function picture(opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number; maxWidth?: number }): Promise<{ base: HTMLCanvasElement; items: InShot[] }> {
+		if (!renderer) throw new Error('The view isn’t ready yet.');
+		const mode: PictureMode = opts.mode === 'shown' ? filter : opts.mode;
+		// at least 1600 wide, so the numbers and the key read well; at most the photo's size or 2400
+		const max = opts.maxWidth ?? 2400;
+		const w = Math.round(Math.min(max, Math.max(1600, photo ? Math.min(photo.width, max) : rect.w * 2)));
+		const h = Math.round(w / aspect);
+		const ratio = renderer.getPixelRatio();
+		let modelC: HTMLCanvasElement | null = null;
+		let items: InShot[] = [];
+		try {
+			renderer.setPixelRatio(1);
+			renderer.setSize(w, h, false);
+			if (mode !== 'photo') {
+				render(mode === 'model' ? 'fade' : mode === 'swipe' ? 'fade' : mode);
+				modelC = document.createElement('canvas');
+				modelC.width = w;
+				modelC.height = h;
+				modelC.getContext('2d')!.drawImage(canvas, 0, 0, w, h);
+			}
+			if (model) {
+				const iw = Math.min(w, 900);
+				items = inShot(renderer, model.pickables, cam, iw, Math.round(iw / aspect), { spaces: opts.spaces, minShare: opts.minShare });
+			}
+		} finally {
+			renderer.setPixelRatio(ratio);
+			renderer.setSize(rect.w, rect.h, false);
+			render();
+		}
+		const img = photo ? await loadPhoto(photo.src) : null;
+		const base = document.createElement('canvas');
+		base.width = w;
+		base.height = h;
+		drawBase(base.getContext('2d')!, w, h, img, modelC, mode, amount);
+		return { base, items };
 	}
 
 	// ------------------------------------------------------------ markers for the pairs

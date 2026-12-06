@@ -50,7 +50,7 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
 | ![A building page](docs/images/entity-page.png) | **A wiki page for everything**, with prose, a dated timeline of every fact, connections, tags, spaces and tenants, photos, footnoted sources and a "snapshot as of year X" box. |
 | ![Tenants inside buildings](docs/images/map-spaces.png) | **Real building footprints** with **spaces inside them** (storefronts, suites, halls). Tenants occupy spaces over time, and at high zoom the map labels each space with who was there that year. |
 | ![The workbench](docs/images/workbench-trace.png) | **Editor workbench.** Pin a scanned Sanborn sheet over the map for the session, compare it with the data, and trace footprints and streets from it. Also bulk changes to a selection (box or lasso) and GeoJSON import. |
-| ![Vitro: a 1950 aerial in the model](docs/images/vitro-viewer-swipe.jpg) | **Vitro.** Put an old photo where it was taken: the 3D city of that year is drawn from the photo's camera, so you can fade, swipe or outline it against the model and move the slider to see what changed. Only the camera is kept, as a fact on the photo's page. |
+| ![Vitro: a 1950 aerial in the model](docs/images/vitro-viewer-swipe.jpg) | **Vitro.** Put an old photo where it was taken: the 3D city of that year is drawn from the photo's camera, so you can fade, swipe or outline it against the model and move the slider to see what changed. Only the camera is kept, as a fact on the photo's page. **Save as image** makes a picture to share, with a numbered key to every building in shot. |
 | ![Import preview](docs/images/import-preview.png) | **Live import from OpenHistoricalMap and Wikidata.** Pick an area, fetch, and review a preview of every page that would be created or filled in before anything is written. |
 | ![The tip form](docs/images/tip-form.png) | **Anonymous tips.** Guests can send what they know, with optional photos and a map pin. Optional captcha, IP policy and rate limiting; editors review tips in a queue. |
 
@@ -455,6 +455,16 @@ Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ 
    - *Keep as they are:* hold the **height** (eye height for a street photo), a **level horizon** or the **lens** while the rest is fitted.
    - Or move the camera yourself: drag to look round, the wheel for the lens, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>R</kbd> <kbd>F</kbd> up and down, <kbd>Q</kbd> <kbd>E</kbd> to roll (<kbd>Shift</kbd> for faster). The numbers are under *The camera*.
 4. **Save to its page**, or **Export** the camera as a `.vitro.json` file (for a photo that isn't on the site) and **Import** it later. Nothing is kept unless you do one of these: the tab also works as a throwaway tool for working out where an old photo was taken.
+
+**Save as image.** In the viewer's bar, or next to *Export* in the workbench. It makes a picture to share: the photo (or the view as shown, or the model alone) with a number on every building in shot, and a key below listing each one's name that year, who was in it and its state. A caption gives the photo's title, its date, its credit and its page's address.
+- Untick a building in the list to leave it out of the key (*all* / *none* for many at once); the rest are numbered again, left to right.
+- *Storefronts and spaces too* numbers the spaces as well, with their tenants. *List what fills at least…* drops buildings that are barely in shot.
+- **Download PNG** saves it, at the photo's size (at least 1,600 px wide, so the key reads). **Copy the key as text** puts the numbered list on the clipboard, to paste beside the picture. Nothing is saved to the site.
+- What's "in shot" is what the model shows from the camera, so the numbers are only as good as the camera's placing and the model: a building in the photo that the model doesn't have (or that has no shape that year) gets no number.
+
+| Save as image | The picture |
+|---|---|
+| ![The Save as image dialog: a preview, options, and the list of buildings in shot](docs/images/vitro-save-image.jpg) | ![The saved picture: the 1950 aerial with numbered buildings and a key](docs/images/vitro-picture.jpg) |
 
 **Indoors.** A photo taken inside a space can be placed too, with *Indoors* ticked. It's only roughly right at best (there's nothing in the model but the room's corners), so the fact is saved as *approximate*. It still records which room and which way, for later.
 

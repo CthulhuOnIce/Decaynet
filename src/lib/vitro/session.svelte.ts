@@ -16,6 +16,7 @@ export interface VitroMedia {
 	slug: string;
 	name: string;
 	year: number | null;
+	credit?: string | null;
 }
 type Pair = DrawnPair & { lon?: number; lat?: number; h?: number };
 
@@ -74,7 +75,7 @@ export class VitroSession {
 			this.message = (await r.text()) || 'That media page could not be opened.';
 			return null;
 		}
-		const m = (await r.json()) as VitroMedia & { src: string | null; camera: CameraFact | null };
+		const m = (await r.json()) as VitroMedia & { src: string | null; credit: string | null; camera: CameraFact | null };
 		if (!m.src) {
 			this.message = 'That media page has no picture to place.';
 			return null;
@@ -82,7 +83,7 @@ export class VitroSession {
 		const img = await loadImage(m.src);
 		if (this.photo?.local) URL.revokeObjectURL(this.photo.src);
 		this.photo = { src: m.src, width: img.naturalWidth, height: img.naturalHeight, name: m.name };
-		this.media = { id: m.id, slug: m.slug, name: m.name, year: m.year };
+		this.media = { id: m.id, slug: m.slug, name: m.name, year: m.year, credit: m.credit };
 		this.reset();
 		if (m.camera) {
 			this.camera = { lon: m.camera.lon, lat: m.camera.lat, height: m.camera.height, heading: m.camera.heading, pitch: m.camera.pitch, roll: m.camera.roll, fov: m.camera.fov };

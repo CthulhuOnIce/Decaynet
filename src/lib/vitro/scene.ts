@@ -20,6 +20,9 @@ export interface Hit {
 	name: string;
 	kind: string;
 	detail: string | null;
+	/** for a picture's legend: who was in it that year, and its state */
+	occupant?: string | null;
+	status?: string | null;
 }
 
 export interface VitroModel {
@@ -80,7 +83,9 @@ export function buildModel(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 		slug: String(f.properties?.slug ?? ''),
 		name: String(f.properties?.name ?? 'Unnamed'),
 		kind: String(f.properties?.kind ?? ''),
-		detail
+		detail,
+		occupant: f.properties?.occupant ? String(f.properties.occupant) : f.properties?.tenant ? String(f.properties.tenant) : null,
+		status: f.properties?.status_label ? String(f.properties.status_label) : f.properties?.vacant_space ? 'vacant' : null
 	});
 
 	const streetSegs: { a: [number, number]; b: [number, number]; name: string }[] = [];

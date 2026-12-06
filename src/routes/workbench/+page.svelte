@@ -117,6 +117,7 @@
 	let hiddenKinds = $state<string[]>([]);
 	// ---------------------------------------------------------------- Vitro (a photo placed in the 3D model)
 	const vitro = new VitroSession();
+	let vitroView = $state<VitroView>();
 	/** the year's map, for Vitro's model (what's switched off in View stays off) */
 	let vitroFc = $state<GeoJSON.FeatureCollection | null>(null);
 	const vitroCenter = (): [number, number] => (map ? [map.getCenter().lng, map.getCenter().lat] : [data.settings.map_center_lon, data.settings.map_center_lat]);
@@ -2316,7 +2317,7 @@
 
 		<!-- ======================= IMPORT ======================= -->
 		{#if tool === 'vitro'}
-			<VitroPanel {vitro} {year} center={vitroCenter} bearing={mapBearing} onyear={(y) => (year = y)} />
+			<VitroPanel {vitro} {year} center={vitroCenter} bearing={mapBearing} onyear={(y) => (year = y)} picture={(o) => vitroView!.picture(o)} />
 		{/if}
 		{#if tool === 'import'}
 			<ImportPanel {data} {spatialKinds} afterImport={() => after(false)} onpreview={previewImport} />
@@ -2349,6 +2350,7 @@
 			{#if tool === 'vitro'}
 				<div class="vitro-stage">
 					<VitroView
+						bind:this={vitroView}
 						fc={vitroFc}
 						bind:camera={vitro.camera}
 						origin={vitro.origin}
