@@ -92,6 +92,8 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		relations: rels,
 		geomFeatures,
 		media: mediaItem.data,
+		/** placed in the 3D model (a Camera (Vitro) fact): open it there */
+		placed: entity.kind === 'media' ? ((await sb.from('entity_attributes').select('id').eq('entity_id', entity.id).eq('key', 'camera').limit(1)).data?.length ?? 0) > 0 : false,
 		event: eventDetail.data,
 		districtType: ((district as { district_types?: { label: string; color: string } | null } | null)?.district_types ?? null) as { label: string; color: string } | null,
 		statusEvents: statusEvents.data ?? [],

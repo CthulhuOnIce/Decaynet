@@ -21,6 +21,19 @@ export const GET: RequestHandler = async ({ url, locals, setHeaders, cookies }) 
 			: {})
 	});
 	if (err) error(500, err.message);
+	// each building's height then (for the 3D model): its Height fact, else its Floors, else one storey
+	const fc = data as GeoJSON.FeatureCollection | null;
+	const solid = (f: GeoJSON.Feature) => ['building', 'infrastructure'].includes(f.properties?.kind) && /Polygon$/.test(f.geometry?.type ?? '');
+	const ids = [...new Set((fc?.features ?? []).filter(solid).map((f) => String(f.properties?.id)))];
+	if (ids.length) {
+		const { data: hs } = await locals.supabase.rpc('building_heights', { p_at: at, p_ids: ids });
+		const byId = new Map(((hs ?? []) as { id: string; height_m: number; basis: string }[]).map((h) => [h.id, h]));
+		for (const f of fc!.features)
+			if (solid(f) && f.properties) {
+				const h = byId.get(String(f.properties.id));
+				if (h) Object.assign(f.properties, { height_m: Math.round(h.height_m * 10) / 10, height_basis: h.basis });
+			}
+	}
 	setHeaders(visibilityCache(cookies));
-	return json(data);
+	return json(fc);
 };

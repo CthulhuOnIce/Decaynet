@@ -18,6 +18,7 @@
 		onorder,
 		showShapes = $bindable(),
 		showBase = $bindable(),
+		threeD = $bindable(false),
 		hiddenKinds = $bindable([]),
 		hiddenDistrictTypes = $bindable([]),
 		aerials,
@@ -39,6 +40,8 @@
 		onorder: (keys: string[]) => void;
 		showShapes: boolean;
 		showBase: boolean;
+		/** buildings raised to their height */
+		threeD?: boolean;
 		/** kinds of shape and district types switched off (not drawn, selected or snapped to) */
 		hiddenKinds: string[];
 		hiddenDistrictTypes: string[];
@@ -119,6 +122,7 @@
 			</div>
 			<p class="hint">Hold <kbd>F</kbd> to flicker the scan.</p>
 		{/if}
+		<label class="check" title="Buildings raised to their height in the year shown. Right-drag or Ctrl-drag to tilt."><input type="checkbox" bind:checked={threeD} /> 3D buildings</label>
 		<label class="check"><input type="checkbox" bind:checked={showBase} /> Streets (OpenStreetMap)</label>
 		<div class="field"><AerialPicker id="wb-aerial" {aerials} {year} at={mapCenter} bind:aerial bind:opacity={aerialOpacity} /></div>
 		{#if layerRows.length > 1}<LayerList rows={layerRows} shown={layerShown} ontoggle={ontogglelayer} {onorder} />{/if}

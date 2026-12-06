@@ -80,6 +80,11 @@
 			<div><label for="dy">Default year</label><input id="dy" name="default_year" type="number" value={s.default_year} /></div>
 			<div><label for="my">Earliest year on slider</label><input id="my" name="min_year" type="number" value={s.min_year} /></div>
 			<div>
+				<label for="sh">Storey height (ft)</label>
+				<input id="sh" name="storey_height_ft" type="number" step="0.5" min="6" max="40" value={s.storey_height_ft ?? 12} />
+				<small class="muted">For 3D buildings with Floors but no Height.</small>
+			</div>
+			<div>
 				<label for="un">Units</label>
 				<select id="un" name="units">
 					<option value="metric" selected={s.units === 'metric'}>Metric (m, km)</option>

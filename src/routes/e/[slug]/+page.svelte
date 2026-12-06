@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { can } from '$lib/perms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
@@ -300,6 +301,12 @@
 						{#if data.media?.rights}· {data.media.rights}{/if}
 					</figcaption>
 				</figure>
+				{#if data.media && isImage(data.media.media_type)}
+					<p class="vitro-links small">
+						{#if data.placed}<a class="btn small" href="/?vitro={e.slug}{e.exists_from ? `&y=${e.exists_from.slice(0, 4)}` : ''}">See it in 3D (Vitro)</a>{/if}
+						{#if can('edit_content')}<a href="/workbench?tool=vitro&media={e.slug}">{data.placed ? 'Re-place it in the workbench' : 'Place it in 3D (Vitro)'}</a>{/if}
+					</p>
+				{/if}
 			{/if}
 
 			{#if e.summary}<p class="lede">{e.summary}</p>{/if}

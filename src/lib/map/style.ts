@@ -339,6 +339,20 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				'text-halo-width': 1.4,
 				'text-opacity': 0.8
 			}
+		},
+		// 3D: buildings raised to their height then (see building_heights); shown with setThreeD
+		{
+			id: `${source}-extrude`,
+			type: 'fill-extrusion',
+			source,
+			layout: { visibility: 'none' },
+			filter: ['all', isPoly, live, ['in', ['get', 'kind'], ['literal', ['building', 'infrastructure']]]],
+			paint: {
+				'fill-extrusion-color': ['case', selected, HILITE, ['get', 'color']],
+				'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 3.7],
+				'fill-extrusion-base': 0,
+				'fill-extrusion-opacity': 0.88
+			}
 		}
 	];
 }
@@ -378,6 +392,7 @@ export const interactiveLayers = (source: string) =>
 	[
 		'district-fill',
 		'space-fill',
+		'extrude',
 		'area-fill',
 		'ghost-fill',
 		'ghost-area',
@@ -486,4 +501,20 @@ function districtLabels(features: GeoJSON.Feature[]): GeoJSON.Feature[] {
 		if (at) out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { ...f.properties, label_point: true } });
 	}
 	return out;
+}
+
+/**
+ * Raise the buildings (to their height in the year shown) and tilt the camera, or lay them flat again.
+ * The snapshot layers must be on the map.
+ */
+export function setThreeD(map: import('maplibre-gl').Map, source: string, on: boolean) {
+	const id = `${source}-extrude`;
+	if (!map.getLayer(id)) return;
+	map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+	if (on) {
+		map.setMaxPitch(80);
+		if (map.getPitch() < 30) map.easeTo({ pitch: 60, duration: 600 });
+	} else {
+		if (map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: map.getBearing(), duration: 400 });
+	}
 }

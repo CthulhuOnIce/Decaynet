@@ -426,6 +426,8 @@ export interface SiteSettings {
 	analytics_skip_signed_in?: boolean;
 	analytics_respect_dnt?: boolean;
 	analytics_ask_consent?: boolean;
+	/** a storey's height in feet (the 3D model, for buildings with floors but no height) */
+	storey_height_ft?: number;
 	/** aerial photo layers added in Site settings (see baselayers.ts) */
 	aerial_layers?: import('$lib/map/baselayers').SiteAerial[];
 	updated_at: string;

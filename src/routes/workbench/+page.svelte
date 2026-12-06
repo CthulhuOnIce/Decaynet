@@ -40,7 +40,7 @@
 		type XY
 	} from '$lib/map/georef';
 	import type { CrossingHit, CrossingLookup } from '$lib/map/crossings';
-	import { baseStyle, colorFeatures, mapView, snapshotLayers, visibleFeatures, type ColorBy } from '$lib/map/style';
+	import { baseStyle, colorFeatures, mapView, setThreeD, snapshotLayers, visibleFeatures, type ColorBy } from '$lib/map/style';
 	import { aerialForYear, aerialsFor, loadBase, saveBase, setAerial, type BaseChoice } from '$lib/map/baselayers';
 	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
 	import { can } from '$lib/perms';
@@ -83,13 +83,16 @@
 	import SubMaps from './SubMaps.svelte';
 	import TracePanel from './TracePanel.svelte';
 	import ViewMenu from './ViewMenu.svelte';
+	import VitroPanel from './VitroPanel.svelte';
+	import VitroView from '$lib/components/vitro/VitroView.svelte';
+	import { VitroSession } from '$lib/vitro/session.svelte';
 
 	let { data, form } = $props();
 
-	type Tool = 'overlay' | 'trace' | 'import';
+	type Tool = 'overlay' | 'trace' | 'import' | 'vitro';
 
 	// ?tool=trace or ?tool=import opens on that tool (Import's "GIS file" links here)
-	let tool = $state<Tool>(untrack(() => (['trace', 'import'].includes(page.url.searchParams.get('tool') ?? '') ? (page.url.searchParams.get('tool') as Tool) : 'overlay')));
+	let tool = $state<Tool>(untrack(() => (['trace', 'import', 'vitro'].includes(page.url.searchParams.get('tool') ?? '') ? (page.url.searchParams.get('tool') as Tool) : 'overlay')));
 	let year = $state(untrack(() => loadYear() ?? data.settings.default_year));
 	let ready = $state(false);
 	let mapEl: HTMLDivElement;
@@ -112,6 +115,37 @@
 	// kinds of shape and types of district switched off: left out of the map's data, so they can't be
 	// seen, selected (click, box or lasso) or snapped to
 	let hiddenKinds = $state<string[]>([]);
+	// ---------------------------------------------------------------- Vitro (a photo placed in the 3D model)
+	const vitro = new VitroSession();
+	/** the year's map, for Vitro's model (what's switched off in View stays off) */
+	let vitroFc = $state<GeoJSON.FeatureCollection | null>(null);
+	const vitroCenter = (): [number, number] => (map ? [map.getCenter().lng, map.getCenter().lat] : [data.settings.map_center_lon, data.settings.map_center_lat]);
+	const mapBearing = () => map?.getBearing() ?? 0;
+	// opening the tab without a photo: the model from the map's middle
+	$effect(() => {
+		if (tool !== 'vitro' || !ready) return;
+		untrack(() => {
+			if (!vitro.photo && vitro.origin[0] === 0) vitro.startAt(vitroCenter(), mapBearing());
+			vitroFc = shownSnap();
+		});
+	});
+	// ?tool=vitro&media=<slug> opens that photo
+	$effect(() => {
+		const m = page.url.searchParams.get('media');
+		if (tool !== 'vitro' || !ready || !m) return;
+		untrack(async () => {
+			if (vitro.media?.slug === m) return;
+			const y = await vitro.openMedia(m, vitroCenter(), mapBearing());
+			if (y) year = y;
+		});
+	});
+	/** buildings raised to their height (View → 3D buildings) */
+	let threeD = $state(false);
+	$effect(() => {
+		const on = threeD;
+		if (!map || !ready) return;
+		untrack(() => setThreeD(map!, 'snapshot', on && showShapes));
+	});
 	let hiddenDistrictTypes = $state<string[]>([]);
 	/** the snapshot as shown: without what's switched off */
 	const shownSnap = () => visibleFeatures(lastSnap, { kinds: hiddenKinds, districtTypes: hiddenDistrictTypes });
@@ -1715,6 +1749,7 @@
 		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1&_=${refreshKey}`);
 		if (!res.ok) return;
 		lastSnap = await res.json();
+		vitroFc = shownSnap();
 		(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
 		highlight(highlightIds);
 	}
@@ -1743,6 +1778,7 @@
 		const mm = map;
 		// for the browser tests: the map, to check what's drawn over what (dev server only)
 		if (import.meta.env.DEV) (window as unknown as { __wbMap?: MLMap }).__wbMap = mm;
+		if (import.meta.env.DEV) (window as unknown as { __vitro?: VitroSession }).__vitro = vitro;
 		// The map shares the stage with the scan pane while pinning, so follow its size
 		let lastW = 0;
 		let lastH = 0;
@@ -1985,6 +2021,8 @@
 	});
 
 	function onkey(e: KeyboardEvent) {
+		// Vitro has its own keys (moving the camera)
+		if (tool === 'vitro') return;
 		const t = e.target as HTMLElement;
 		if (t.closest('input, textarea, select')) return;
 		if (e.key === 'f' && !e.repeat) overlayHidden = true;
@@ -2018,6 +2056,7 @@
 		}
 	}
 	function onkeyup(e: KeyboardEvent) {
+		if (tool === 'vitro') return;
 		if (e.key === 'f') overlayHidden = false;
 	}
 
@@ -2053,7 +2092,8 @@
 	const TOOLS: { id: Tool; label: string; ok: boolean }[] = $derived([
 		{ id: 'overlay', label: 'Scan', ok: true },
 		{ id: 'trace', label: 'Trace', ok: can('edit_content') },
-		{ id: 'import', label: 'Import', ok: can('bulk_edit') }
+		{ id: 'import', label: 'Import', ok: can('bulk_edit') },
+		{ id: 'vitro', label: 'Vitro', ok: true }
 	]);
 	const msg = $derived(form && form.tool === tool ? form : null);
 	// on a phone, selecting takes the screen like aligning does (the bar holds the bulk actions)
@@ -2275,6 +2315,9 @@
 		{/if}
 
 		<!-- ======================= IMPORT ======================= -->
+		{#if tool === 'vitro'}
+			<VitroPanel {vitro} {year} center={vitroCenter} bearing={mapBearing} onyear={(y) => (year = y)} />
+		{/if}
 		{#if tool === 'import'}
 			<ImportPanel {data} {spatialKinds} afterImport={() => after(false)} onpreview={previewImport} />
 		{/if}
@@ -2303,6 +2346,24 @@
 		{/if}
 		<div class="mapwrap" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
 			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
+			{#if tool === 'vitro'}
+				<div class="vitro-stage">
+					<VitroView
+						fc={vitroFc}
+						bind:camera={vitro.camera}
+						origin={vitro.origin}
+						photo={vitro.photo}
+						storeyM={(data.settings.storey_height_ft ?? 12) * 0.3048}
+						bind:filter={vitro.filter}
+						bind:amount={vitro.amount}
+						navigable
+						picking={vitro.picking}
+						pairs={vitro.pairs}
+						onphotoclick={(u, v) => vitro.photoClick(u, v)}
+						onmodelclick={(pt) => vitro.modelClick(pt)}
+					/>
+				</div>
+			{/if}
 			<div class="top" bind:this={topEl} class:hidden={compare !== 'swipe' || !activeSource || scanOff} style:clip-path="inset(0 {100 - swipe * 100}% 0 0)"></div>
 			{#if compare === 'swipe' && activeSource}
 				<div
@@ -2368,6 +2429,7 @@
 					bind:showShapes
 					bind:showBase
 					bind:hiddenKinds
+					bind:threeD
 					bind:hiddenDistrictTypes
 					{aerials}
 					{mapCenter}
@@ -2778,5 +2840,10 @@
 			border-right: 0;
 			border-bottom: 2px solid var(--amber);
 		}
+	}
+	.vitro-stage {
+		position: absolute;
+		inset: 0;
+		z-index: 4;
 	}
 </style>

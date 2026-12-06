@@ -1,0 +1,236 @@
+<script lang="ts">
+	// The workbench's Vitro tab: open a photo (from this computer, or a media page), place its camera
+	// by point pairs, and see the model of its year over it. Kept only if it's saved to the media
+	// page (its Camera (Vitro) fact) or exported as a file.
+	import EntityPicker from '$lib/components/EntityPicker.svelte';
+	import type { VitroSession } from '$lib/vitro/session.svelte';
+
+	let {
+		vitro,
+		year,
+		center,
+		bearing,
+		onyear
+	}: {
+		vitro: VitroSession;
+		year: number;
+		/** the map's middle and heading: where a new photo's camera starts */
+		center: () => [number, number];
+		bearing: () => number;
+		/** set the model's year (the photo's, say) */
+		onyear: (y: number) => void;
+	} = $props();
+
+	async function openFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (f) await vitro.openFile(f, center(), bearing());
+	}
+	async function openMedia(slug: string) {
+		const y = await vitro.openMedia(slug, center(), bearing());
+		if (y) onyear(y);
+	}
+	async function importFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (f) await vitro.importFile(f);
+	}
+	const FILTERS = [
+		['outlines', 'Outlines'],
+		['fade', 'Fade'],
+		['swipe', 'Swipe'],
+		['difference', 'Difference']
+	] as const;
+	const num = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString();
+</script>
+
+<section class="card vitro-panel stack" aria-label="Vitro">
+	<p class="hint">
+		Put a photo where it was taken. The model of the city in the year shown is drawn over it, so you can see what's what, then save the
+		camera to the photo's page. Nothing is uploaded or kept unless you save or export it.
+	</p>
+
+	<div class="stack tight">
+		<label class="btn ghost filebtn">Open a photo from this computer<input type="file" accept="image/*" onchange={openFile} /></label>
+		<div>
+			<label for="vitro-media" class="small">…or a media page's photo</label>
+			<EntityPicker id="vitro-media" name="vitro_media" kinds={['media']} placeholder="Search media…" onpick={(p) => p?.slug && openMedia(p.slug)} />
+		</div>
+	</div>
+	{#if vitro.message}<p class="notice small">{vitro.message}</p>{/if}
+
+	{#if vitro.photo}
+		<div class="small">
+			<strong>{vitro.photo.name}</strong>
+			{#if vitro.media}· <a href="/e/{vitro.media.slug}" target="_blank" rel="noopener">its page</a>{:else}· from this computer{/if}
+		</div>
+		<p class="small">
+			The model as of <strong>{year}</strong> (the slider below).
+			{#if vitro.media?.year && vitro.media.year !== year}<button type="button" class="linkish" onclick={() => onyear(vitro.media!.year!)}>Use the photo's year ({vitro.media.year})</button>{/if}
+		</p>
+
+		<div>
+			<div class="seg" role="radiogroup" aria-label="How the photo and the model mix">
+				{#each FILTERS as [id, label] (id)}
+					<button type="button" role="radio" aria-checked={vitro.filter === id} class:on={vitro.filter === id} onclick={() => (vitro.filter = id)}>{label}</button>
+				{/each}
+			</div>
+			{#if vitro.filter === 'fade' || vitro.filter === 'swipe'}
+				<label class="small" for="vitro-amount">{vitro.filter === 'fade' ? 'Photo' : 'Swipe'}</label>
+				<input id="vitro-amount" type="range" min="0" max="1" step="0.02" bind:value={vitro.amount} />
+			{/if}
+		</div>
+
+		<div class="stack tight">
+			<h3>Place the camera</h3>
+			<p class="hint">
+				Click a spot in the photo, then the same spot in the model: clicks there snap to building corners (at the ground or the roof),
+				storefront divisions and street crossings. For a <strong>street photo</strong>, use corners and storefront divisions; for one
+				<strong>from above</strong>, street crossings. Each pair moves the camera: one or two turn it, three move it, four or more set
+				everything.
+			</p>
+			<div class="row">
+				{#if vitro.picking}
+					<span class="small pick-now">{vitro.picking === 'photo' ? 'Click the spot in the photo…' : '…now the same spot in the model'}</span>
+					<button type="button" class="ghost small" onclick={() => vitro.cancelPick()}>Cancel</button>
+				{:else}
+					<button type="button" class="primary small" onclick={() => vitro.addPair()}>+ Pair</button>
+				{/if}
+			</div>
+			{#if vitro.pairs.length}
+				<ol class="pairs">
+					{#each vitro.pairs as p, i (i)}
+						<li>
+							<span>{p.label ?? '(the spot in the model next)'}</span>
+							<button type="button" class="x" aria-label="Remove pair {i + 1}" onclick={() => vitro.removePair(i)}>×</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+			{#if vitro.error !== null}
+				<p class="small">Off by about <strong>{num(vitro.error, 0)} px</strong> (in a photo 1000 px wide){vitro.error < 8 ? ': a good fit.' : vitro.error < 25 ? '.' : ': check the pairs.'}</p>
+			{/if}
+			<div class="holds small">
+				Keep as they are:
+				<label class="check"><input type="checkbox" bind:checked={vitro.hold.height} /> height</label>
+				<label class="check"><input type="checkbox" bind:checked={vitro.hold.roll} /> level horizon</label>
+				<label class="check"><input type="checkbox" bind:checked={vitro.hold.fov} /> lens</label>
+			</div>
+			<label class="check small" title="Placed inside a space (a storefront, a hall): only roughly right, but it says which room and which way">
+				<input type="checkbox" bind:checked={vitro.indoors} /> Indoors (inside a space): roughly right at best
+			</label>
+		</div>
+
+		<details class="camera-fields">
+			<summary class="small">The camera</summary>
+			<div class="grid">
+				<label>Height (m)<input type="number" step="0.1" bind:value={vitro.camera.height} /></label>
+				<label>Heading °<input type="number" step="0.5" bind:value={vitro.camera.heading} /></label>
+				<label>Tilt °<input type="number" step="0.5" bind:value={vitro.camera.pitch} /></label>
+				<label>Roll °<input type="number" step="0.5" bind:value={vitro.camera.roll} /></label>
+				<label>Lens (field of view) °<input type="number" step="0.5" bind:value={vitro.camera.fov} /></label>
+			</div>
+			<p class="hint">{num(vitro.camera.lat, 6)}, {num(vitro.camera.lon, 6)}. In the view: drag to look around, wheel for the lens, W A S D to move, R F up and down, Q E roll (Shift: faster).</p>
+			<button type="button" class="ghost small" onclick={() => vitro.startAt(center(), bearing())}>Start again from the map's middle</button>
+		</details>
+
+		<div class="row wrap">
+			{#if vitro.media}<button type="button" class="primary" disabled={vitro.busy} onclick={() => vitro.save()} title="Keep the camera as {vitro.media.name}'s Camera (Vitro) fact">Save to its page</button>{/if}
+			<button type="button" class="ghost" onclick={() => vitro.exportFile()}>Export</button>
+			<label class="btn ghost filebtn">Import<input type="file" accept=".json,application/json" onchange={importFile} /></label>
+		</div>
+	{/if}
+</section>
+
+<style>
+	.vitro-panel h3 {
+		margin: 4px 0 0;
+		font-size: 0.95rem;
+	}
+	.tight {
+		gap: 6px;
+	}
+	.filebtn {
+		position: relative;
+		overflow: hidden;
+	}
+	.filebtn input {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.seg {
+		display: flex;
+		gap: 2px;
+	}
+	.seg button {
+		flex: 1;
+		font-size: 0.78rem;
+		padding: 4px 6px;
+	}
+	.seg button.on {
+		background: var(--rust);
+		border-color: var(--rust);
+		color: #fff;
+	}
+	.pairs {
+		margin: 0;
+		padding-left: 22px;
+		font-size: 0.8rem;
+		display: grid;
+		gap: 2px;
+	}
+	.pairs li span {
+		color: var(--ink-2);
+	}
+	.x {
+		background: none;
+		border: 0;
+		color: var(--muted);
+		padding: 0 4px;
+		cursor: pointer;
+	}
+	.pick-now {
+		color: var(--amber);
+	}
+	.holds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		align-items: center;
+	}
+	.check {
+		display: inline-flex;
+		gap: 4px;
+		align-items: center;
+	}
+	.check input {
+		width: auto;
+	}
+	.camera-fields .grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 6px;
+		margin: 6px 0;
+	}
+	.camera-fields label {
+		font-size: 0.75rem;
+		display: grid;
+		gap: 2px;
+	}
+	.linkish {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: var(--rust-2);
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.wrap {
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+</style>

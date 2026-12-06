@@ -16,6 +16,8 @@
 	import { aerialForYear, aerialsFor, loadBase, saveBase, type BaseChoice } from '$lib/map/baselayers';
 	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
 	import DistrictTypeToggles from '$lib/components/map/DistrictTypeToggles.svelte';
+	import VitroViewer from '$lib/components/vitro/VitroViewer.svelte';
+	import { can } from '$lib/perms';
 
 	let { data } = $props();
 
@@ -39,6 +41,16 @@
 	});
 	/** district types switched off ('' = districts with no type) */
 	let hiddenDistrictTypes = $state<string[]>([]);
+	/** buildings raised to their height that year */
+	let threeD = $state(false);
+	/** a placed photo open in the model (?vitro=<media page>) */
+	let vitroSlug = $state<string | null>(untrack(() => params.get('vitro')));
+	function closeVitro() {
+		vitroSlug = null;
+		const u = new URL(page.url);
+		u.searchParams.delete('vitro');
+		replaceState(u, {});
+	}
 	/** what the map's colours mean: each place's condition, or its article's status (where the writing is) */
 	let colorBy = $state<ColorBy>('condition');
 	let selected = $state<string | null>(params.get('sel'));
@@ -251,6 +263,17 @@
 
 <div class="shell" class:with-panel={!!selected}>
 	<div class="map-area">
+		{#if vitroSlug}
+			<VitroViewer
+				slug={vitroSlug}
+				{year}
+				storeyM={(data.settings.storey_height_ft ?? 12) * 0.3048}
+				canEdit={can('edit_content')}
+				onclose={closeVitro}
+				onopen={(h) => (selected = h.id)}
+				onyear={(y) => (year = Math.max(data.minYear, Math.min(data.maxYear, y)))}
+			/>
+		{/if}
 		<TimeMachineMap
 			bind:this={mapRef}
 			{year}
@@ -265,6 +288,7 @@
 			{aerial}
 			aerialOpacity={base.opacity}
 			{hiddenDistrictTypes}
+			{threeD}
 			{colorBy}
 			center={initialView?.center}
 			zoom={initialView?.zoom}
@@ -377,6 +401,9 @@
 				</div>
 
 				<div class="group">
+					<label class="check" title="Buildings raised to their height in the year shown (their Height, else Floors, else one storey). Right-drag or Ctrl-drag to tilt and turn.">
+						<input type="checkbox" bind:checked={threeD} /> 3D buildings
+					</label>
 					<div class="eyebrow">Base map</div>
 					<div class="small sub">Streets (OpenStreetMap)</div>
 					<div class="seg" role="radiogroup" aria-label="Streets (OpenStreetMap)">

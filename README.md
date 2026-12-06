@@ -21,6 +21,7 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
   - [Private pages (drafts)](#private-pages-drafts)
   - [Buildings, spaces and tenants](#buildings-spaces-and-tenants)
   - [Tracing from a scanned map (workbench)](#tracing-from-a-scanned-map-workbench)
+  - [Vitro: old photos in the 3D city](#vitro-old-photos-in-the-3d-city)
   - [When a whole area's layout changed](#when-a-whole-areas-layout-changed)
   - [Importing GIS data](#importing-gis-data)
   - [Banners: stubs, warnings and notices](#banners-stubs-warnings-and-notices)
@@ -49,6 +50,7 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
 | ![A building page](docs/images/entity-page.png) | **A wiki page for everything**, with prose, a dated timeline of every fact, connections, tags, spaces and tenants, photos, footnoted sources and a "snapshot as of year X" box. |
 | ![Tenants inside buildings](docs/images/map-spaces.png) | **Real building footprints** with **spaces inside them** (storefronts, suites, halls). Tenants occupy spaces over time, and at high zoom the map labels each space with who was there that year. |
 | ![The workbench](docs/images/workbench-trace.png) | **Editor workbench.** Pin a scanned Sanborn sheet over the map for the session, compare it with the data, and trace footprints and streets from it. Also bulk changes to a selection (box or lasso) and GeoJSON import. |
+| ![Vitro: a 1950 aerial in the model](docs/images/vitro-viewer-swipe.jpg) | **Vitro.** Put an old photo where it was taken: the 3D city of that year is drawn from the photo's camera, so you can fade, swipe or outline it against the model and move the slider to see what changed. Only the camera is kept, as a fact on the photo's page. |
 | ![Import preview](docs/images/import-preview.png) | **Live import from OpenHistoricalMap and Wikidata.** Pick an area, fetch, and review a preview of every page that would be created or filled in before anything is written. |
 | ![The tip form](docs/images/tip-form.png) | **Anonymous tips.** Guests can send what they know, with optional photos and a map pin. Optional captcha, IP policy and rate limiting; editors review tips in a queue. |
 
@@ -424,6 +426,39 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
 - World files can only stretch and skew, not bend: a sheet aligned by dragging its four corners independently is exported as the nearest fit. QGIS (through GDAL) prefers a GeoTIFF's own georeferencing to a world file, so for a GeoTIFF that was already georeferenced it keeps using the GeoTIFF's own.
 
 Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ tile URL under **…or a tile layer**. It's also session-only.
+
+### Vitro: old photos in the 3D city
+
+**Vitro** places a photo where it was taken and draws the model of the city, as it stood in any year, from the photo's own camera. Swipe between the photo and the model, fade one into the other, or lay the model's outlines over the photo and see which building is which.
+
+| Placing a 1950 aerial in the workbench (outlines) | The same photo on the map (swipe) |
+|---|---|
+| ![The workbench's Vitro tab: outlines of the model over a 1950 aerial](docs/images/vitro-editor.jpg) | ![The map's Vitro viewer: the photo on the left, the model on the right](docs/images/vitro-viewer-swipe.jpg) |
+
+| A 1970s street photo (outlines) | 3D buildings on the map |
+|---|---|
+| ![A street photo of Broadway with the model's outlines over it](docs/images/vitro-viewer-street.jpg) | ![The map with 3D buildings turned on](docs/images/map-3d.jpg) |
+
+*(The model in these screenshots is a test one: Lake County's 2023 building footprints, mostly at the default height of one storey, with a few landmarks given their floors. Most 1950 and 1970s buildings aren't in it, so the cameras were placed roughly, by hand.)*
+
+**The 3D city.** Buildings and infrastructure are raised by their **Height** fact (in feet). Without one, they use **Floors** × the site's storey height (12 ft unless *Administration → Site settings* says otherwise). Without either, they're one storey high. Spaces stand on their floor, so storefronts inside a bigger building show as divisions along its front. Turn on **3D buildings** in the map's layers (or under *View* in the workbench) to see the extrusions on the map itself.
+
+**What's kept.** Only the camera: a **Camera (Vitro)** fact on the media page, holding where it stood (longitude, latitude, height), which way it faced (heading, tilt, roll) and its lens (field of view). That's enough to rebuild the view for any year. The clicks used to place it aren't kept.
+
+**Placing a photo** (*Workbench → Vitro*, or **Place it in 3D (Vitro)** on a media page):
+
+1. Open a media page's photo, or one from your computer (it isn't uploaded). The camera starts at the map's middle; the slider sets the model's year, and *Use the photo's year* jumps to it.
+2. Click **+ Pair**, click a spot in the photo, then the same spot in the model. Clicks in the model snap to building corners (at the ground or the roof), storefront divisions and street crossings.
+   - **A street photo:** use building corners and the divisions between storefronts. Facades in a bigger building give extra points to fit.
+   - **A photo from above:** use street crossings.
+3. Each pair moves the camera: one or two only turn it (and set the lens), three also move it along the ground, four or more set everything. It says how far off the pairs are (in pixels, in a photo 1000 px wide), so a wrong pair stands out: remove it.
+   - *Keep as they are:* hold the **height** (eye height for a street photo), a **level horizon** or the **lens** while the rest is fitted.
+   - Or move the camera yourself: drag to look round, the wheel for the lens, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>R</kbd> <kbd>F</kbd> up and down, <kbd>Q</kbd> <kbd>E</kbd> to roll (<kbd>Shift</kbd> for faster). The numbers are under *The camera*.
+4. **Save to its page**, or **Export** the camera as a `.vitro.json` file (for a photo that isn't on the site) and **Import** it later. Nothing is kept unless you do one of these: the tab also works as a throwaway tool for working out where an old photo was taken.
+
+**Indoors.** A photo taken inside a space can be placed too, with *Indoors* ticked. It's only roughly right at best (there's nothing in the model but the room's corners), so the fact is saved as *approximate*. It still records which room and which way, for later.
+
+**Viewing.** A placed photo's page has **See it in 3D (Vitro)**, which opens it over the map (`/?vitro=<page>`) with the model of the photo's year. Move the slider and the city changes behind the photo. Hover a building for its name and tenants, and click it to open its page. *Reset view* goes back to the photo's camera; editors get *Edit in the workbench*.
 
 ### When a whole area's layout changed
 
@@ -832,7 +867,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines · 0078 page addresses
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines · 0078 page addresses · 0079 Vitro, 3D heights
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments
@@ -841,6 +876,7 @@ src/lib/components/              TimeMachineMap, YearSlider, EntityPanel, Timeli
 src/lib/server/                  db helpers, forms, markdown, banners, page bundles (export/import),
                                  service client, tips (captcha/IP)
 src/lib/workbench/               the workbench's alignment files, book export, canvas, selection geometry
+src/lib/vitro/                   Vitro: the camera model and solver (camera.ts), the 3D scene (scene.ts), the editor session
 src/routes/workbench/            the workbench page and a component per panel
 src/lib/server/importers/        OpenHistoricalMap (Overpass) + Wikidata (SPARQL) fetch, combine, match, plan
 src/routes/                      pages, /api endpoints, /workbench, /import, /tip(s), /admin

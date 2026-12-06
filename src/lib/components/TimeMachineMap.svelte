@@ -2,7 +2,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { GeoJSONSource, Map as MLMap, MapGeoJSONFeature, Popup } from 'maplibre-gl';
-	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, visibleFeatures, type ColorBy } from '$lib/map/style';
+	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, visibleFeatures, setThreeD, type ColorBy } from '$lib/map/style';
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { yearToDate } from '$lib/time';
 	import type { Picked } from '$lib/types';
@@ -20,6 +20,7 @@
 		aerial = null,
 		aerialOpacity = 1,
 		hiddenDistrictTypes = [],
+		threeD = false,
 		colorBy = 'condition',
 		selected = null,
 		center = undefined,
@@ -48,6 +49,8 @@
 		aerialOpacity?: number;
 		/** district types not drawn ('' = districts with no type) */
 		hiddenDistrictTypes?: string[];
+		/** buildings raised to their height, the camera tilted */
+		threeD?: boolean;
 		/** colour features by their condition or by their article's status */
 		colorBy?: ColorBy;
 		selected?: string | null;
@@ -89,6 +92,12 @@
 				applySelection(true);
 			}
 		});
+	});
+	// 3D: the buildings raised
+	$effect(() => {
+		const on = threeD;
+		if (!ready || !map) return;
+		untrack(() => setThreeD(map!, 'snapshot', on));
 	});
 	// the aerial photo
 	$effect(() => {
