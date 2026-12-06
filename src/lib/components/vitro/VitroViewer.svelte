@@ -38,7 +38,7 @@
 	let camera = $state<VitroCamera | null>(null);
 	let origin = $state<[number, number]>([0, 0]);
 	let fc = $state<GeoJSON.FeatureCollection | null>(null);
-	let filter = $state<VitroFilter>('fade');
+	let filter = $state<VitroFilter>('overlay');
 	let amount = $state(0.75);
 	let problem = $state<string | null>(null);
 
@@ -74,9 +74,9 @@
 	});
 	const reset = () => media && (camera = { ...media.camera });
 	const FILTERS = [
+		['overlay', 'Map over it'],
 		['fade', 'Fade'],
 		['swipe', 'Swipe'],
-		['overlay', 'Map over it'],
 		['difference', 'Difference']
 	] as const;
 </script>

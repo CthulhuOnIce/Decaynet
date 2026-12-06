@@ -3,9 +3,8 @@
 // map (which building is nearest at each spot of a grid; for a storefront, whether its front is the
 // face of its building that's seen); `drawBase` lays the photo and the map as the filter shows them;
 // `compose` adds the numbers, the key and the caption.
-import type { Map as MapLibre } from 'maplibre-gl';
-import { project, type Frame, type VitroCamera } from './camera';
-import { heightOf, hitOf, type Hit } from './snaps';
+import { project, rayThrough, type Frame, type V3, type VitroCamera } from './camera';
+import { heightOf, hitOf, type Caster, type Hit } from './snaps';
 
 export interface InShot {
 	hit: Hit;
@@ -39,22 +38,22 @@ function segDist(px: number, py: number, a: [number, number], b: [number, number
  * (left to right). Ones filling less than `minShare` of the picture are left out.
  */
 export function inShot(
-	map: MapLibre,
-	layer: string,
+	cast: Caster,
 	fc: GeoJSON.FeatureCollection,
 	camera: VitroCamera,
 	frame: Frame,
+	aspect: number,
 	opts: { spaces: boolean; minShare: number; storeyM: number }
 ): InShot[] {
-	const canvas = map.getCanvas();
-	const w = canvas.clientWidth;
-	const h = canvas.clientHeight;
-	const aspect = w / h;
+	// in units of the picture's height (1 high, `aspect` wide)
+	const w = aspect;
+	const h = 1;
 	const cols = 110;
 	const rows = Math.max(1, Math.round(cols / aspect));
 	const cell = (w / cols) * (h / rows);
-	// the nearest building at each spot (MapLibre puts the nearest 3D feature first)
-	const nearestAt = (x: number, y: number) => map.queryRenderedFeatures([x, y], { layers: [layer] })[0];
+	// the nearest building at each spot
+	const eye: V3 = [...frame.toXY(camera.lon, camera.lat), camera.height] as V3;
+	const nearestAt = (x: number, y: number) => cast.building(eye, rayThrough(camera, aspect, x / w, y / h))?.feature;
 	const acc = new Map<string, { props: Record<string, unknown>; pts: [number, number][] }>();
 	for (let r = 0; r < rows; r++)
 		for (let c = 0; c < cols; c++) {

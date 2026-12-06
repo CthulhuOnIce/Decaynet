@@ -1,6 +1,7 @@
 // Tests for Vitro's camera solver: npm run test:vitro
 import assert from 'node:assert/strict';
 import { freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
+import { caster } from '../src/lib/vitro/snaps.ts';
 
 let n = 0;
 const t = (name: string, fn: () => void) => {
@@ -71,5 +72,39 @@ t('a stored camera is read back, and anything else refused', () => {
 	assert.deepEqual(readCamera({ ...truth, extra: 1 }), { ...truth });
 	assert.equal(readCamera({ lon: 1 }), null);
 	assert.equal(readCamera('x'), null);
+});
+// two buildings in a row on the street's left, a street, and a district around them all
+const sq = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map(([x, y]) => frame.toLonLat(x, y));
+const fc: GeoJSON.FeatureCollection = {
+	type: 'FeatureCollection',
+	features: [
+		{ type: 'Feature', properties: { id: 'a', name: 'Near', kind: 'building', height_m: 10 }, geometry: { type: 'Polygon', coordinates: [sq(-30, 0, -12, 20)] } },
+		{ type: 'Feature', properties: { id: 'b', name: 'Tall', kind: 'building', height_m: 60 }, geometry: { type: 'Polygon', coordinates: [sq(-30, 40, -12, 60)] } },
+		{ type: 'Feature', properties: { id: 's', name: 'Broadway', kind: 'street' }, geometry: { type: 'LineString', coordinates: [frame.toLonLat(0, -200), frame.toLonLat(0, 300)] } },
+		{ type: 'Feature', properties: { id: 'd', name: 'Downtown', kind: 'district' }, geometry: { type: 'Polygon', coordinates: [sq(-500, -500, 500, 500)] } }
+	]
+};
+t('the eye meets the nearest building, the one behind over its roof, and nothing in the sky', () => {
+	const c = caster(fc, frame);
+	const eye: [number, number, number] = [0, -10, 1.7];
+	const at = (x: number, y: number, z: number) => {
+		const d = [x - eye[0], y - eye[1], z - eye[2]];
+		const l = Math.hypot(d[0], d[1], d[2]);
+		return c.building(eye, [d[0] / l, d[1] / l, d[2] / l] as [number, number, number]);
+	};
+	assert.equal(at(-12, 10, 5)?.feature.properties?.name, 'Near');
+	assert.ok(Math.abs(at(-12, 10, 5)!.at[0] + 12) < 1e-6);
+	assert.equal(at(-12, 50, 40)?.feature.properties?.name, 'Tall');
+	// low down, the tall one is hidden behind the near one
+	assert.equal(at(-25, 50, 1)?.feature.properties?.name, 'Near');
+	assert.equal(at(-25, 50, 1)!.at[0] > -13, true);
+	assert.equal(at(-12, 10, 50), null);
+	assert.equal(at(20, 50, 80), null);
+});
+t('on the ground: a street near the spot, else the area it is in', () => {
+	const c = caster(fc, frame);
+	assert.equal(c.ground(1.5, 30, 3)?.properties?.name, 'Broadway');
+	assert.equal(c.ground(8, 30, 3)?.properties?.name, 'Downtown');
+	assert.equal(c.ground(900, 30, 3), null);
 });
 console.log(`${n} vitro tests passed${process.exitCode ? ', some failed' : ''}`);

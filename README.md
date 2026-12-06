@@ -50,7 +50,7 @@ Built with **SvelteKit 2 / Svelte 5**, **Supabase** (Postgres 17 + PostGIS, Auth
 | ![A building page](docs/images/entity-page.png) | **A wiki page for everything**, with prose, a dated timeline of every fact, connections, tags, spaces and tenants, photos, footnoted sources and a "snapshot as of year X" box. |
 | ![Tenants inside buildings](docs/images/map-spaces.png) | **Real building footprints** with **spaces inside them** (storefronts, suites, halls). Tenants occupy spaces over time, and at high zoom the map labels each space with who was there that year. |
 | ![The workbench](docs/images/workbench-trace.png) | **Editor workbench.** Pin a scanned Sanborn sheet over the map for the session, compare it with the data, and trace footprints and streets from it. Also bulk changes to a selection (box or lasso) and GeoJSON import. |
-| ![Vitro: a 1950 aerial in the model](docs/images/vitro-viewer-swipe.jpg) | **Vitro.** Put an old photo where it was taken: the 3D city of that year is drawn from the photo's camera, so you can fade, swipe or outline it against the model and move the slider to see what changed. Only the camera is kept, as a fact on the photo's page. **Save as image** makes a picture to share, with a numbered key to every building in shot. |
+| ![Vitro: a 1950 aerial against the 3D map](docs/images/vitro-viewer-swipe.jpg) | **Vitro.** Put an old photo where it was taken: the site's own map of that year, raised in 3D with its labels and streets, is drawn from the photo's camera, so you can lay it over the photo, fade or swipe between them, and move the slider to see what changed. Only the camera is kept, as a fact on the photo's page. **Save as image** makes a picture to share, with a numbered key to every building in shot. |
 | ![Import preview](docs/images/import-preview.png) | **Live import from OpenHistoricalMap and Wikidata.** Pick an area, fetch, and review a preview of every page that would be created or filled in before anything is written. |
 | ![The tip form](docs/images/tip-form.png) | **Anonymous tips.** Guests can send what they know, with optional photos and a map pin. Optional captcha, IP policy and rate limiting; editors review tips in a queue. |
 
@@ -429,15 +429,15 @@ Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ 
 
 ### Vitro: old photos in the 3D city
 
-**Vitro** places a photo where it was taken and draws the model of the city, as it stood in any year, from the photo's own camera. Swipe between the photo and the model, fade one into the other, or lay the model's outlines over the photo and see which building is which.
+**Vitro** places a photo where it was taken and draws the site's map, as it stood in any year, from the photo's own camera. It's the real map (the same buildings, streets, names and base map) raised in 3D, so lay it over the photo and every building in it is named, or fade or swipe between the two.
 
-| Placing a 1950 aerial in the workbench (outlines) | The same photo on the map (swipe) |
+| Placing a 1950 aerial in the workbench: picking a street crossing on the map | The same photo on the map (swipe) |
 |---|---|
-| ![The workbench's Vitro tab: outlines of the model over a 1950 aerial](docs/images/vitro-editor.jpg) | ![The map's Vitro viewer: the photo on the left, the model on the right](docs/images/vitro-viewer-swipe.jpg) |
+| ![The workbench's Vitro tab: the 3D map, with a snap to a named street crossing](docs/images/vitro-editor.jpg) | ![The map's Vitro viewer: the photo on the left, the 3D map on the right](docs/images/vitro-viewer-swipe.jpg) |
 
-| A 1970s street photo (outlines) | 3D buildings on the map |
+| A 1970s street photo, the map over it (hovering Hotel Gary) | 3D buildings on the map |
 |---|---|
-| ![A street photo of Broadway with the model's outlines over it](docs/images/vitro-viewer-street.jpg) | ![The map with 3D buildings turned on](docs/images/map-3d.jpg) |
+| ![A street photo of Broadway with the 3D map over it](docs/images/vitro-viewer-street.jpg) | ![The map with 3D buildings turned on](docs/images/map-3d.jpg) |
 
 *(The model in these screenshots is a test one: Lake County's 2023 building footprints, mostly at the default height of one storey, with a few landmarks given their floors. Most 1950 and 1970s buildings aren't in it, so the cameras were placed roughly, by hand.)*
 
@@ -447,28 +447,31 @@ Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ 
 
 **Placing a photo** (*Workbench → Vitro*, or **Place it in 3D (Vitro)** on a media page):
 
-1. Open a media page's photo, or one from your computer (it isn't uploaded). The camera starts at the map's middle; the slider sets the model's year, and *Use the photo's year* jumps to it.
-2. Click **+ Pair**, click a spot in the photo, then the same spot in the model. Clicks in the model snap to building corners (at the ground or the roof), storefront divisions and street crossings.
-   - **A street photo:** use building corners and the divisions between storefronts. Facades in a bigger building give extra points to fit.
+1. Open a media page's photo, or one from your computer (it isn't uploaded). The camera starts at the map's middle; the slider sets the map's year, and *Use the photo's year* jumps to it.
+2. Click **+ Pair**, click a spot in the photo, then the same spot on the map (the photo dims while you do). Hover the map first: a ring and a label say what a click snaps to, by name — *Hotel Gary: a corner, at the roof*, *Busch's: a division, at the ground*, *Broadway & 5th Avenue*. Away from a snap, a click takes the spot on a building's face or roof, or on the ground. Each pair is listed with that name and its height above the ground, which you can correct.
+   - **A street photo:** use building corners and the divisions between storefronts (drawn as blue uprights on the building's front, with the storefront's top). The facades of a row of shops give many points to fit.
    - **A photo from above:** use street crossings.
+   - **Know where the photographer stood?** Click **Stand here…** and click that spot on the map: the camera stands there (at eye height, unless it's already up in the air) and *where it stood* is held, so the pairs only aim it and two or three are enough.
 3. Each pair moves the camera: one or two only turn it (and set the lens), three also move it along the ground, four or more set everything. It says how far off the pairs are (in pixels, in a photo 1000 px wide), so a wrong pair stands out: remove it.
-   - *Keep as they are:* hold the **height** (eye height for a street photo), a **level horizon** or the **lens** while the rest is fitted.
+   - *Keep as they are:* hold **where it stood**, the **height** (eye height for a street photo), a **level horizon** or the **lens** while the rest is fitted.
    - Or move the camera yourself: drag to look round, the wheel for the lens, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>R</kbd> <kbd>F</kbd> up and down, <kbd>Q</kbd> <kbd>E</kbd> to roll (<kbd>Shift</kbd> for faster). The numbers are under *The camera*.
 4. **Save to its page**, or **Export** the camera as a `.vitro.json` file (for a photo that isn't on the site) and **Import** it later. Nothing is kept unless you do one of these: the tab also works as a throwaway tool for working out where an old photo was taken.
 
-**Save as image.** In the viewer's bar, or next to *Export* in the workbench. It makes a picture to share: the photo (or the view as shown, or the model alone) with a number on every building in shot, and a key below listing each one's name that year, who was in it and its state. A caption gives the photo's title, its date, its credit and its page's address.
+**Save as image.** In the viewer's bar, or next to *Export* in the workbench. It makes a picture to share: the photo (or the view as shown, or the map alone) with a number on every building in shot, and a key below listing each one's name that year, who was in it and its state. A caption gives the photo's title, its date, its credit and its page's address.
 - Untick a building in the list to leave it out of the key (*all* / *none* for many at once); the rest are numbered again, left to right.
 - *Storefronts and spaces too* numbers the spaces as well, with their tenants. *List what fills at least…* drops buildings that are barely in shot.
 - **Download PNG** saves it, at the photo's size (at least 1,600 px wide, so the key reads). **Copy the key as text** puts the numbered list on the clipboard, to paste beside the picture. Nothing is saved to the site.
-- What's "in shot" is what the model shows from the camera, so the numbers are only as good as the camera's placing and the model: a building in the photo that the model doesn't have (or that has no shape that year) gets no number.
+- What's "in shot" is what the map shows from the camera (worked out building by building, nearest first, so one hidden behind another isn't numbered), so the numbers are only as good as the camera's placing and the map: a building in the photo that the map doesn't have (or that has no shape that year) gets no number.
 
 | Save as image | The picture |
 |---|---|
 | ![The Save as image dialog: a preview, options, and the list of buildings in shot](docs/images/vitro-save-image.jpg) | ![The saved picture: the 1950 aerial with numbered buildings and a key](docs/images/vitro-picture.jpg) |
 
-**Indoors.** A photo taken inside a space can be placed too, with *Indoors* ticked. It's only roughly right at best (there's nothing in the model but the room's corners), so the fact is saved as *approximate*. It still records which room and which way, for later.
+**Indoors.** A photo taken inside a space can be placed too, with *Indoors* ticked. It's only roughly right at best (there's nothing on the map but the room's corners), so the fact is saved as *approximate*. It still records which room and which way, for later.
 
-**Viewing.** A placed photo's page has **See it in 3D (Vitro)**, which opens it over the map (`/?vitro=<page>`) with the model of the photo's year. Move the slider and the city changes behind the photo. Hover a building for its name and tenants, and click it to open its page. *Reset view* goes back to the photo's camera; editors get *Edit in the workbench*.
+**How it mixes.** *Map over it* (the default) draws the map's buildings see-through, with streets and names, over the photo and leaves out the base map. *Fade* and *Swipe* go from the photo to the whole map, base map and aerial included; *Difference* shows where they disagree.
+
+**Viewing.** A placed photo's page has **See it in 3D (Vitro)**, which opens it over the map (`/?vitro=<page>`) with the map of the photo's year. Move the slider and the city changes behind the photo. Hover a building for its name and tenants, and click it to open its page. *Reset view* goes back to the photo's camera; editors get *Edit in the workbench*.
 
 ### When a whole area's layout changed
 
@@ -886,7 +889,8 @@ src/lib/components/              TimeMachineMap, YearSlider, EntityPanel, Timeli
 src/lib/server/                  db helpers, forms, markdown, banners, page bundles (export/import),
                                  service client, tips (captcha/IP)
 src/lib/workbench/               the workbench's alignment files, book export, canvas, selection geometry
-src/lib/vitro/                   Vitro: the camera model and solver (camera.ts), the 3D scene (scene.ts), the editor session
+src/lib/vitro/                   Vitro: the camera model and solver (camera.ts), the map's camera (mapCamera.ts), snapping
+                                 and picking (snaps.ts), Save as image (picture.ts), the editor session
 src/routes/workbench/            the workbench page and a component per panel
 src/lib/server/importers/        OpenHistoricalMap (Overpass) + Wikidata (SPARQL) fetch, combine, match, plan
 src/routes/                      pages, /api endpoints, /workbench, /import, /tip(s), /admin

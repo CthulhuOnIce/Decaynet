@@ -29,11 +29,11 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
-	import { baseStyle, interactiveLayers, snapshotLayers } from '$lib/map/style';
+	import { baseStyle, snapshotLayers } from '$lib/map/style';
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { cameraAxes, localFrame, project, rayThrough, type Frame, type V3, type VitroCamera } from '$lib/vitro/camera';
 	import { applyCamera, freeTheCamera } from '$lib/vitro/mapCamera';
-	import { hitOf, rayHitsPrism, vitroSnaps, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
+	import { caster, hitOf, vitroSnaps, type Caster, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
 	import { drawBase, inShot, type InShot, type PictureMode } from '$lib/vitro/picture';
 
 	let {
@@ -86,8 +86,8 @@
 	let ready = $state(false);
 	let frame: Frame = localFrame(0, 0);
 	let snaps: VitroSnaps = { points: [], divisions: [], spaceTops: [] };
-	/** the year's map, by page (for the shape of a building clicked on its face) */
-	let byId = new Map<string, GeoJSON.Feature>();
+	/** what the eye meets at a spot: worked out from the year's shapes */
+	let cast: Caster = caster({ type: 'FeatureCollection', features: [] }, frame);
 
 	// the frame the photo fills, inside the box (letterboxed)
 	let box = $state({ w: 800, h: 600 });
@@ -115,6 +115,7 @@
 			canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true }
 		});
 		map = m;
+		if (import.meta.env.DEV) (window as unknown as { __vitroMap?: MLMap }).__vitroMap = m;
 		m.on('load', () => {
 			m.addSource(SRC, { type: 'geojson', data: fc ?? { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
 			for (const l of snapshotLayers(SRC)) m.addLayer(l);
@@ -137,7 +138,7 @@
 		untrack(() => {
 			frame = localFrame(o[0], o[1]);
 			snaps = f ? vitroSnaps(f, frame, 900, s) : { points: [], divisions: [], spaceTops: [] };
-			byId = new Map((f?.features ?? []).filter((x) => x.properties?.id && x.geometry && /Polygon$/.test(x.geometry.type)).map((x) => [String(x.properties!.id), x]));
+			cast = caster(f ?? { type: 'FeatureCollection', features: [] }, frame, s);
 			if (r && map) (map.getSource(SRC) as GeoJSONSource | undefined)?.setData(f ?? { type: 'FeatureCollection', features: [] });
 			overlay();
 		});
@@ -228,34 +229,33 @@
 		}
 		return best;
 	}
-	/** what the map shows at a spot in the frame: the nearest building first */
-	function featuresAt(x: number, y: number) {
-		if (!map || !ready) return [];
-		const layers = interactiveLayers(SRC).filter((l) => map!.getLayer(l));
-		return map.queryRenderedFeatures([x, y], { layers });
+	const eye = (): V3 => [...frame.toXY(camera.lon, camera.lat), camera.height] as V3;
+	/**
+	 * What's at a spot in the frame: the building the eye meets there (on its face or its roof), else
+	 * the spot on the ground and what's there (a street, else the smallest area it's in).
+	 */
+	function whatAt(x: number, y: number): { feature: GeoJSON.Feature | null; at: V3 | null; building: boolean } {
+		const from = eye();
+		const dir = rayThrough(camera, aspect, x / rect.w, y / rect.h);
+		const b = cast.building(from, dir);
+		if (b) return { feature: b.feature, at: b.at, building: true };
+		if (dir[2] >= -1e-6) return { feature: null, at: null, building: false };
+		const t = -camera.height / dir[2];
+		const at: V3 = [from[0] + t * dir[0], from[1] + t * dir[1], 0];
+		// how near a street must be: a few pixels, measured on the ground there
+		const perPx = (t * ((camera.fov * Math.PI) / 180 / rect.h)) / Math.max(0.05, -dir[2]);
+		return { feature: cast.ground(at[0], at[1], Math.min(60, Math.max(2, 6 * perPx))), at, building: false };
 	}
 	/** a click on the map: a snap point, else the spot on a building's face or roof, else the ground */
 	function spotAt(x: number, y: number): MapSpot | null {
 		const s = snapAt(x, y);
 		if (s) return { lon: s.lon, lat: s.lat, h: s.h, label: s.label };
-		const [cx, cy] = frame.toXY(camera.lon, camera.lat);
-		const from: V3 = [cx, cy, camera.height];
-		const dir = rayThrough(camera, aspect, x / rect.w, y / rect.h);
-		const feats = featuresAt(x, y);
-		const b = feats.find((f) => f.layer.id === EXTRUDE);
-		const shape = b ? byId.get(String(b.properties?.id)) : undefined;
-		if (shape) {
-			const p = rayHitsPrism(from, dir, shape, frame, storeyM);
-			if (p) {
-				const [lon, lat] = frame.toLonLat(p[0], p[1]);
-				return { lon, lat, h: p[2], label: `${shape.properties?.name ?? 'a building'}: a spot on it` };
-			}
-		}
-		if (dir[2] >= -1e-6) return null;
-		const t = -camera.height / dir[2];
-		const [lon, lat] = frame.toLonLat(cx + t * dir[0], cy + t * dir[1]);
-		const named = feats.find((f) => f.properties?.name);
-		return { lon, lat, h: 0, label: named ? `the ground, on ${named.properties!.name}` : 'the ground' };
+		const w = whatAt(x, y);
+		if (!w.at) return null;
+		const [lon, lat] = frame.toLonLat(w.at[0], w.at[1]);
+		const name = w.feature?.properties?.name;
+		if (w.building) return { lon, lat, h: w.at[2], label: `${name ?? 'a building'}: a spot on it` };
+		return { lon, lat, h: 0, label: name ? `the ground, on ${name}` : 'the ground' };
 	}
 
 	const frameXY = (e: PointerEvent | MouseEvent) => {
@@ -297,8 +297,8 @@
 			return;
 		}
 		hint = null;
-		const f = featuresAt(x, y).find((g) => g.properties?.name);
-		if (!f) return void (tip = null);
+		const f = whatAt(x, y).feature;
+		if (!f?.properties?.name) return void (tip = null);
 		const h = hitOf(f.properties);
 		tip = { x: x + rect.x, y: y + rect.y, name: h.name, more: [h.occupant && h.occupant !== h.name ? h.occupant : null, h.status].filter(Boolean).join(' · ') || null };
 	}
@@ -312,11 +312,12 @@
 		if (picking === 'photo') return onphotoclick?.(x / rect.w, y / rect.h);
 		if (onMap) {
 			const s = spotAt(x, y);
+			hint = null;
 			if (s) onmapclick?.(s);
 			return;
 		}
-		const f = featuresAt(x, y).find((g) => g.properties?.slug);
-		if (f) onopen?.(hitOf(f.properties));
+		const f = whatAt(x, y).feature;
+		if (f?.properties?.slug) onopen?.(hitOf(f.properties));
 	}
 	function wheel(e: WheelEvent) {
 		if (!navigable) return;
@@ -388,7 +389,7 @@
 		const max = opts.maxWidth ?? 2400;
 		const w = Math.round(Math.min(max, Math.max(1600, photo ? Math.min(photo.width, max) : rect.w * 2)));
 		const h = Math.round(w / aspect);
-		const items = inShot(map, EXTRUDE, fc, camera, frame, { spaces: opts.spaces, minShare: opts.minShare, storeyM });
+		const items = inShot(cast, fc, camera, frame, aspect, { spaces: opts.spaces, minShare: opts.minShare, storeyM });
 		let modelC: HTMLCanvasElement | null = null;
 		if (mode !== 'photo') {
 			const ratio = map.getPixelRatio();
