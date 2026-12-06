@@ -84,7 +84,7 @@
 	import TracePanel from './TracePanel.svelte';
 	import ViewMenu from './ViewMenu.svelte';
 	import VitroPanel from './VitroPanel.svelte';
-	import VitroView from '$lib/components/vitro/VitroView.svelte';
+	import VitroMap from '$lib/components/vitro/VitroMap.svelte';
 	import { VitroSession } from '$lib/vitro/session.svelte';
 
 	let { data, form } = $props();
@@ -117,7 +117,7 @@
 	let hiddenKinds = $state<string[]>([]);
 	// ---------------------------------------------------------------- Vitro (a photo placed in the 3D model)
 	const vitro = new VitroSession();
-	let vitroView = $state<VitroView>();
+	let vitroView = $state<VitroMap>();
 	/** the year's map, for Vitro's model (what's switched off in View stays off) */
 	let vitroFc = $state<GeoJSON.FeatureCollection | null>(null);
 	const vitroCenter = (): [number, number] => (map ? [map.getCenter().lng, map.getCenter().lat] : [data.settings.map_center_lon, data.settings.map_center_lat]);
@@ -127,7 +127,7 @@
 		if (tool !== 'vitro' || !ready) return;
 		untrack(() => {
 			if (!vitro.photo && vitro.origin[0] === 0) vitro.startAt(vitroCenter(), mapBearing());
-			vitroFc = shownSnap();
+			vitroFc = colorFeatures(shownSnap(), colorBy);
 		});
 	});
 	// ?tool=vitro&media=<slug> opens that photo
@@ -1750,7 +1750,7 @@
 		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1&_=${refreshKey}`);
 		if (!res.ok) return;
 		lastSnap = await res.json();
-		vitroFc = shownSnap();
+		vitroFc = colorFeatures(shownSnap(), colorBy);
 		(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
 		highlight(highlightIds);
 	}
@@ -2349,9 +2349,11 @@
 			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
 			{#if tool === 'vitro'}
 				<div class="vitro-stage">
-					<VitroView
+					<VitroMap
 						bind:this={vitroView}
 						fc={vitroFc}
+						settings={data.settings}
+						aerial={{ a: aerial, opacity: base.opacity }}
 						bind:camera={vitro.camera}
 						origin={vitro.origin}
 						photo={vitro.photo}
@@ -2362,7 +2364,7 @@
 						picking={vitro.picking}
 						pairs={vitro.pairs}
 						onphotoclick={(u, v) => vitro.photoClick(u, v)}
-						onmodelclick={(pt) => vitro.modelClick(pt)}
+						onmapclick={(spot) => vitro.mapClick(spot)}
 					/>
 				</div>
 			{/if}

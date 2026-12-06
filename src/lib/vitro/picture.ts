@@ -1,9 +1,11 @@
-// Vitro as a picture: the photo (and/or the model) with a number on every building in shot and a key
-// below it, to share. `inShot` finds what's visible (an ID render: each building drawn in its own flat
-// colour, then the pixels counted); `drawBase` lays the photo and the model as the filter shows them;
+// Vitro as a picture: the photo (and/or the map in 3D) with a number on every building in shot, and
+// on each storefront when asked, and a key below it, to share. `inShot` finds what's visible on the
+// map (which building is nearest at each spot of a grid; for a storefront, whether its front is the
+// face of its building that's seen); `drawBase` lays the photo and the map as the filter shows them;
 // `compose` adds the numbers, the key and the caption.
-import * as THREE from 'three';
-import type { Hit } from './scene';
+import type { Map as MapLibre } from 'maplibre-gl';
+import { project, type Frame, type VitroCamera } from './camera';
+import { heightOf, hitOf, type Hit } from './snaps';
 
 export interface InShot {
 	hit: Hit;
@@ -14,102 +16,124 @@ export interface InShot {
 	space: boolean;
 }
 
-/**
- * What's in shot from `cam`: each building (and, with `spaces`, each storefront), with a point on it
- * for its number, in reading order (left to right). Ones filling less than `minShare` are left out.
- */
-export function inShot(
-	renderer: THREE.WebGLRenderer,
-	pickables: THREE.Object3D[],
-	cam: THREE.Camera,
-	w: number,
-	h: number,
-	opts: { spaces: boolean; minShare: number }
-): InShot[] {
-	const pickScene = new THREE.Scene();
-	const owners: { hit: Hit; space: boolean }[] = [];
-	const mats: THREE.Material[] = [];
-	for (const o of pickables) {
-		const hit = o.userData.hit as Hit | undefined;
-		if (!hit || o.userData.ground || !(o instanceof THREE.Mesh)) continue;
-		const space = !!o.userData.space;
-		if (space && !opts.spaces) continue;
-		owners.push({ hit, space });
-		const n = owners.length;
-		// the colour is the number: stored as is (linear), so it reads back exactly
-		const mat = new THREE.MeshBasicMaterial({
-			color: new THREE.Color().setRGB(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, THREE.LinearSRGBColorSpace),
-			side: THREE.DoubleSide,
-			// a storefront is on its building's face: it wins there
-			polygonOffset: space,
-			polygonOffsetFactor: space ? -2 : 0,
-			polygonOffsetUnits: space ? -8 : 0
-		});
-		mats.push(mat);
-		const m = new THREE.Mesh(o.geometry, mat);
-		o.updateWorldMatrix(true, false);
-		m.matrixAutoUpdate = false;
-		m.matrix.copy(o.matrixWorld);
-		pickScene.add(m);
+const polysOf = (g: GeoJSON.Geometry): number[][][][] => (g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []);
+function inside(ring: [number, number][], x: number, y: number) {
+	let c = false;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const [xi, yi] = ring[i];
+		const [xj, yj] = ring[j];
+		if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
 	}
-	const rt = new THREE.WebGLRenderTarget(w, h);
-	const buf = new Uint8Array(w * h * 4);
-	const clear = renderer.getClearColor(new THREE.Color());
-	const alpha = renderer.getClearAlpha();
-	renderer.setRenderTarget(rt);
-	renderer.setClearColor(0x000000, 1);
-	renderer.clear();
-	renderer.render(pickScene, cam);
-	renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
-	renderer.setRenderTarget(null);
-	renderer.setClearColor(clear, alpha);
-	rt.dispose();
-	mats.forEach((m) => m.dispose());
-
-	// count each one's pixels (several shapes of one page count as one), and find its middle
-	const idOf = (i: number) => (buf[i * 4] << 16) | (buf[i * 4 + 1] << 8) | buf[i * 4 + 2];
-	const keyOf = (n: number) => (owners[n - 1].space ? 's:' : 'b:') + owners[n - 1].hit.id;
-	const acc = new Map<string, { n: number; count: number; sx: number; sy: number; best: [number, number]; bestD: number }>();
-	for (let row = 0; row < h; row++) {
-		const y = h - 1 - row; // read back bottom-up
-		for (let x = 0; x < w; x++) {
-			const n = idOf(row * w + x);
-			if (!n || n > owners.length) continue;
-			const k = keyOf(n);
-			const a = acc.get(k) ?? { n, count: 0, sx: 0, sy: 0, best: [x, y] as [number, number], bestD: Infinity };
-			a.count++;
-			a.sx += x;
-			a.sy += y;
-			acc.set(k, a);
-		}
-	}
-	// the point on it nearest its middle (the middle itself can be off it: an L-shaped building)
-	for (let row = 0; row < h; row++) {
-		const y = h - 1 - row;
-		for (let x = 0; x < w; x++) {
-			const n = idOf(row * w + x);
-			if (!n || n > owners.length) continue;
-			const a = acc.get(keyOf(n))!;
-			const d = (x - a.sx / a.count) ** 2 + (y - a.sy / a.count) ** 2;
-			if (d < a.bestD) {
-				a.bestD = d;
-				a.best = [x, y];
-			}
-		}
-	}
-	const total = w * h;
-	return [...acc.values()]
-		.filter((a) => a.count / total >= opts.minShare)
-		.map((a) => ({
-			hit: owners[a.n - 1].hit,
-			space: owners[a.n - 1].space,
-			share: a.count / total,
-			at: [(a.best[0] + 0.5) / w, (a.best[1] + 0.5) / h] as [number, number]
-		}))
-		.sort((p, q) => p.at[0] - q.at[0] || p.at[1] - q.at[1]);
+	return c;
+}
+function segDist(px: number, py: number, a: [number, number], b: [number, number]) {
+	const dx = b[0] - a[0];
+	const dy = b[1] - a[1];
+	const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+	return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
 }
 
-export type PictureMode = 'fade' | 'swipe' | 'outlines' | 'difference' | 'photo' | 'model';
+/**
+ * What's in shot on the map (seen from `camera`): each building, and with `spaces` each storefront
+ * or suite whose front faces the camera unhidden, with a point on it for its number, in reading order
+ * (left to right). Ones filling less than `minShare` of the picture are left out.
+ */
+export function inShot(
+	map: MapLibre,
+	layer: string,
+	fc: GeoJSON.FeatureCollection,
+	camera: VitroCamera,
+	frame: Frame,
+	opts: { spaces: boolean; minShare: number; storeyM: number }
+): InShot[] {
+	const canvas = map.getCanvas();
+	const w = canvas.clientWidth;
+	const h = canvas.clientHeight;
+	const aspect = w / h;
+	const cols = 110;
+	const rows = Math.max(1, Math.round(cols / aspect));
+	const cell = (w / cols) * (h / rows);
+	// the nearest building at each spot (MapLibre puts the nearest 3D feature first)
+	const nearestAt = (x: number, y: number) => map.queryRenderedFeatures([x, y], { layers: [layer] })[0];
+	const acc = new Map<string, { props: Record<string, unknown>; pts: [number, number][] }>();
+	for (let r = 0; r < rows; r++)
+		for (let c = 0; c < cols; c++) {
+			const x = ((c + 0.5) / cols) * w;
+			const y = ((r + 0.5) / rows) * h;
+			const f = nearestAt(x, y);
+			if (!f?.properties?.id) continue;
+			const k = String(f.properties.id);
+			const a = acc.get(k) ?? { props: f.properties, pts: [] as [number, number][] };
+			a.pts.push([x, y]);
+			acc.set(k, a);
+		}
+	const out: InShot[] = [];
+	for (const a of acc.values()) {
+		const share = (a.pts.length * cell) / (w * h);
+		if (share < opts.minShare) continue;
+		// the spot on it nearest its middle (the middle itself can be off it: an L-shaped building)
+		const mx = a.pts.reduce((s, p) => s + p[0], 0) / a.pts.length;
+		const my = a.pts.reduce((s, p) => s + p[1], 0) / a.pts.length;
+		const best = a.pts.reduce((b, p) => (Math.hypot(p[0] - mx, p[1] - my) < Math.hypot(b[0] - mx, b[1] - my) ? p : b));
+		out.push({ hit: hitOf(a.props), share, space: false, at: [best[0] / w, best[1] / h] });
+	}
+
+	if (opts.spaces) {
+		// a storefront is seen where its front (an edge on its building's outline, facing the camera)
+		// is the nearest thing at that spot: the building it's in
+		const [cx, cy] = frame.toXY(camera.lon, camera.lat);
+		const buildings = fc.features
+			.filter((f) => f.geometry && /Polygon$/.test(f.geometry.type) && ['building', 'infrastructure'].includes(String(f.properties?.kind)))
+			.map((f) => ({ f, rings: polysOf(f.geometry!).map((p) => (p[0] ?? []).map((c) => frame.toXY(c[0], c[1]))) }));
+		for (const sp of fc.features) {
+			const p = sp.properties ?? {};
+			if (p.kind !== 'space' || !sp.geometry || !/Polygon$/.test(sp.geometry.type)) continue;
+			const floor = Math.max(1, Math.round(Number(p.floor) || 1));
+			const base = (floor - 1) * opts.storeyM;
+			const top = base + opts.storeyM;
+			const ring = (polysOf(sp.geometry)[0]?.[0] ?? []).map((c) => frame.toXY(c[0], c[1]));
+			if (ring.length < 4) continue;
+			const sx = ring.slice(0, -1).reduce((s, q) => s + q[0], 0) / (ring.length - 1);
+			const sy = ring.slice(0, -1).reduce((s, q) => s + q[1], 0) / (ring.length - 1);
+			const home = buildings.find((b) => b.rings.some((r) => inside(r, sx, sy)));
+			if (!home || top > heightOf(home.f.properties, opts.storeyM) + 0.5) continue;
+			let seen = 0;
+			let bestAt: [number, number] | null = null;
+			let bestLen = 0;
+			for (let i = 0; i + 1 < ring.length; i++) {
+				const A = ring[i];
+				const B = ring[i + 1];
+				const ex = (A[0] + B[0]) / 2;
+				const ey = (A[1] + B[1]) / 2;
+				// its building's outline, not a wall between two spaces
+				if (!home.rings.some((r) => r.some((q, j) => j + 1 < r.length && segDist(ex, ey, q, r[j + 1]) < 0.8))) continue;
+				// facing the camera: the outward side (away from the space's middle) towards it
+				const nx = B[1] - A[1];
+				const ny = -(B[0] - A[0]);
+				const outward = nx * (ex - sx) + ny * (ey - sy) > 0 ? 1 : -1;
+				if ((nx * (cx - ex) + ny * (cy - ey)) * outward <= 0) continue;
+				const m = project(camera, frame, aspect, [ex, ey, (base + top) / 2]);
+				const pa = project(camera, frame, aspect, [A[0], A[1], (base + top) / 2]);
+				const pb = project(camera, frame, aspect, [B[0], B[1], (base + top) / 2]);
+				const pt = project(camera, frame, aspect, [ex, ey, top]);
+				const pbm = project(camera, frame, aspect, [ex, ey, base]);
+				if (!m || !pa || !pb || !pt || !pbm || m[0] < 0 || m[0] > 1 || m[1] < 0 || m[1] > 1) continue;
+				const f = nearestAt(m[0] * w, m[1] * h);
+				if (String(f?.properties?.id) !== String(home.f.properties?.id)) continue;
+				const len = Math.hypot((pb[0] - pa[0]) * w, (pb[1] - pa[1]) * h);
+				seen += (len * Math.hypot((pt[0] - pbm[0]) * w, (pt[1] - pbm[1]) * h)) / (w * h);
+				if (len > bestLen) {
+					bestLen = len;
+					bestAt = m;
+				}
+			}
+			if (bestAt && seen >= opts.minShare / 4) out.push({ hit: hitOf(p), share: seen, space: true, at: bestAt });
+		}
+	}
+	return out.sort((p, q) => p.at[0] - q.at[0] || p.at[1] - q.at[1]);
+}
+
+export type PictureMode = 'fade' | 'swipe' | 'overlay' | 'difference' | 'photo' | 'model';
 
 /** The photo and the model together, as the filter shows them (or either alone). */
 export function drawBase(
@@ -127,7 +151,7 @@ export function drawBase(
 	const mod = () => model && ctx.drawImage(model, 0, 0, w, h);
 	if (mode === 'photo' || !model) return void pic();
 	if (mode === 'model' || !photo) return void mod();
-	if (mode === 'outlines') {
+	if (mode === 'overlay') {
 		pic();
 		mod();
 	} else if (mode === 'difference') {

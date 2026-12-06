@@ -67,7 +67,7 @@ export function localFrame(lon0: number, lat0: number) {
 }
 export type Frame = ReturnType<typeof localFrame>;
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
@@ -115,9 +115,23 @@ const KEYS: Key[] = ['x', 'y', 'height', 'heading', 'pitch', 'roll', 'fov'];
 const STEP: Record<Key, number> = { x: 0.05, y: 0.05, height: 0.05, heading: 0.01, pitch: 0.01, roll: 0.01, fov: 0.01 };
 
 /** Which of the camera's values a solve may change, by how many pairs there are (and what's held). */
-export function freeFor(n: number, hold: { height?: boolean; roll?: boolean; fov?: boolean } = {}): Key[] {
-	const keys: Key[] =
-		n <= 1 ? ['heading', 'pitch'] : n === 2 ? ['heading', 'pitch', 'fov'] : n === 3 ? ['x', 'y', 'heading', 'pitch', 'fov'] : ['x', 'y', 'height', 'heading', 'pitch', 'roll', 'fov'];
+export function freeFor(n: number, hold: { height?: boolean; roll?: boolean; fov?: boolean; position?: boolean } = {}): Key[] {
+	// `position`: where it stood is known (placed on the map), so the pairs only aim it
+	const keys: Key[] = hold.position
+		? n <= 1
+			? ['heading', 'pitch']
+			: n === 2
+				? ['heading', 'pitch', 'fov']
+				: n === 3
+					? ['heading', 'pitch', 'fov', 'roll']
+					: ['height', 'heading', 'pitch', 'roll', 'fov']
+		: n <= 1
+			? ['heading', 'pitch']
+			: n === 2
+				? ['heading', 'pitch', 'fov']
+				: n === 3
+					? ['x', 'y', 'heading', 'pitch', 'fov']
+					: ['x', 'y', 'height', 'heading', 'pitch', 'roll', 'fov'];
 	return keys.filter((k) => !((k === 'height' && hold.height) || (k === 'roll' && hold.roll) || (k === 'fov' && hold.fov)));
 }
 
@@ -229,6 +243,24 @@ export function solveCameraRobust(start: VitroCamera, frame: Frame, aspect: numb
 	for (let h = 0; h < 360; h += 45) {
 		const r = solveCamera({ ...start, heading: (start.heading + h) % 360 }, frame, aspect, pairs, free);
 		if (r.error < best.error) best = r;
+	}
+	// where it stood is free too: also start from around the points, at street level and above,
+	// facing them (a start far off, at the map's middle, can settle in the wrong place)
+	if (free.includes('x') && pairs.length) {
+		const pts = pairs.map((p) => frame.toXY(p.lon, p.lat));
+		const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+		const my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+		for (const d of [40, 120, 300, 700])
+			for (let a = 0; a < 360; a += 45)
+				for (const hgt of new Set([start.height, 1.6, Math.round(d * 0.6)])) {
+					const x = mx + d * Math.sin((a * Math.PI) / 180);
+					const y = my + d * Math.cos((a * Math.PI) / 180);
+					const [lon, lat] = frame.toLonLat(x, y);
+					const heading = ((((Math.atan2(mx - x, my - y) * 180) / Math.PI) % 360) + 360) % 360;
+					const pitch = (-Math.atan2(hgt, d) * 180) / Math.PI;
+					const r = solveCamera({ ...start, lon, lat, height: hgt, heading, pitch, roll: 0 }, frame, aspect, pairs, free);
+					if (r.error < best.error) best = r;
+				}
 	}
 	return best;
 }

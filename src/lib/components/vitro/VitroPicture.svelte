@@ -11,7 +11,7 @@
 		filename,
 		onclose
 	}: {
-		/** the view as a picture (VitroView's `picture`) */
+		/** the view as a picture (VitroMap's `picture`) */
 		make: (opts: { mode: PictureMode | 'shown'; spaces: boolean; minShare: number }) => Promise<{ base: HTMLCanvasElement; items: InShot[] }>;
 		caption: Caption;
 		filename: string;

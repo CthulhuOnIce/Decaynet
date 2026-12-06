@@ -46,7 +46,7 @@
 		if (f) await vitro.importFile(f);
 	}
 	const FILTERS = [
-		['outlines', 'Outlines'],
+		['overlay', 'Map over it'],
 		['fade', 'Fade'],
 		['swipe', 'Swipe'],
 		['difference', 'Difference']
@@ -56,8 +56,8 @@
 
 <section class="card vitro-panel stack" aria-label="Vitro">
 	<p class="hint">
-		Put a photo where it was taken. The model of the city in the year shown is drawn over it, so you can see what's what, then save the
-		camera to the photo's page. Nothing is uploaded or kept unless you save or export it.
+		Put a photo where it was taken. The map of the year shown, in 3D (buildings at their heights, with their names), is seen from the
+		photo's camera, so you can see what's what; then save the camera to the photo's page. Nothing is uploaded or kept unless you save or export it.
 	</p>
 
 	<div class="stack tight">
@@ -75,12 +75,12 @@
 			{#if vitro.media}· <a href="/e/{vitro.media.slug}" target="_blank" rel="noopener">its page</a>{:else}· from this computer{/if}
 		</div>
 		<p class="small">
-			The model as of <strong>{year}</strong> (the slider below).
+			The map as of <strong>{year}</strong> (the slider below).
 			{#if vitro.media?.year && vitro.media.year !== year}<button type="button" class="linkish" onclick={() => onyear(vitro.media!.year!)}>Use the photo's year ({vitro.media.year})</button>{/if}
 		</p>
 
 		<div>
-			<div class="seg" role="radiogroup" aria-label="How the photo and the model mix">
+			<div class="seg" role="radiogroup" aria-label="How the photo and the map mix">
 				{#each FILTERS as [id, label] (id)}
 					<button type="button" role="radio" aria-checked={vitro.filter === id} class:on={vitro.filter === id} onclick={() => (vitro.filter = id)}>{label}</button>
 				{/each}
@@ -94,24 +94,41 @@
 		<div class="stack tight">
 			<h3>Place the camera</h3>
 			<p class="hint">
-				Click a spot in the photo, then the same spot in the model: clicks there snap to building corners (at the ground or the roof),
-				storefront divisions and street crossings. For a <strong>street photo</strong>, use corners and storefront divisions; for one
-				<strong>from above</strong>, street crossings. Each pair moves the camera: one or two turn it, three move it, four or more set
-				everything.
+				Pair spots in the photo with the same spots on the map. Click a spot in the photo, then the same spot on the map: hover the map
+				to see what a click snaps to, by name (<em>Hotel Gary: a corner, at the roof</em>, <em>Busch's: a division</em>,
+				<em>Broadway &amp; 5th Avenue</em>). For a <strong>street photo</strong>, use building corners and the divisions between
+				storefronts (the blue uprights); for one <strong>from above</strong>, street crossings. One or two pairs turn the camera, three
+				move it, four or more set everything.
 			</p>
-			<div class="row">
+			<p class="hint">
+				Know where the photographer stood? <strong>Stand here</strong> and click that spot on the map first: then the pairs only aim the
+				camera, and two or three are enough.
+			</p>
+			<div class="row wrap">
 				{#if vitro.picking}
-					<span class="small pick-now">{vitro.picking === 'photo' ? 'Click the spot in the photo…' : '…now the same spot in the model'}</span>
+					<span class="small pick-now">
+						{vitro.picking === 'photo'
+							? 'Click the spot in the photo…'
+							: vitro.picking === 'map'
+								? '…now the same spot on the map'
+								: 'Click on the map where the photographer stood…'}
+					</span>
 					<button type="button" class="ghost small" onclick={() => vitro.cancelPick()}>Cancel</button>
 				{:else}
 					<button type="button" class="primary small" onclick={() => vitro.addPair()}>+ Pair</button>
+					<button type="button" class="ghost small" onclick={() => vitro.pickStand()}>Stand here…</button>
 				{/if}
 			</div>
 			{#if vitro.pairs.length}
 				<ol class="pairs">
 					{#each vitro.pairs as p, i (i)}
 						<li>
-							<span>{p.label ?? '(the spot in the model next)'}</span>
+							<span>{p.label ?? '(the same spot on the map next)'}</span>
+							{#if p.lon != null}
+								<label class="h" title="How high the spot is above the ground (m)">
+									<input type="number" step="0.5" min="0" value={Math.round((p.h ?? 0) * 10) / 10} onchange={(e) => vitro.setPairHeight(i, Math.max(0, Number(e.currentTarget.value) || 0))} aria-label="Height of spot {i + 1} (m)" /> m
+								</label>
+							{/if}
 							<button type="button" class="x" aria-label="Remove pair {i + 1}" onclick={() => vitro.removePair(i)}>×</button>
 						</li>
 					{/each}
@@ -122,6 +139,7 @@
 			{/if}
 			<div class="holds small">
 				Keep as they are:
+				<label class="check"><input type="checkbox" bind:checked={vitro.hold.position} /> where it stood</label>
 				<label class="check"><input type="checkbox" bind:checked={vitro.hold.height} /> height</label>
 				<label class="check"><input type="checkbox" bind:checked={vitro.hold.roll} /> level horizon</label>
 				<label class="check"><input type="checkbox" bind:checked={vitro.hold.fov} /> lens</label>
@@ -140,7 +158,7 @@
 				<label>Roll °<input type="number" step="0.5" bind:value={vitro.camera.roll} /></label>
 				<label>Lens (field of view) °<input type="number" step="0.5" bind:value={vitro.camera.fov} /></label>
 			</div>
-			<p class="hint">{num(vitro.camera.lat, 6)}, {num(vitro.camera.lon, 6)}. In the view: drag to look around, wheel for the lens, W A S D to move, R F up and down, Q E roll (Shift: faster).</p>
+			<p class="hint">{num(vitro.camera.lat, 6)}, {num(vitro.camera.lon, 6)}. In the view: drag to look around, wheel for the lens, W A S D to move, R F up and down, Q E roll (Shift: faster). Moves grow with the height.</p>
 			<button type="button" class="ghost small" onclick={() => vitro.startAt(center(), bearing())}>Start again from the map's middle</button>
 		</details>
 
@@ -207,8 +225,26 @@
 		display: grid;
 		gap: 2px;
 	}
+	.pairs li {
+		display: flex;
+		gap: 6px;
+		align-items: center;
+	}
 	.pairs li span {
+		flex: 1;
 		color: var(--ink-2);
+	}
+	.h {
+		display: inline-flex;
+		gap: 2px;
+		align-items: center;
+		font-size: 0.75rem;
+		color: var(--muted);
+	}
+	.h input {
+		width: 4.5em;
+		padding: 1px 4px;
+		font-size: 0.75rem;
 	}
 	.x {
 		background: none;

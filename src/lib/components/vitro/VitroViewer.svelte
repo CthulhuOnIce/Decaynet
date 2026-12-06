@@ -5,10 +5,10 @@
 	import { onMount, untrack } from 'svelte';
 	import { yearToDate } from '$lib/time';
 	import type { CameraFact, VitroCamera } from '$lib/vitro/camera';
-	import type { Hit } from '$lib/vitro/scene';
+	import type { Hit } from '$lib/vitro/snaps';
 	import { page } from '$app/state';
 	import { captionFor, pictureName } from '$lib/vitro/picture';
-	import VitroView, { type VitroFilter } from './VitroView.svelte';
+	import VitroMap, { type VitroFilter } from './VitroMap.svelte';
 	import VitroPicture from './VitroPicture.svelte';
 
 	let {
@@ -32,7 +32,7 @@
 	} = $props();
 
 	let media = $state<{ name: string; slug: string; year: number | null; src: string; credit: string | null; camera: CameraFact } | null>(null);
-	let view = $state<VitroView>();
+	let view = $state<VitroMap>();
 	let saving = $state(false);
 	let photo = $state<{ src: string; width: number; height: number } | null>(null);
 	let camera = $state<VitroCamera | null>(null);
@@ -76,19 +76,19 @@
 	const FILTERS = [
 		['fade', 'Fade'],
 		['swipe', 'Swipe'],
-		['outlines', 'Outlines'],
+		['overlay', 'Map over it'],
 		['difference', 'Difference']
 	] as const;
 </script>
 
 <div class="viewer" role="dialog" aria-label="Vitro: {media?.name ?? 'a photo'} in the model">
 	{#if camera}
-		<VitroView bind:this={view} {fc} bind:camera {origin} {photo} {storeyM} bind:filter bind:amount navigable {onopen} />
+		<VitroMap bind:this={view} {fc} settings={page.data.settings} bind:camera {origin} {photo} {storeyM} bind:filter bind:amount navigable {onopen} />
 	{/if}
 	<div class="bar">
 		<strong class="name">{media?.name ?? 'Opening…'}</strong>
 		{#if problem}<span class="problem">{problem}</span>{/if}
-		<div class="seg" role="radiogroup" aria-label="How the photo and the model mix">
+		<div class="seg" role="radiogroup" aria-label="How the photo and the map mix">
 			{#each FILTERS as [id, label] (id)}
 				<button type="button" role="radio" aria-checked={filter === id} class:on={filter === id} onclick={() => (filter = id)}>{label}</button>
 			{/each}
@@ -96,7 +96,7 @@
 		{#if filter === 'fade' || filter === 'swipe'}
 			<input type="range" min="0" max="1" step="0.02" bind:value={amount} aria-label={filter === 'fade' ? 'The photo' : 'Swipe'} />
 		{/if}
-		<span class="muted small">The model as of {year}{media?.year && media.year !== year ? ` (photo: ${media.year})` : ''}</span>
+		<span class="muted small">The map as of {year}{media?.year && media.year !== year ? ` (photo: ${media.year})` : ''}</span>
 		<button type="button" class="ghost small" onclick={reset} title="Back to the photo's own view">Reset view</button>
 		<button type="button" class="ghost small" disabled={!fc || !photo} onclick={() => (saving = true)} title="The view as a picture, with a key to the buildings in it">Save as image</button>
 		{#if media}<a class="small" href="/e/{media.slug}">The photo's page</a>{/if}

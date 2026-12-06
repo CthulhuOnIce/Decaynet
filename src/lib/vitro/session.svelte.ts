@@ -1,7 +1,7 @@
 // The workbench's Vitro editor: a photo, its camera, and the point pairs it's being placed by.
 // Nothing here is kept unless it's saved to a media page (as its Camera (Vitro) fact) or exported.
 import { EYE_HEIGHT, freeFor, localFrame, readCamera, solveCameraRobust, type CameraFact, type PointPair, type VitroCamera } from './camera';
-import type { DrawnPair, VitroFilter } from '$lib/components/vitro/VitroView.svelte';
+import type { DrawnPair, MapSpot, VitroFilter } from '$lib/components/vitro/VitroMap.svelte';
 
 export interface VitroPhoto {
 	src: string;
@@ -18,7 +18,7 @@ export interface VitroMedia {
 	year: number | null;
 	credit?: string | null;
 }
-type Pair = DrawnPair & { lon?: number; lat?: number; h?: number };
+type Pair = DrawnPair;
 
 const loadImage = (src: string) =>
 	new Promise<HTMLImageElement>((resolve, reject) => {
@@ -35,11 +35,12 @@ export class VitroSession {
 	camera = $state<VitroCamera>({ lon: 0, lat: 0, height: EYE_HEIGHT, heading: 0, pitch: 0, roll: 0, fov: 50 });
 	origin = $state<[number, number]>([0, 0]);
 	pairs = $state<Pair[]>([]);
-	picking = $state<'photo' | 'model' | null>(null);
-	filter = $state<VitroFilter>('outlines');
+	/** the next click: a spot in the photo, the same spot on the map, or where the photographer stood */
+	picking = $state<'photo' | 'map' | 'stand' | null>(null);
+	filter = $state<VitroFilter>('overlay');
 	amount = $state(0.6);
 	indoors = $state(false);
-	hold = $state({ height: false, roll: false, fov: false });
+	hold = $state({ height: false, roll: false, fov: false, position: false });
 	error = $state<number | null>(null);
 	message = $state<string | null>(null);
 	busy = $state(false);
@@ -48,7 +49,7 @@ export class VitroSession {
 		return this.photo ? this.photo.width / this.photo.height : 4 / 3;
 	}
 	get complete() {
-		return this.pairs.filter((p) => p.p).length;
+		return this.pairs.filter((p) => p.lon != null).length;
 	}
 
 	/** Where a new photo starts: the map's middle, at eye height, facing the map's way. */
@@ -98,39 +99,61 @@ export class VitroSession {
 		this.picking = null;
 		this.error = null;
 		this.indoors = false;
+		this.hold.position = false;
 	}
 
 	// ------------------------------------------------------------ point pairs
 	/** Start a pair: the next click is in the photo, then the same spot in the model. */
 	addPair() {
 		// an unfinished one is started again
-		this.pairs = this.pairs.filter((p) => p.p);
+		this.pairs = this.pairs.filter((p) => p.lon != null);
 		this.picking = 'photo';
 	}
 	photoClick(u: number, v: number) {
 		this.pairs = [...this.pairs, { u, v }];
-		this.picking = 'model';
+		this.picking = 'map';
 	}
-	modelClick(pt: { lon: number; lat: number; h: number; label: string; p: [number, number, number] }) {
+	/** the same spot on the map (or, when standing, where the photographer stood) */
+	mapClick(spot: MapSpot) {
+		if (this.picking === 'stand') return this.standAt(spot);
 		const last = this.pairs.at(-1);
-		if (!last || last.p) return;
-		this.pairs = [...this.pairs.slice(0, -1), { ...last, p: pt.p, label: pt.label, lon: pt.lon, lat: pt.lat, h: pt.h }];
+		if (!last || last.lon != null) return;
+		this.pairs = [...this.pairs.slice(0, -1), { ...last, lon: spot.lon, lat: spot.lat, h: spot.h, label: spot.label }];
 		this.picking = null;
 		this.solve();
 	}
+	/** Pick where the photographer stood: the next click on the map. */
+	pickStand() {
+		this.pairs = this.pairs.filter((p) => p.lon != null);
+		this.picking = 'stand';
+	}
+	/** Stand there (at eye height for a street photo, or as high as it already is from above), and keep it. */
+	standAt(spot: MapSpot) {
+		const height = this.camera.height > 15 ? this.camera.height : spot.h + EYE_HEIGHT;
+		this.camera = { ...this.camera, lon: spot.lon, lat: spot.lat, height };
+		this.hold.position = true;
+		this.picking = null;
+		this.message = `Standing at ${spot.label}. The pairs now only aim the camera (untick “where it stood” to let them move it).`;
+		if (this.complete) this.solve();
+	}
+	/** Change a pair's height on the map (the ground, the roof, a floor). */
+	setPairHeight(i: number, h: number) {
+		this.pairs = this.pairs.map((p, j) => (j === i ? { ...p, h } : p));
+		if (this.complete) this.solve();
+	}
 	removePair(i: number) {
 		this.pairs = this.pairs.filter((_, j) => j !== i);
-		if (this.picking && !this.pairs.at(-1)?.p) this.picking = null;
+		if (this.picking && this.pairs.at(-1)?.lon == null) this.picking = null;
 		if (this.complete) this.solve();
 	}
 	cancelPick() {
-		this.pairs = this.pairs.filter((p) => p.p);
+		this.pairs = this.pairs.filter((p) => p.lon != null);
 		this.picking = null;
 	}
 
 	/** The camera that fits the pairs best (what's held stays as it is). */
 	solve() {
-		const pairs = this.pairs.filter((p) => p.p).map((p) => ({ u: p.u, v: p.v, lon: p.lon!, lat: p.lat!, h: p.h! })) as PointPair[];
+		const pairs = this.pairs.filter((p) => p.lon != null).map((p) => ({ u: p.u, v: p.v, lon: p.lon!, lat: p.lat!, h: p.h ?? 0 })) as PointPair[];
 		if (!pairs.length) return;
 		const frame = localFrame(this.origin[0], this.origin[1]);
 		const free = freeFor(pairs.length, this.hold);
