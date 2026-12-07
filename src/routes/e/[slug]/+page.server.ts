@@ -43,7 +43,8 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 	for (const r of [snapshot, timeline, relations, geoms]) if (r.error) error(500, r.error.message);
 
 	const rels = (relations.data ?? []) as RelationRow[];
-	const spaces = spacesRes.data;
+	// once each (a space linked to the building twice mustn't show twice: the page keys them by id)
+	const spaces = spacesRes.data ? [...new Map((spacesRes.data as Space[]).map((x) => [x.id, x])).values()] : null;
 	const tl = (timeline.data ?? []) as TimelineRow[];
 	const body = article.data?.body ?? '';
 
