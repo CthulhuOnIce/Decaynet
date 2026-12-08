@@ -2,7 +2,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { GeoJSONSource, Map as MLMap, MapGeoJSONFeature, Popup } from 'maplibre-gl';
-	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, visibleFeatures, setThreeD, type ColorBy } from '$lib/map/style';
+	import { baseStyle, boundsOf, mapView, interactiveLayers, momentLayers, snapshotLayers, colorFeatures, visibleFeatures, setThreeD, spaceSlabs, type ColorBy } from '$lib/map/style';
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { yearToDate } from '$lib/time';
 	import type { Picked } from '$lib/types';
@@ -87,7 +87,12 @@
 	let fitNext = false;
 	let lastFc: GeoJSON.FeatureCollection | null = null;
 	/** what's loaded, as shown: without the district types switched off, coloured as chosen */
-	const shown = (fc: GeoJSON.FeatureCollection) => colorFeatures(visibleFeatures(fc, { districtTypes: hiddenDistrictTypes }), colorBy);
+	const storeyM = $derived((page.data.settings?.storey_height_ft ?? 12) * 0.3048);
+	const shown = (fc: GeoJSON.FeatureCollection) => {
+		const c = colorFeatures(visibleFeatures(fc, { districtTypes: hiddenDistrictTypes }), colorBy);
+		// and each space raised to its floor, for 3D
+		return { ...c, features: [...c.features, ...spaceSlabs(c.features, storeyM)] };
+	};
 	// switching the colouring or a district type re-draws what's loaded (no refetch)
 	$effect(() => {
 		void [colorBy, hiddenDistrictTypes.join(',')];

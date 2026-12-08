@@ -40,7 +40,7 @@
 		type XY
 	} from '$lib/map/georef';
 	import type { CrossingHit, CrossingLookup } from '$lib/map/crossings';
-	import { baseStyle, colorFeatures, mapView, setThreeD, snapshotLayers, visibleFeatures, type ColorBy } from '$lib/map/style';
+	import { baseStyle, colorFeatures, mapView, setThreeD, snapshotLayers, spaceSlabs, visibleFeatures, type ColorBy } from '$lib/map/style';
 	import { aerialForYear, aerialsFor, loadBase, saveBase, setAerial, type BaseChoice } from '$lib/map/baselayers';
 	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
 	import { can } from '$lib/perms';
@@ -152,6 +152,11 @@
 	let hiddenDistrictTypes = $state<string[]>([]);
 	/** the snapshot as shown: without what's switched off */
 	const shownSnap = () => visibleFeatures(lastSnap, { kinds: hiddenKinds, districtTypes: hiddenDistrictTypes });
+	/** what goes on the map: and each space raised to its floor, for 3D */
+	const withSlabs = (fc: GeoJSON.FeatureCollection): GeoJSON.FeatureCollection => ({
+		...fc,
+		features: [...fc.features, ...spaceSlabs(fc.features, (data.settings.storey_height_ft ?? 12) * 0.3048)]
+	});
 	// an aerial photo over the streets (kept in this browser)
 	const aerials = aerialsFor(untrack(() => data.settings));
 	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
@@ -1369,7 +1374,7 @@
 		void [hiddenKinds.join(','), hiddenDistrictTypes.join(',')];
 		untrack(() => {
 			if (map && ready && map.getSource('snapshot')) {
-				(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
+				(map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), colorBy)));
 				highlight(highlightIds);
 			}
 			const on = new Set(shownSnap().features.map((f) => String(f.properties?.id)));
@@ -1396,7 +1401,7 @@
 	$effect(() => {
 		const by = colorBy;
 		untrack(() => {
-			if (map && ready && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), by));
+			if (map && ready && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), by)));
 		});
 	});
 
@@ -1753,7 +1758,7 @@
 		if (!res.ok) return;
 		lastSnap = await res.json();
 		vitroFc = colorFeatures(shownSnap(), colorBy);
-		(map.getSource('snapshot') as GeoJSONSource).setData(colorFeatures(shownSnap(), colorBy));
+		(map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), colorBy)));
 		highlight(highlightIds);
 	}
 

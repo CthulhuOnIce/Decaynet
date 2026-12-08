@@ -94,7 +94,9 @@ const live: ExpressionSpecification = ['!=', ['get', 'ghost'], true];
 const ghost: ExpressionSpecification = ['==', ['get', 'ghost'], true];
 const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
 const notSpace: ExpressionSpecification = ['!=', ['get', 'kind'], 'space'];
-const isSpace: ExpressionSpecification = ['==', ['get', 'kind'], 'space'];
+const isSpace: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'space'], ['!=', ['get', 'slab'], true]];
+/** a space's copy raised to its floor, for the 3D model (see spaceSlabs) */
+const isSlab: ExpressionSpecification = ['==', ['get', 'slab'], true];
 const isNature: ExpressionSpecification = ['in', ['get', 'kind'], ['literal', ['water', 'landform']]];
 const isDistrict: ExpressionSpecification = ['==', ['get', 'kind'], 'district'];
 /** a district's outline style (by its type); no type draws dashed, as before types */
@@ -353,6 +355,21 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				'fill-extrusion-base': 0,
 				'fill-extrusion-opacity': 0.88
 			}
+		},
+		// 3D: spaces raised to their floor (a band on their building's walls); shown with setThreeD
+		{
+			id: `${source}-slab`,
+			type: 'fill-extrusion',
+			source,
+			minzoom: 15,
+			layout: { visibility: 'none' },
+			filter: ['all', isPoly, isSlab],
+			paint: {
+				'fill-extrusion-color': ['case', selected, HILITE, ['get', 'vacant_space'], '#5a4a3c', '#d9a46b'],
+				'fill-extrusion-height': ['get', 'top_m'],
+				'fill-extrusion-base': ['get', 'base_m'],
+				'fill-extrusion-opacity': 0.95
+			}
 		}
 	];
 }
@@ -393,6 +410,7 @@ export const interactiveLayers = (source: string) =>
 		'district-fill',
 		'space-fill',
 		'extrude',
+		'slab',
 		'area-fill',
 		'ghost-fill',
 		'ghost-area',
@@ -512,6 +530,7 @@ export function setThreeD(map: import('maplibre-gl').Map, source: string, on: bo
 	const id = `${source}-extrude`;
 	if (!map.getLayer(id)) return;
 	map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+	if (map.getLayer(`${source}-slab`)) map.setLayoutProperty(`${source}-slab`, 'visibility', on ? 'visible' : 'none');
 	if (on) {
 		map.setMaxPitch(80);
 		// tilt it, so the heights show (not when it was left flat on purpose: `tilt` false)
@@ -519,4 +538,80 @@ export function setThreeD(map: import('maplibre-gl').Map, source: string, on: bo
 	} else {
 		if (map.getPitch() > 0) map.easeTo({ pitch: 0, bearing: map.getBearing(), duration: 400 });
 	}
+}
+
+/**
+ * A space's floor as a number: 1 is the ground floor. Takes `2`, "2", "2nd", "ground", "G";
+ * a basement ("B", -1) is below ground: null, as is anything unreadable (it's left on the ground).
+ */
+export function floorNumber(v: unknown): number | null {
+	if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+	const t = String(v ?? '').trim().toLowerCase();
+	if (!t) return null;
+	if (/^(g|gf|ground|ground floor|street|street level)$/.test(t)) return 1;
+	if (/^(b|lg|basement|cellar|lower ground)/.test(t)) return -1;
+	const m = t.match(/-?\d+(\.\d+)?/);
+	return m ? Number(m[0]) : null;
+}
+
+/** Move each corner of a ring `d` metres outward (away from the shape's inside). */
+function outsetRing(ring: number[][], d: number, hole: boolean): number[][] {
+	const open = ring.length > 1 && ring[0][0] === ring.at(-1)![0] && ring[0][1] === ring.at(-1)![1] ? ring.slice(0, -1) : ring;
+	const n = open.length;
+	if (n < 3) return ring;
+	const lat0 = (open.reduce((a, c) => a + c[1], 0) / n) * (Math.PI / 180);
+	const kx = 111320 * Math.cos(lat0), ky = 110540;
+	const pts = open.map(([x, y]) => [x * kx, y * ky]);
+	let area = 0;
+	for (let i = 0; i < n; i++) {
+		const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n];
+		area += x1 * y2 - x2 * y1;
+	}
+	// the right-hand normal points out of a counter-clockwise outer ring (and out of the shape
+	// through a clockwise hole); flip it for rings wound the other way
+	const s = (area > 0) !== hole ? 1 : -1;
+	const normal = (a: number[], b: number[]) => {
+		const ex = b[0] - a[0], ey = b[1] - a[1];
+		const l = Math.hypot(ex, ey) || 1;
+		return [(s * ey) / l, (-s * ex) / l];
+	};
+	const out = pts.map((p, i) => {
+		const n1 = normal(pts[(i - 1 + n) % n], p), n2 = normal(p, pts[(i + 1) % n]);
+		let mx = n1[0] + n2[0], my = n1[1] + n2[1];
+		const ml = Math.hypot(mx, my);
+		if (ml < 1e-9) [mx, my] = n1;
+		else [mx, my] = [mx / ml, my / ml];
+		// keep the walls `d` out at a corner (a miter), but not a spike at a sharp one
+		const k = Math.min(3, 1 / Math.max(1e-3, mx * n1[0] + my * n1[1]));
+		return [(p[0] + mx * d * k) / kx, (p[1] + my * d * k) / ky];
+	});
+	return [...out, out[0]];
+}
+
+/**
+ * Each standing space as a slab on its floor, for the 3D model (layer `-slab`): from
+ * (floor − 1) × the storey height up one storey (or its own Height / Floors), drawn a hand's width
+ * outside its outline so it shows as a band on its building's wall rather than flickering in it.
+ * Spaces with no floor stand on the ground; basements aren't drawn.
+ */
+export function spaceSlabs(features: GeoJSON.Feature[], storeyM: number): GeoJSON.Feature[] {
+	const out: GeoJSON.Feature[] = [];
+	for (const f of features) {
+		const p = f.properties;
+		if (!p || p.kind !== 'space' || p.ghost || p.slab || !f.geometry) continue;
+		const g = f.geometry;
+		if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') continue;
+		const fl = p.floor == null ? 1 : floorNumber(p.floor);
+		if (fl === null || fl < 0) continue;
+		const base = Math.max(0, fl - 1) * storeyM;
+		const h = Number(p.height_m) > 0 ? Number(p.height_m) : storeyM;
+		const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+		const outset = polys.map((rings) => rings.map((r, i) => outsetRing(r, 0.25, i > 0)));
+		out.push({
+			type: 'Feature',
+			geometry: g.type === 'Polygon' ? { type: 'Polygon', coordinates: outset[0] } : { type: 'MultiPolygon', coordinates: outset },
+			properties: { ...p, slab: true, base_m: base + (base > 0 ? 0.05 : 0), top_m: base + Math.max(0.5, h - 0.1) }
+		});
+	}
+	return out;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fitCamera, freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
 import { caster } from '../src/lib/vitro/snaps.ts';
 import { shotFaces } from '../src/lib/vitro/picture.ts';
+import { floorNumber, spaceSlabs } from '../src/lib/map/style.ts';
 
 let n = 0;
 const t = (name: string, fn: () => void) => {
@@ -144,4 +145,33 @@ t('a building seen from the street shows the walls facing the camera, nearest dr
 	const above = shotFaces(fc, { ...eye, height: 200, pitch: -45 }, frame, aspect, 3.66);
 	assert.ok(above.some((f) => f.light === 1));
 });
+t('floors read from what people write', () => {
+	assert.equal(floorNumber(2), 2);
+	assert.equal(floorNumber('3'), 3);
+	assert.equal(floorNumber('2nd'), 2);
+	assert.equal(floorNumber('Ground'), 1);
+	assert.equal(floorNumber('B'), -1);
+	assert.equal(floorNumber('rooms'), null);
+});
+
+t('spaces stand on their floor, just outside their outline', () => {
+	// a 10 m square, wound clockwise (the slab must still grow outward)
+	const dx = 10 / (111320 * Math.cos((41.6 * Math.PI) / 180)), dy = 10 / 110540;
+	const sq = [[-87.3, 41.6], [-87.3, 41.6 + dy], [-87.3 + dx, 41.6 + dy], [-87.3 + dx, 41.6], [-87.3, 41.6]];
+	const f = (props: Record<string, unknown>): GeoJSON.Feature => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [sq] }, properties: { kind: 'space', id: 'a', ...props } });
+	const [up, ground, own] = spaceSlabs([f({ floor: 3 }), f({}), f({ floor: '2', height_m: 7 }), f({ floor: 'B' }), f({ floor: 2, ghost: true }), { ...f({}), properties: { kind: 'building' } }], 4);
+	assert.equal(spaceSlabs([f({ floor: 'B' })], 4).length, 0);
+	assert.ok(Math.abs((up.properties!.base_m as number) - 8.05) < 1e-9);
+	assert.ok(Math.abs((up.properties!.top_m as number) - 11.9) < 1e-9);
+	assert.equal(ground.properties!.base_m, 0);
+	assert.ok(Math.abs((own.properties!.top_m as number) - (4 + 6.9)) < 1e-9);
+	assert.equal(up.properties!.slab, true);
+	const ring = (up.geometry as GeoJSON.Polygon).coordinates[0];
+	const xs = ring.map((c) => c[0]), ys = ring.map((c) => c[1]);
+	const grew = (Math.max(...xs) - Math.min(...xs)) / dx;
+	assert.ok(grew > 1.04 && grew < 1.06, `grew ${grew}`);
+	assert.ok((Math.max(...ys) - Math.min(...ys)) / dy > 1.04);
+	assert.equal(spaceSlabs([up], 4).length, 0); // a slab isn't raised again
+});
+
 console.log(`${n} vitro tests passed${process.exitCode ? ', some failed' : ''}`);
