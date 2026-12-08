@@ -77,6 +77,37 @@ const check = (res: { error: { message: string; code?: string } | null }) => {
 	if (res.error) throw new FormError(dbMessage(res.error));
 };
 
+type Sb = App.Locals['supabase'];
+
+/** A space drawn as a new page goes in a building: the one picked in the form, or else the
+ *  building (or site) whose footprint holds it in the year it was seen — the smallest, where
+ *  footprints overlap; the same lookup the spreadsheet import uses. "None" leaves it loose. Its
+ *  floor, if one was typed, is kept too. Returns the building, for the message. */
+async function spaceHome(sb: Sb, fd: FormData, spaceId: string, geom: unknown, life: ReturnType<typeof fuzzyPair>) {
+	const floor = str(fd, 'floor')?.trim();
+	if (floor) check(await sb.from('entity_attributes').insert({ entity_id: spaceId, key: 'floor', value: Number.isFinite(Number(floor)) ? Number(floor) : floor }));
+	if (str(fd, 'part_of_none')) return null;
+	let building = str(fd, 'part_of');
+	if (!building) {
+		const res = await sb.rpc('sheet_space_places', { p_rows: [{ i: 0, shape: geom, at: life.from }] });
+		// a shape the lookup can't place (a line, a point) simply goes in no building
+		building = (res.data as { place?: { id: string } }[] | null)?.[0]?.place?.id ?? null;
+	}
+	if (!building || building === spaceId) return null;
+	check(
+		await sb.from('relations').insert({
+			subject_id: spaceId,
+			predicate: 'part_of',
+			object_id: building,
+			valid_from: life.from,
+			valid_from_precision: life.fromPrecision,
+			valid_to: life.to,
+			valid_to_precision: life.toPrecision
+		})
+	);
+	return (await sb.from('entities').select('name, slug').eq('id', building).single()).data ?? null;
+}
+
 export const actions: Actions = {
 	/** Save a traced shape as a new page, or as a dated shape on an existing page. */
 	trace: wrap(async (fd, locals) => {
@@ -87,6 +118,7 @@ export const actions: Actions = {
 		let entityId = str(fd, 'entity_id');
 		let slug: string | null = null;
 		let made: MadeSource | null = null;
+		let home: { name: string; slug: string } | null = null;
 		// "New source…" belongs to the page the shape goes on
 		if (entityId) made = await resolveInlineSource(locals.supabase, fd, entityId);
 		else {
@@ -123,6 +155,7 @@ export const actions: Actions = {
 						confidence
 					})
 				);
+			if (kind === 'space') home = await spaceHome(locals.supabase, fd, entityId!, geom, life);
 		}
 		check(
 			await locals.supabase.rpc('add_geometry', {
@@ -141,7 +174,7 @@ export const actions: Actions = {
 		);
 		if (!slug) slug = (await locals.supabase.from('entities').select('slug').eq('id', entityId).single()).data?.slug ?? null;
 		// the form keeps its fields for the next shape: it switches to this source instead of making another
-		return { ok: 'Shape saved.', slug, newSource: madeSource(made) };
+		return { ok: home ? `Space saved in ${home.name}.` : 'Shape saved.', slug, home, newSource: madeSource(made) };
 	}),
 
 	/** Selected pages: gone by a year (e.g. missing from that year's aerial). */

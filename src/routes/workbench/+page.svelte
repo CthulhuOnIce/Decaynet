@@ -70,7 +70,7 @@
 	import { packBook } from '$lib/workbench/bookExport';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
 	import { addToolLayers, hitAt, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
-	import { avg, featureVertices, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
+	import { avg, featureVertices, holder, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
 	import AlignBar from './AlignBar.svelte';
 	import BookPanel from './BookPanel.svelte';
 	import CrossingForm from './CrossingForm.svelte';
@@ -2306,6 +2306,7 @@
 				{redrawBusy}
 				{pickedCorner}
 				afterSave={() => after()}
+				findHome={(g) => holder(g, lastSnap.features)}
 				{afterRedraw}
 				oncancelredraw={cancelRedraw}
 				onremovecorner={removeCorner}

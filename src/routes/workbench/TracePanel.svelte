@@ -23,6 +23,7 @@
 		redrawBusy,
 		pickedCorner,
 		afterSave,
+		findHome,
 		afterRedraw,
 		oncancelredraw,
 		onremovecorner,
@@ -49,6 +50,8 @@
 		redrawBusy: boolean;
 		pickedCorner: number | null;
 		afterSave: SubmitFunction;
+		/** the building on the map whose shape holds a drawn area (where a new space goes) */
+		findHome: (g: GeoJSON.Geometry | null) => { id: string; name: string; slug?: string } | null;
 		afterRedraw: SubmitFunction;
 		oncancelredraw: () => void;
 		onremovecorner: () => void;
@@ -63,6 +66,24 @@
 		showShapes: boolean;
 		redrawAt: string;
 	} = $props();
+
+	// ---------------------------------------------------------------- a new space's building
+	// Drawn inside a building, a new space goes in it (part of) without a trip to its facts page.
+	// It follows the shape as it's drawn until another building, or none, is picked.
+	type Home = { id: string; name: string; slug?: string };
+	let existing = $state(false); // "Add to existing page…" picked: nothing is created
+	let homeMode = $state<'auto' | 'picked' | 'none'>('auto');
+	let homePicked = $state<Home | null>(null);
+	let pickingHome = $state(false);
+	const autoHome = $derived(traceKind === 'space' && geometry ? findHome(geometry) : null);
+	const home = $derived(homeMode === 'auto' ? autoHome : homeMode === 'picked' ? homePicked : null);
+	// a fresh shape (after a save, or Clear) starts on its own again
+	$effect(() => {
+		if (!geometry) {
+			homeMode = 'auto';
+			pickingHome = false;
+		}
+	});
 
 	const geojsonText = $derived(geometry ? JSON.stringify(geometry) : '');
 	const scanYear = $derived(/^\d{4}$/.test(depictsYear) ? depictsYear : String(year));
@@ -178,7 +199,7 @@
 		<input type="hidden" name="geojson" value={geojsonText} />
 		<div>
 			<label for="te">Add to existing page…</label>
-			<EntityPicker id="te" name="entity_id" />
+			<EntityPicker id="te" name="entity_id" onpick={(p) => (existing = !!p)} />
 		</div>
 		<p class="muted small">…or create a new one:</p>
 		<div class="fields">
@@ -196,6 +217,48 @@
 				<select id="tr" name="role" bind:value={traceRole}>{#each ['footprint', 'shape', 'centerline', 'boundary', 'point'] as r (r)}<option>{r}</option>{/each}</select>
 			</div>
 		</div>
+		{#if traceKind === 'space' && !existing}
+			<div class="home card" aria-live="polite">
+				{#if homeMode === 'none'}
+					<input type="hidden" name="part_of_none" value="1" />
+					<span>In no building.</span>
+					<button type="button" class="link" onclick={() => (homeMode = 'auto')}>Use the one it's drawn in</button>
+				{:else if pickingHome}
+					<label for="th">In building</label>
+					<EntityPicker
+						id="th"
+						name="part_of"
+						kinds={['building', 'site']}
+						value={home}
+						onpick={(p) => {
+							if (p) ((homePicked = p), (homeMode = 'picked'), (pickingHome = false));
+						}}
+					/>
+					<button type="button" class="link" onclick={() => (pickingHome = false)}>Cancel</button>
+				{:else}
+					<input type="hidden" name="part_of" value={home?.id ?? ''} />
+					{#if home}
+						<span>
+							In {#if home.slug}<a href="/e/{home.slug}" target="_blank" rel="noopener">{home.name}</a>{:else}<strong>{home.name}</strong>{/if}
+							<span class="muted small">{homeMode === 'auto' ? '(drawn inside it)' : '(picked)'}</span>
+						</span>
+					{:else if geometry}
+						<span class="muted">Not inside a building on the map; it'll go in the one whose footprint holds it, if any.</span>
+					{:else}
+						<span class="muted">Draw it inside a building and it goes in that building.</span>
+					{/if}
+					<span class="row">
+						<button type="button" class="link" onclick={() => (pickingHome = true)}>Pick another</button>
+						{#if home}<button type="button" class="link" onclick={() => (homeMode = 'none')}>None</button>{/if}
+						{#if homeMode === 'picked'}<button type="button" class="link" onclick={() => (homeMode = 'auto')}>Use the one it's drawn in</button>{/if}
+					</span>
+				{/if}
+				<div class="floor">
+					<label for="tfl">Floor</label>
+					<input id="tfl" name="floor" placeholder={(data.settings.ground_floor ?? 1) === 1 ? "1 = ground · 0 = basement" : "0 = ground · -1 = basement"} inputmode="numeric" />
+				</div>
+			</div>
+		{/if}
 		<TemporalFields
 			sources={data.sources}
 			idPrefix="tr"
@@ -259,6 +322,29 @@
 </details>
 
 <style>
+	.home {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 10px;
+		padding: 8px 10px;
+		font-size: 0.9rem;
+	}
+	.home > label {
+		width: 100%;
+	}
+	.home .row {
+		gap: 10px;
+	}
+	.home .floor {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+	}
+	.home .floor input {
+		max-width: 12em;
+	}
 	.draw-status {
 		align-items: center;
 		gap: 6px;

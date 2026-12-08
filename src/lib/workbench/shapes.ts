@@ -71,3 +71,42 @@ export function nudged(m: Move, east: number, north: number): LL {
 	const lat = m.to[1];
 	return [m.to[0] + east / (METRES_PER_DEG * Math.cos((lat * Math.PI) / 180)), lat + north / METRES_PER_DEG];
 }
+
+/** shoelace area (planar, in the coordinates' units; only for comparing sizes) */
+export function ringArea(ring: LL[]) {
+	let a = 0;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
+	return Math.abs(a / 2);
+}
+
+/** a point inside a ring: its centre if that's inside (most rooms), else the centre of the
+ *  first fan triangle that is (an L- or U-shaped one) */
+export function pointIn(ring: LL[]): LL | null {
+	const v = ring.length > 1 && ring[0][0] === ring.at(-1)![0] && ring[0][1] === ring.at(-1)![1] ? ring.slice(0, -1) : ring;
+	if (v.length < 3) return null;
+	const c = avg(v);
+	if (inRing(c, v)) return c;
+	for (let i = 1; i < v.length - 1; i++) {
+		const t = avg([v[0], v[i], v[i + 1]]);
+		if (inRing(t, v)) return t;
+	}
+	return null;
+}
+
+/** The building (or site) whose shape holds a drawn area, the smallest where shapes overlap:
+ *  where a new space goes. Checks the shapes on the map, like the server does with every footprint. */
+export function holder(g: GeoJSON.Geometry | null, features: GeoJSON.Feature[], kinds = ['building', 'site']) {
+	const ring = g ? outerRings(g)[0] : null;
+	const p = ring && pointIn(ring);
+	if (!p) return null;
+	let best: { id: string; name: string; slug?: string; area: number } | null = null;
+	for (const f of features) {
+		if (!f.geometry || f.properties?.ghost || !kinds.includes(String(f.properties?.kind))) continue;
+		for (const r of outerRings(f.geometry)) {
+			if (!inRing(p, r)) continue;
+			const area = ringArea(r);
+			if (!best || area < best.area) best = { id: String(f.properties?.id), name: String(f.properties?.name ?? 'Unnamed'), slug: f.properties?.slug, area };
+		}
+	}
+	return best && { id: best.id, name: best.name, slug: best.slug };
+}

@@ -367,7 +367,7 @@ Responses that can include private pages are sent with `Cache-Control: private, 
 Buildings are polygons, not dots. To record who occupied which part:
 
 1. Give the building a **footprint**: trace it in the workbench, or draw it under **Edit facts → Location & shape**.
-2. Under **Edit facts → Spaces**, draw each storefront, suite or hall *inside* the footprint. Corners snap to the footprint, and a space that pokes out of every footprint the building has had by more than 2 m is rejected.
+2. Under **Edit facts → Spaces**, or on the workbench (Trace a new *Space* inside the building: it's added to the building it's drawn in), draw each storefront, suite or hall *inside* the footprint. Corners snap to the footprint, and a space that pokes out of every footprint the building has had by more than 2 m is rejected.
    - **Without dates**, a space takes them from the first footprint (in time) that holds it. A storefront in a wing added in 1955 starts in 1955; one in the original block starts with the building. If a later footprint leaves it out (the wing was torn down), the space ends with the last one that held it.
    - **With a From date**, the space has to fit the footprint standing then. If it only fits another one, the message says which.
    Or paste GeoJSON or KML: with several polygons (a FeatureCollection of storefronts traced in the workbench, or a MultiPolygon) **each polygon becomes its own space**. The areas are numbered on the map, with a row each to fill in:
@@ -415,6 +415,7 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
 5. Switch to **Trace**:
    - Click to place vertices; they snap to existing corners. <kbd>Backspace</kbd> undoes and <kbd>Esc</kbd> clears.
    - Then either attach the shape to an existing page or create a new page (building, street, parcel…).
+   - A new **space** drawn inside a building goes in that building: the form shows *In Gordon's Annex (drawn inside it)* as you draw, and saving makes the space part of it, from the same date, with the **Floor** you type. **Pick another** puts it in a different building or site, and **None** leaves it on its own. If the building isn't on the map, the building or site whose footprint holds it that year is used (the smallest, where footprints overlap).
    - Pick a condition, a role (*footprint*, *centerline*…), dates and a citation.
    - Or skip the page entirely: under **Export** (at the top of the Trace tool), **Download** saves the shape as a `.geojson` file and **Copy** puts it on the clipboard (lon/lat, with the name, kind, role and year as properties). **Keep & draw another** sets shapes aside so you can export several at once with **Download all** / **Copy all**. Kept shapes live only in that browser tab.
 6. **Save alignment file** downloads the corner positions (and the pins, scale bar and north arrow) as a small JSON file. Next time, open the same scan and choose **Load alignment** to pick up where you left off. The scan itself never leaves your computer.
