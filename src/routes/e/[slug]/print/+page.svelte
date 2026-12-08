@@ -3,7 +3,7 @@
 	import Badge from '$lib/components/Badge.svelte';
 	import ShapeSketch from '$lib/components/ShapeSketch.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
-	import { isImage, mediaSrc } from '$lib/media';
+	import { isImage, mediaSrc, orArchived } from '$lib/media';
 	import { formatFuzzy, formatRange } from '$lib/time';
 	import type { RelationRow } from '$lib/types';
 
@@ -132,7 +132,7 @@
 		{/if}
 
 		{#if on('pictures') && mainImage}
-			<figure class="main-image"><img src={mainImage} alt={e.name} /></figure>
+			<figure class="main-image"><img src={mainImage} alt={e.name} use:orArchived /></figure>
 		{/if}
 
 		{#if on('article')}
@@ -175,7 +175,7 @@
 				<h2>Pictures</h2>
 				<div class="pictures">
 					{#each images as im (im.id)}
-						<figure class="avoid-break"><img src={im.src} alt={im.caption} /><figcaption>{im.caption}</figcaption></figure>
+						<figure class="avoid-break"><img src={im.src} alt={im.caption} use:orArchived /><figcaption>{im.caption}</figcaption></figure>
 					{/each}
 				</div>
 			</section>

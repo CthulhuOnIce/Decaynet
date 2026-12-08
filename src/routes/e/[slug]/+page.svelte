@@ -15,7 +15,7 @@
 	import TableOfContents from '$lib/components/TableOfContents.svelte';
 	import Banner from '$lib/components/Banner.svelte';
 	import { formatFuzzy, formatRange } from '$lib/time';
-	import { isAudio, isImage, isVideo, mediaSrc } from '$lib/media';
+	import { isAudio, isImage, isVideo, mediaSrc, orArchived } from '$lib/media';
 	import MediaThumb from '$lib/components/MediaThumb.svelte';
 	import { exportsFor } from '$lib/exports';
 	import type { RelationRow } from '$lib/types';
@@ -105,6 +105,13 @@
 	/** the pages a media item depicts */
 	const shows = $derived(data.relations.filter((r) => r.predicate === 'depicts' && r.direction === 'out'));
 	const mainMedia = $derived(data.media ? mediaSrc(data.media.storage_path, data.media.external_url) : null);
+	/** the link has died and the archived copy is showing */
+	let showingArchived = $state(false);
+	/** "3 Nov 2026" from a web.archive.org/web/20261103…/ link */
+	const archivedOn = (u: string) => {
+		const t = u.match(/\/web\/(\d{8})/)?.[1];
+		return t ? new Date(Date.UTC(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8))).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null;
+	};
 	// Carry the current position so "View on map" lands on it without waiting for a lookup
 	const mapHref = $derived.by(() => {
 		const u = new URLSearchParams({ y: String(data.year), sel: e.id });
@@ -315,11 +322,11 @@
 				<figure class="hero">
 					{#if data.media && isVideo(data.media.media_type, data.media.mime_type)}
 						<!-- svelte-ignore a11y_media_has_caption -->
-						<video src={mainMedia} controls preload="metadata" playsinline></video>
+						<video src={mainMedia} controls preload="metadata" playsinline use:orArchived={() => (showingArchived = true)}></video>
 					{:else if data.media && isAudio(data.media.media_type, data.media.mime_type)}
 						<audio src={mainMedia} controls preload="metadata"></audio>
 					{:else if data.media && isImage(data.media.media_type) && !(data.media.mime_type ?? '').includes('pdf')}
-						<img src={mainMedia} alt={e.name} />
+						<img src={mainMedia} alt={e.name} use:orArchived={() => (showingArchived = true)} />
 					{:else}
 						<a class="btn" href={mainMedia} target="_blank" rel="noopener">Open file</a>
 					{/if}
@@ -328,6 +335,9 @@
 						{#if e.exists_from}· captured {formatFuzzy(e.exists_from, e.exists_from_precision)}{/if}
 						{#if data.media?.creator}· {data.media.creator}{/if}
 						{#if data.media?.rights}· {data.media.rights}{/if}
+						{#if showingArchived}
+							<br /><span class="archived-note">The original link no longer works: this is the Internet Archive's copy{data.mediaArchive?.archive_url && archivedOn(data.mediaArchive.archive_url) ? `, saved ${archivedOn(data.mediaArchive.archive_url)}` : ''}.</span>
+						{/if}
 					</figcaption>
 				</figure>
 				{#if data.media && isImage(data.media.media_type)}
@@ -458,7 +468,12 @@
 						</tbody>
 					</table>
 					<div class="row media-actions">
-						{#if mainMedia}<a class="btn ghost" href={mainMedia} target="_blank" rel="noopener">Full size ↗</a>{/if}
+						{#if mainMedia}<a class="btn ghost" href={mainMedia} target="_blank" rel="noopener">{data.media?.external_url ? 'Original link ↗' : 'Full size ↗'}</a>{/if}
+						{#if data.mediaArchive?.archive_url}
+							<a class="btn ghost" href={data.mediaArchive.archive_url} target="_blank" rel="noopener" title="Saved to the Internet Archive, in case the link stops working">Archived copy{archivedOn(data.mediaArchive.archive_url) ? `, ${archivedOn(data.mediaArchive.archive_url)}` : ''} ↗</a>
+						{:else if data.media?.external_url && canEdit && data.mediaArchive?.error}
+							<span class="muted small" title={data.mediaArchive.error}>Not archived yet</span>
+						{/if}
 						{#if canEdit}<a class="btn ghost" href="/e/{e.slug}/facts#media">Edit details</a>{/if}
 					</div>
 					{#if !shows.length && canEdit}<p class="hint">What does it show? <a href="/e/{e.slug}/facts#relations">Link the pages it depicts →</a></p>{/if}
@@ -799,5 +814,8 @@
 		gap: 6px;
 		margin-top: 8px;
 		flex-wrap: wrap;
+	}
+	.archived-note {
+		color: var(--warn, #e0a84f);
 	}
 </style>

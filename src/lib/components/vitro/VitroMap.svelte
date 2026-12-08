@@ -37,6 +37,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
 	import { baseStyle, snapshotLayers } from '$lib/map/style';
+	import { loadImageOrArchived } from '$lib/media';
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { cameraAxes, localFrame, project, rayThrough, type Frame, type V3, type VitroCamera } from '$lib/vitro/camera';
 	import { applyCamera, freeTheCamera } from '$lib/vitro/mapCamera';
@@ -368,14 +369,7 @@
 	}
 
 	// ------------------------------------------------------------ as a picture
-	const loadPhoto = (src: string) =>
-		new Promise<HTMLImageElement>((resolve, reject) => {
-			const img = new Image();
-			img.crossOrigin = 'anonymous';
-			img.onload = () => resolve(img);
-			img.onerror = () => reject(new Error('The photo could not be read for the picture.'));
-			img.src = src;
-		});
+	const loadPhoto = (src: string) => loadImageOrArchived(src, true).catch(() => Promise.reject(new Error('The photo could not be read for the picture.')));
 	/** the map as it's drawn now, at `w` × `h` */
 	function capture(w: number, h: number) {
 		return new Promise<HTMLCanvasElement>((resolve) => {

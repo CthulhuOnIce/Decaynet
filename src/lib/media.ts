@@ -33,3 +33,59 @@ export function typeForFile(mime: string | null | undefined, chosen: string): st
 	if (m.startsWith('image/') && (chosen === 'video' || chosen === 'audio')) return 'photo';
 	return chosen;
 }
+
+/**
+ * Where to find a linked file once its link has died: the Internet Archive's copy, through
+ * /media/archived (migration 0083). Null for the site's own uploads (and anything not a web link).
+ */
+export function archivedSrc(src: string | null | undefined): string | null {
+	if (!src || !/^https?:\/\//i.test(src)) return null;
+	const own = (env.PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '');
+	if (own && src.startsWith(`${own}/storage/`)) return null;
+	if (/^https?:\/\/web\.archive\.org\//i.test(src)) return null; // already the archive's
+	return `/media/archived?url=${encodeURIComponent(src)}`;
+}
+
+/**
+ * An `<img>` or `<video>` that shows the archived copy if its link has died: `use:orArchived`.
+ * `onarchived` is told when it switched (to say so beside it).
+ */
+export function orArchived(node: HTMLImageElement | HTMLVideoElement, onarchived?: () => void) {
+	let tried = false;
+	const fail = () => {
+		const src = node.getAttribute('src');
+		const alt = archivedSrc(src?.replace(/#.*$/, ''));
+		if (tried || !alt) return;
+		tried = true;
+		node.setAttribute('src', alt + (src?.includes('#') ? src.slice(src.indexOf('#')) : ''));
+		onarchived?.();
+	};
+	node.addEventListener('error', fail);
+	// it may already have failed before this ran (an image that errored during hydration)
+	if (node instanceof HTMLImageElement && node.complete && node.naturalWidth === 0 && node.getAttribute('src')) fail();
+	return {
+		update(next?: () => void) {
+			onarchived = next;
+		},
+		destroy() {
+			node.removeEventListener('error', fail);
+		}
+	};
+}
+
+/** Load an image, or its archived copy if its link has died (see archivedSrc). */
+export function loadImageOrArchived(src: string, crossOrigin = false): Promise<HTMLImageElement> {
+	const once = (u: string) =>
+		new Promise<HTMLImageElement>((resolve, reject) => {
+			const img = new Image();
+			if (crossOrigin) img.crossOrigin = 'anonymous';
+			img.onload = () => resolve(img);
+			img.onerror = () => reject(new Error('The picture could not be opened.'));
+			img.src = u;
+		});
+	return once(src).catch((e) => {
+		const alt = archivedSrc(src);
+		if (!alt) throw e;
+		return once(alt);
+	});
+}

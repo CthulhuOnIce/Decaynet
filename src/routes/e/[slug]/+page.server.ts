@@ -24,13 +24,17 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 	const canClean = (perms ?? []).includes('clean_timelines');
 
 	// Everything that only needs the page, in one round
-	const [article, snapshot, timeline, relations, geoms, mediaItem, eventDetail, statusEvents, tags, spacesRes, timelineFixes] = await Promise.all([
+	const [article, snapshot, timeline, relations, geoms, mediaItem, mediaArchive, eventDetail, statusEvents, tags, spacesRes, timelineFixes] = await Promise.all([
 		sb.from('articles').select('*, article_statuses(label, color, description)').eq('entity_id', entity.id).maybeSingle(),
 		sb.rpc('entity_snapshot', { p_entity: entity.id, p_at: yearToDate(year) }),
 		sb.rpc('entity_timeline', { p_entity: entity.id }),
 		sb.rpc('entity_relations', { p_entity: entity.id }),
 		sb.from('entity_geometries_geojson').select('*').eq('entity_id', entity.id).order('valid_from', { nullsFirst: true }),
 		sb.from('media_items').select('*').eq('entity_id', entity.id).maybeSingle(),
+		// a linked file's archived copy (migration 0083; none on an older database)
+		entity.kind === 'media'
+			? sb.from('media_archives').select('link, archive_url, checked_at, error').eq('entity_id', entity.id).maybeSingle()
+			: Promise.resolve({ data: null }),
 		sb.from('event_details').select('*, event_types(label, color)').eq('entity_id', entity.id).maybeSingle(),
 		sb.from('article_status_events').select('*').eq('entity_id', entity.id).order('created_at', { ascending: false }).limit(10),
 		sb.rpc('tags_at', { p_entity: entity.id, p_at: null }),
@@ -93,6 +97,13 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		relations: rels,
 		geomFeatures,
 		media: mediaItem.data,
+		/** the Internet Archive's copy of a file added as a link, if it's been saved (and is still its link) */
+		mediaArchive: (mediaArchive.data && mediaArchive.data.link === mediaItem.data?.external_url ? mediaArchive.data : null) as {
+			link: string;
+			archive_url: string | null;
+			checked_at: string;
+			error: string | null;
+		} | null,
 		/** placed in the 3D model (a Camera (Vitro) fact): open it there */
 		placed: entity.kind === 'media' ? ((await sb.from('entity_attributes').select('id').eq('entity_id', entity.id).eq('key', 'camera').limit(1)).data?.length ?? 0) > 0 : false,
 		event: eventDetail.data,

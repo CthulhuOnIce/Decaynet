@@ -1,7 +1,7 @@
 <script lang="ts">
 	// A media item's thumbnail: the picture, a video's opening frame (with a play mark), or a
 	// labelled tile for anything else (audio, a PDF, a link).
-	import { isAudio, isImage, isVideo } from '$lib/media';
+	import { isAudio, isImage, isVideo, orArchived } from '$lib/media';
 
 	let {
 		src,
@@ -15,11 +15,11 @@
 </script>
 
 {#if image}
-	<img {src} {alt} loading="lazy" />
+	<img {src} {alt} loading="lazy" use:orArchived />
 {:else if video}
 	<span class="vid">
 		<!-- the #t= fragment shows a frame from just after the start instead of a black first frame -->
-		<video src="{src}#t=0.5" preload="metadata" muted playsinline aria-label={alt || 'Video'}></video>
+		<video src="{src}#t=0.5" preload="metadata" muted playsinline aria-label={alt || 'Video'} use:orArchived></video>
 		<span class="play" aria-hidden="true">▶</span>
 	</span>
 {:else}

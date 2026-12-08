@@ -1,5 +1,6 @@
 // The workbench's Vitro editor: a photo, its camera, and the point pairs it's being placed by.
 // Nothing here is kept unless it's saved to a media page (as its Camera (Vitro) fact) or exported.
+import { loadImageOrArchived } from '$lib/media';
 import { EYE_HEIGHT, fitCamera, localFrame, readCamera, type CameraFact, type PointPair, type VitroCamera } from './camera';
 import type { DrawnPair, MapSpot, VitroFilter } from '$lib/components/vitro/VitroMap.svelte';
 
@@ -32,14 +33,8 @@ export interface VitroMedia {
 }
 type Pair = DrawnPair;
 
-const loadImage = (src: string) =>
-	new Promise<HTMLImageElement>((resolve, reject) => {
-		const img = new Image();
-		img.crossOrigin = 'anonymous';
-		img.onload = () => resolve(img);
-		img.onerror = () => reject(new Error('The picture could not be opened.'));
-		img.src = src;
-	});
+// (the archived copy if the photo's link has died)
+const loadImage = (src: string) => loadImageOrArchived(src, true);
 
 export class VitroSession {
 	photo = $state<VitroPhoto | null>(null);

@@ -131,19 +131,66 @@ export async function archiveSource(sb: SupabaseClient, id: string, opt: Wayback
 	}
 }
 
+/**
+ * The image in an archived copy: the snapshot's raw file (`im_`), not the archive's page around
+ * it. `https://web.archive.org/web/20261103120000/https://x/y.jpg` →
+ * `https://web.archive.org/web/20261103120000im_/https://x/y.jpg`.
+ */
+export function rawSnapshot(snapshot: string): string {
+	return snapshot.replace(/\/web\/(\d{1,14})(?:[a-z]{2}_)?\//, '/web/$1im_/');
+}
+
+/** Archive one linked media item's file (migration 0083), if it's a link with no archived copy yet. */
+export async function archiveMedia(sb: SupabaseClient, entityId: string, opt: WaybackOptions = {}): Promise<'archived' | 'skipped' | 'failed'> {
+	const [{ data: m }, { data: a }, { data: st }] = await Promise.all([
+		sb.from('media_items').select('entity_id, external_url, storage_path').eq('entity_id', entityId).maybeSingle(),
+		sb.from('media_archives').select('link, archive_url').eq('entity_id', entityId).maybeSingle(),
+		sb.from('site_settings').select('archive_sources, site_name, source_code_url').single()
+	]);
+	const link = m?.external_url;
+	if (!link || m.storage_path || !st?.archive_sources) return 'skipped';
+	if (a?.archive_url && a.link === link) return 'skipped';
+	const mark = (fields: { archive_url?: string | null; error?: string | null }) =>
+		sb.from('media_archives').upsert({ entity_id: entityId, link, checked_at: new Date().toISOString(), archive_url: null, error: null, ...fields });
+	const why = notArchivable(link);
+	if (why) {
+		await mark({ error: why });
+		return 'skipped';
+	}
+	const ua = `${String(st.site_name).replace(/[^\w .-]/g, '')}/1.0 (Decaynet; ${st.source_code_url})`;
+	try {
+		await mark({ archive_url: await findOrCreateSnapshot(link, ua, opt) });
+		return 'archived';
+	} catch (e) {
+		await mark({ error: (e as Error).message.slice(0, 300) });
+		return 'failed';
+	}
+}
+
 // ----------------------------------------------------------------------------- background queue
 
-const queue: { id: string; sb: SupabaseClient }[] = [];
+type Job = { what: 'source' | 'media'; id: string; sb: SupabaseClient };
+const queue: Job[] = [];
 const queued = new Set<string>();
 let running = false;
 
+function enqueue(what: Job['what'], id: string, sb?: SupabaseClient) {
+	const client = serviceClient() ?? sb;
+	const key = `${what}:${id}`;
+	if (!client || queued.has(key)) return;
+	queued.add(key);
+	queue.push({ what, id, sb: client });
+	void drain();
+}
+
 /** Archive a source soon, without holding up the request (service key if set, else the editor's client). */
 export function queueArchive(id: string, sb?: SupabaseClient) {
-	const client = serviceClient() ?? sb;
-	if (!client || queued.has(id)) return;
-	queued.add(id);
-	queue.push({ id, sb: client });
-	void drain();
+	enqueue('source', id, sb);
+}
+
+/** Archive a linked media item's file soon (its media page's entity id). */
+export function queueMediaArchive(entityId: string, sb?: SupabaseClient) {
+	enqueue('media', entityId, sb);
 }
 
 async function drain() {
@@ -152,11 +199,11 @@ async function drain() {
 	try {
 		while (queue.length) {
 			const job = queue.shift()!;
-			queued.delete(job.id);
+			queued.delete(`${job.what}:${job.id}`);
 			try {
-				await archiveSource(job.sb, job.id);
+				await (job.what === 'media' ? archiveMedia(job.sb, job.id) : archiveSource(job.sb, job.id));
 			} catch (e) {
-				console.warn(`[decaynet] archiving source ${job.id} failed: ${(e as Error).message}`);
+				console.warn(`[decaynet] archiving ${job.what} ${job.id} failed: ${(e as Error).message}`);
 			}
 		}
 	} finally {
@@ -166,7 +213,7 @@ async function drain() {
 
 let sweeping: ReturnType<typeof setInterval> | null = null;
 
-/** Every 15 minutes: queue sources still without an archived copy (new, or last tried over a day ago). */
+/** Every 15 minutes: queue sources and linked media still without an archived copy (new, or last tried over a day ago). */
 export function startArchiveSweep() {
 	const sb = serviceClient();
 	if (!sb || sweeping) return;
@@ -182,8 +229,10 @@ export function startArchiveSweep() {
 			.or(`archive_checked_at.is.null,archive_checked_at.lt.${dayAgo}`)
 			.order('archive_checked_at', { ascending: true, nullsFirst: true })
 			.limit(SWEEP_BATCH);
-		if (error) return;
-		for (const r of data ?? []) queueArchive(r.id);
+		if (!error) for (const r of data ?? []) queueArchive(r.id);
+		// and media added as links (migration 0083; an older database has no media_to_archive)
+		const { data: media } = await sb.rpc('media_to_archive', { p_limit: SWEEP_BATCH });
+		for (const r of (media ?? []) as { entity_id: string }[]) queueMediaArchive(r.entity_id);
 	};
 	sweeping = setInterval(() => void sweep().catch(() => {}), SWEEP_EVERY_MS);
 	(sweeping as { unref?: () => void }).unref?.();

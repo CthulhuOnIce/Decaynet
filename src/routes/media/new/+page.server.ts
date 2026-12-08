@@ -1,3 +1,4 @@
+import { queueMediaArchive } from '$lib/server/archive';
 import { fail, redirect } from '@sveltejs/kit';
 import { loadTags, newPagesPrivate, requireEditor } from '$lib/server/db';
 import { FormError, dbMessage, required, slugify, str } from '$lib/server/forms';
@@ -213,6 +214,8 @@ export const actions: Actions = {
 					source_id: it.source_id
 				});
 				if (mi.error) throw new FormError(`${it.title}: ${dbMessage(mi.error)}`);
+				// only a link: save the file to the Internet Archive (in the background)
+				if (it.external_url && !it.storage_path) queueMediaArchive(entity.id, sb);
 
 				// What it shows, and when: the period given, or else when it was captured
 				if (it.depicts.length) {

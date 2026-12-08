@@ -13,7 +13,7 @@
 	import TagSelect from '$lib/components/TagSelect.svelte';
 	import Banner from '$lib/components/Banner.svelte';
 	import { BANNER_TONES, bannerLinksText } from '$lib/banners';
-	import { MEDIA_TYPES, isAudio, isImage, isVideo, mediaSrc } from '$lib/media';
+	import { MEDIA_TYPES, isAudio, isImage, isVideo, mediaSrc, orArchived } from '$lib/media';
 	import { mediaPath, uploadMedia } from '$lib/upload';
 	import { formatRange, toFuzzyInput } from '$lib/time';
 	import { areaProp, readAreas } from '$lib/geojson';
@@ -241,11 +241,11 @@
 						<span class="muted small">The new file (saved when you press Save)</span>
 					{:else if src && isVideo(m.media_type, m.mime_type)}
 						<!-- svelte-ignore a11y_media_has_caption -->
-						<video {src} controls preload="metadata" playsinline></video>
+						<video {src} controls preload="metadata" playsinline use:orArchived></video>
 					{:else if src && isAudio(m.media_type, m.mime_type)}
 						<audio {src} controls preload="metadata"></audio>
 					{:else if src && isImage(m.media_type) && !(m.mime_type ?? '').includes('pdf')}
-						<a href={src} target="_blank" rel="noopener"><img {src} alt={e.name} /></a>
+						<a href={src} target="_blank" rel="noopener"><img {src} alt={e.name} use:orArchived /></a>
 					{:else if src}
 						<a class="btn" href={src} target="_blank" rel="noopener">Open the file</a>
 					{/if}

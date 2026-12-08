@@ -17,7 +17,8 @@
     "test:query": "node --import ./scripts/ts-register.mjs scripts/test-query.ts",
     "test:bundle": "node --import ./scripts/ts-register.mjs scripts/test-bundle.ts",
     "test:kml": "node --import ./scripts/ts-register.mjs scripts/test-kml.ts",
-    "test:vitro": "node --import ./scripts/ts-register.mjs scripts/test-vitro.ts"
+    "test:vitro": "node --import ./scripts/ts-register.mjs scripts/test-vitro.ts",
+    "test:archive": "node --import ./scripts/ts-register.mjs scripts/test-archive.ts"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^5.5.7",

@@ -199,7 +199,7 @@
 
 	<section class="card">
 		<h2>Sources</h2>
-		<label class="check"><input type="checkbox" name="archive_sources" checked={s.archive_sources ?? true} /> Save source links to the Internet Archive automatically</label>
+		<label class="check"><input type="checkbox" name="archive_sources" checked={s.archive_sources ?? true} /> Save source links, and photos added as links, to the Internet Archive automatically</label>
 		<p class="hint">
 			Each source's link is saved to the Wayback Machine in the background (a recent existing copy is reused), and the archived copy
 			is shown next to the link. This covers library sources and sources made for one page (fact and article citations). Private share links (Google Drive, Dropbox…) are never sent, and archive links typed in by hand are kept.

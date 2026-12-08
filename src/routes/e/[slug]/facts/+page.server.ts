@@ -1,3 +1,4 @@
+import { queueMediaArchive } from '$lib/server/archive';
 import { fail, redirect } from '@sveltejs/kit';
 import { entityBySlug, loadTags, requireEditor } from '$lib/server/db';
 import { FormError, dbMessage, fuzzyPair, geometryFromForm, required, slugify, str, temporalFromForm } from '$lib/server/forms';
@@ -186,6 +187,8 @@ export const actions: Actions = {
 		if (!res.data?.length) check(await sb.from('media_items').insert(row));
 		// the file it replaced, from storage (best effort: a moderator can tidy up what's left)
 		if (old?.storage_path && (newPath || fd.get('drop_file') === '1') && old.storage_path !== newPath) await sb.storage.from('media').remove([old.storage_path]);
+		// a file that's only a link: save it to the Internet Archive (in the background)
+		if (link) queueMediaArchive(entityId, sb);
 		return newPath ? 'File replaced.' : 'Saved.';
 	}),
 

@@ -3,6 +3,7 @@
 	// the photo over it, and the filters. Move the slider and the city changes behind the photo; click a
 	// building to open its page.
 	import { onMount, untrack } from 'svelte';
+	import { loadImageOrArchived } from '$lib/media';
 	import { yearToDate } from '$lib/time';
 	import type { CameraFact, VitroCamera } from '$lib/vitro/camera';
 	import type { Hit } from '$lib/vitro/snaps';
@@ -47,9 +48,10 @@
 		if (!r.ok) return void (problem = 'That photo could not be opened.');
 		const m = await r.json();
 		if (!m.src || !m.camera) return void (problem = 'That photo hasn’t been placed yet: place it in the workbench (Vitro).');
-		const img = new Image();
-		img.onload = () => (photo = { src: m.src, width: img.naturalWidth, height: img.naturalHeight });
-		img.src = m.src;
+		// (its archived copy if the link has died)
+		loadImageOrArchived(m.src)
+			.then((img) => (photo = { src: img.src, width: img.naturalWidth, height: img.naturalHeight }))
+			.catch(() => (problem = 'The photo could not be loaded.'));
 		media = m;
 		camera = { ...m.camera };
 		origin = [m.camera.lon, m.camera.lat];
