@@ -85,6 +85,14 @@
 				<small class="muted">For 3D buildings with Floors but no Height.</small>
 			</div>
 			<div>
+				<label for="gf">The ground floor is</label>
+				<select id="gf" name="ground_floor">
+					<option value="1" selected={(s.ground_floor ?? 1) !== 0}>Floor 1 (as in the US)</option>
+					<option value="0" selected={s.ground_floor === 0}>Floor 0 (as in the UK, Europe)</option>
+				</select>
+				<small class="muted">How spaces' Floor is read in 3D: with Floor 1, a space on floor 0 is a basement.</small>
+			</div>
+			<div>
 				<label for="un">Units</label>
 				<select id="un" name="units">
 					<option value="metric" selected={s.units === 'metric'}>Metric (m, km)</option>

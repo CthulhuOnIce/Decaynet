@@ -428,6 +428,8 @@ export interface SiteSettings {
 	analytics_ask_consent?: boolean;
 	/** a storey's height in feet (the 3D model, for buildings with floors but no height) */
 	storey_height_ft?: number;
+	/** how floors are numbered: 1 is the ground floor (US), or 0 is (UK, Europe) */
+	ground_floor?: 0 | 1;
 	/** aerial photo layers added in Site settings (see baselayers.ts) */
 	aerial_layers?: import('$lib/map/baselayers').SiteAerial[];
 	updated_at: string;

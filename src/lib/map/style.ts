@@ -1,6 +1,9 @@
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
 
 import type { SiteSettings } from '$lib/types';
+import { storeyOf } from './floors';
+
+export { floorNumber } from './floors';
 
 /** Fallback view when a site hasn't been configured yet: the whole world. */
 export const WORLD_CENTER: [number, number] = [0, 20];
@@ -342,20 +345,6 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				'text-opacity': 0.8
 			}
 		},
-		// 3D: buildings raised to their height then (see building_heights); shown with setThreeD
-		{
-			id: `${source}-extrude`,
-			type: 'fill-extrusion',
-			source,
-			layout: { visibility: 'none' },
-			filter: ['all', isPoly, live, ['in', ['get', 'kind'], ['literal', ['building', 'infrastructure']]]],
-			paint: {
-				'fill-extrusion-color': ['case', selected, HILITE, ['get', 'color']],
-				'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 3.7],
-				'fill-extrusion-base': 0,
-				'fill-extrusion-opacity': 0.88
-			}
-		},
 		// 3D: spaces raised to their floor (a band on their building's walls); shown with setThreeD
 		{
 			id: `${source}-slab`,
@@ -369,6 +358,21 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				'fill-extrusion-height': ['get', 'top_m'],
 				'fill-extrusion-base': ['get', 'base_m'],
 				'fill-extrusion-opacity': 0.95
+			}
+		},
+		// 3D: buildings raised to their height then (see building_heights); shown with setThreeD.
+		// Drawn after the spaces, and see-through close up, so a space inside its building shows.
+		{
+			id: `${source}-extrude`,
+			type: 'fill-extrusion',
+			source,
+			layout: { visibility: 'none' },
+			filter: ['all', isPoly, live, ['in', ['get', 'kind'], ['literal', ['building', 'infrastructure']]]],
+			paint: {
+				'fill-extrusion-color': ['case', selected, HILITE, ['get', 'color']],
+				'fill-extrusion-height': ['coalesce', ['get', 'height_m'], 3.7],
+				'fill-extrusion-base': 0,
+				'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 16.5, 0.88, 18.5, 0.5]
 			}
 		}
 	];
@@ -540,20 +544,6 @@ export function setThreeD(map: import('maplibre-gl').Map, source: string, on: bo
 	}
 }
 
-/**
- * A space's floor as a number: 1 is the ground floor. Takes `2`, "2", "2nd", "ground", "G";
- * a basement ("B", -1) is below ground: null, as is anything unreadable (it's left on the ground).
- */
-export function floorNumber(v: unknown): number | null {
-	if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-	const t = String(v ?? '').trim().toLowerCase();
-	if (!t) return null;
-	if (/^(g|gf|ground|ground floor|street|street level)$/.test(t)) return 1;
-	if (/^(b|lg|basement|cellar|lower ground)/.test(t)) return -1;
-	const m = t.match(/-?\d+(\.\d+)?/);
-	return m ? Number(m[0]) : null;
-}
-
 /** Move each corner of a ring `d` metres outward (away from the shape's inside). */
 function outsetRing(ring: number[][], d: number, hole: boolean): number[][] {
 	const open = ring.length > 1 && ring[0][0] === ring.at(-1)![0] && ring[0][1] === ring.at(-1)![1] ? ring.slice(0, -1) : ring;
@@ -592,7 +582,8 @@ function outsetRing(ring: number[][], d: number, hole: boolean): number[][] {
  * Each standing space as a slab on its floor, for the 3D model (layer `-slab`): from
  * (floor − 1) × the storey height up one storey (or its own Height / Floors), drawn a hand's width
  * outside its outline so it shows as a band on its building's wall rather than flickering in it.
- * Spaces with no floor stand on the ground; basements aren't drawn.
+ * Spaces with no floor stand on the ground; basements aren't drawn. Their storey is the one
+ * /api/snapshot works out with the site's floor numbering (see floors.ts).
  */
 export function spaceSlabs(features: GeoJSON.Feature[], storeyM: number): GeoJSON.Feature[] {
 	const out: GeoJSON.Feature[] = [];
@@ -601,9 +592,9 @@ export function spaceSlabs(features: GeoJSON.Feature[], storeyM: number): GeoJSO
 		if (!p || p.kind !== 'space' || p.ghost || p.slab || !f.geometry) continue;
 		const g = f.geometry;
 		if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') continue;
-		const fl = p.floor == null ? 1 : floorNumber(p.floor);
-		if (fl === null || fl < 0) continue;
-		const base = Math.max(0, fl - 1) * storeyM;
+		const storey = storeyOf(p);
+		if (storey === null || storey < 0) continue;
+		const base = storey * storeyM;
 		const h = Number(p.height_m) > 0 ? Number(p.height_m) : storeyM;
 		const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
 		const outset = polys.map((rings) => rings.map((r, i) => outsetRing(r, 0.25, i > 0)));

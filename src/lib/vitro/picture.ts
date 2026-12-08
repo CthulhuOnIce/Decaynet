@@ -5,6 +5,7 @@
 // `compose` adds the numbers, the key and the caption.
 import { cameraAxes, project, rayThrough, type Frame, type V3, type VitroCamera } from './camera';
 import { heightOf, hitOf, type Caster, type Hit } from './snaps';
+import { storeyOf } from '../map/floors';
 
 export interface InShot {
 	hit: Hit;
@@ -87,8 +88,9 @@ export function inShot(
 		for (const sp of fc.features) {
 			const p = sp.properties ?? {};
 			if (p.kind !== 'space' || !sp.geometry || !/Polygon$/.test(sp.geometry.type)) continue;
-			const floor = Math.max(1, Math.round(Number(p.floor) || 1));
-			const base = (floor - 1) * opts.storeyM;
+			const storey = storeyOf(p);
+			if (storey === null || storey < 0) continue;
+			const base = storey * opts.storeyM;
 			const top = base + opts.storeyM;
 			const ring = (polysOf(sp.geometry)[0]?.[0] ?? []).map((c) => frame.toXY(c[0], c[1]));
 			if (ring.length < 4) continue;

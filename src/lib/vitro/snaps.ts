@@ -4,6 +4,7 @@
 // the map (the map's 3D buildings have no edges of their own), and where a ray from the camera meets
 // a building.
 import type { Frame, V3 } from './camera';
+import { storeyOf } from '../map/floors';
 
 /** a building or space on the map: its page, and what to say about it */
 export interface Hit {
@@ -101,8 +102,9 @@ export function vitroSnaps(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 			}
 		} else if (kind === 'space' && /Polygon$/.test(f.geometry.type)) {
 			// a storefront or suite, on its floor: its corners on the building's front are the divisions
-			const floor = Math.max(1, Math.round(Number(p.floor) || 1));
-			const base = (floor - 1) * storeyM;
+			const storey = storeyOf(p);
+			if (storey === null || storey < 0) continue; // a basement, or a floor that can't be read
+			const base = storey * storeyM;
 			const top = base + storeyM;
 			const label = p.tenant ? `${p.tenant} (${p.name})` : String(p.name ?? 'a space');
 			for (const poly of polysOf(f.geometry)) {
@@ -110,7 +112,7 @@ export function vitroSnaps(fc: GeoJSON.FeatureCollection, frame: Frame, radius =
 				if (!ring.some(near)) continue;
 				for (const c of ring.slice(0, -1)) {
 					divisions.push({ lon: c[0], lat: c[1], base, top, label });
-					points.push({ lon: c[0], lat: c[1], h: base, hSigma: base > 0 ? 0.5 + 0.1 * base : 0, label: `${label}: a division${floor > 1 ? `, floor ${floor}` : ', at the ground'}` });
+					points.push({ lon: c[0], lat: c[1], h: base, hSigma: base > 0 ? 0.5 + 0.1 * base : 0, label: `${label}: a division${storey > 0 ? `, floor ${p.floor}` : ', at the ground'}` });
 					points.push({ lon: c[0], lat: c[1], h: top, hSigma: 0.5 + 0.1 * top, label: `${label}: a division, at its top` });
 				}
 				spaceTops.push({ ring: ring.map((c) => [c[0], c[1]] as [number, number]), h: top, label });

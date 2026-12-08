@@ -1,5 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { visibilityCache } from '$lib/server/cache';
+import { loadSettings } from '$lib/server/db';
+import { storeyFromFloor } from '$lib/map/floors';
 import type { RequestHandler } from './$types';
 
 const isDate = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -35,6 +37,12 @@ export const GET: RequestHandler = async ({ url, locals, setHeaders, cookies }) 
 				if (h && !(f.properties.kind === 'space' && h.basis === 'default'))
 					Object.assign(f.properties, { height_m: Math.round(h.height_m * 10) / 10, height_basis: h.basis });
 			}
+	}
+	// each space's storey above the ground (0 the ground floor), with the site's floor numbering
+	if (fc?.features.some((f) => f.properties?.kind === 'space' && f.properties.floor != null)) {
+		const ground = Number((await loadSettings(locals.supabase)).ground_floor ?? 1) === 0 ? 0 : 1;
+		for (const f of fc.features)
+			if (f.properties?.kind === 'space' && f.properties.floor != null) f.properties.storey = storeyFromFloor(f.properties.floor, ground);
 	}
 	setHeaders(visibilityCache(cookies));
 	return json(fc);

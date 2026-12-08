@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { fitCamera, freeFor, localFrame, project, rayThrough, readCamera, solveCamera, solveCameraRobust, type PointPair, type VitroCamera } from '../src/lib/vitro/camera.ts';
 import { caster } from '../src/lib/vitro/snaps.ts';
 import { shotFaces } from '../src/lib/vitro/picture.ts';
-import { floorNumber, spaceSlabs } from '../src/lib/map/style.ts';
+import { spaceSlabs } from '../src/lib/map/style.ts';
+import { floorNumber, storeyFromFloor } from '../src/lib/map/floors.ts';
 
 let n = 0;
 const t = (name: string, fn: () => void) => {
@@ -150,7 +151,12 @@ t('floors read from what people write', () => {
 	assert.equal(floorNumber('3'), 3);
 	assert.equal(floorNumber('2nd'), 2);
 	assert.equal(floorNumber('Ground'), 1);
-	assert.equal(floorNumber('B'), -1);
+	assert.equal(floorNumber('B'), 0);
+	assert.equal(floorNumber('B', 0), -1);
+	assert.equal(storeyFromFloor(0), -1); // floor 1 the ground: 0 is a basement
+	assert.equal(storeyFromFloor(0, 0), 0); // floor 0 the ground
+	assert.equal(storeyFromFloor(2, 0), 2);
+	assert.equal(storeyFromFloor('Ground', 0), 0);
 	assert.equal(floorNumber('rooms'), null);
 });
 
@@ -172,6 +178,10 @@ t('spaces stand on their floor, just outside their outline', () => {
 	assert.ok(grew > 1.04 && grew < 1.06, `grew ${grew}`);
 	assert.ok((Math.max(...ys) - Math.min(...ys)) / dy > 1.04);
 	assert.equal(spaceSlabs([up], 4).length, 0); // a slab isn't raised again
+	// the storey worked out by /api/snapshot wins over the floor
+	assert.equal(spaceSlabs([f({ floor: 0, storey: 0 })], 4)[0].properties!.base_m, 0);
+	assert.equal(spaceSlabs([f({ floor: 0 })], 4).length, 0); // floor 0 with floor 1 the ground: a basement
+	assert.ok(Math.abs((spaceSlabs([f({ floor: 2, storey: 2 })], 4)[0].properties!.base_m as number) - 8.05) < 1e-9);
 });
 
 console.log(`${n} vitro tests passed${process.exitCode ? ', some failed' : ''}`);

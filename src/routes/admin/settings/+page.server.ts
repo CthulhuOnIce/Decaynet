@@ -110,6 +110,7 @@ export const actions: Actions = {
 				default_year: num(fd, 'default_year'),
 				min_year: num(fd, 'min_year'),
 				storey_height_ft: str(fd, 'storey_height_ft') ? Math.min(40, Math.max(6, num(fd, 'storey_height_ft'))) : 12,
+				ground_floor: str(fd, 'ground_floor') === '0' ? 0 : 1,
 				basemap_url: basemap,
 				basemap_attribution: str(fd, 'basemap_attribution') ?? '',
 				basemap_mode: str(fd, 'basemap_mode') ?? 'fade',
