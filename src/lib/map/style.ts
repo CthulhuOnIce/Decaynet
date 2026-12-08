@@ -97,9 +97,11 @@ const live: ExpressionSpecification = ['!=', ['get', 'ghost'], true];
 const ghost: ExpressionSpecification = ['==', ['get', 'ghost'], true];
 const selected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
 const notSpace: ExpressionSpecification = ['!=', ['get', 'kind'], 'space'];
-const isSpace: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'space'], ['!=', ['get', 'slab'], true]];
+const isSpace: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'space'], ['!', ['has', 'slab']]];
 /** a space's copy raised to its floor, for the 3D model (see spaceSlabs) */
 const isSlab: ExpressionSpecification = ['==', ['get', 'slab'], true];
+/** its outline in 3D: a dashed rim round its top and a post at each corner (see spaceSlabs) */
+const isSlabEdge: ExpressionSpecification = ['==', ['get', 'slab'], 'edge'];
 const isNature: ExpressionSpecification = ['in', ['get', 'kind'], ['literal', ['water', 'landform']]];
 const isDistrict: ExpressionSpecification = ['==', ['get', 'kind'], 'district'];
 /** a district's outline style (by its type); no type draws dashed, as before types */
@@ -360,6 +362,20 @@ export function snapshotLayers(source: string): LayerSpecification[] {
 				'fill-extrusion-opacity': 0.95
 			}
 		},
+		{
+			id: `${source}-slab-edge`,
+			type: 'fill-extrusion',
+			source,
+			minzoom: 16,
+			layout: { visibility: 'none' },
+			filter: ['all', isPoly, isSlabEdge],
+			paint: {
+				'fill-extrusion-color': ['case', selected, '#fff1c2', '#17130f'],
+				'fill-extrusion-height': ['get', 'top_m'],
+				'fill-extrusion-base': ['get', 'base_m'],
+				'fill-extrusion-opacity': 0.95
+			}
+		},
 		// 3D: buildings raised to their height then (see building_heights); shown with setThreeD.
 		// Drawn after the spaces, and see-through close up, so a space inside its building shows.
 		{
@@ -415,6 +431,7 @@ export const interactiveLayers = (source: string) =>
 		'space-fill',
 		'extrude',
 		'slab',
+		'slab-edge',
 		'area-fill',
 		'ghost-fill',
 		'ghost-area',
@@ -534,7 +551,7 @@ export function setThreeD(map: import('maplibre-gl').Map, source: string, on: bo
 	const id = `${source}-extrude`;
 	if (!map.getLayer(id)) return;
 	map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-	if (map.getLayer(`${source}-slab`)) map.setLayoutProperty(`${source}-slab`, 'visibility', on ? 'visible' : 'none');
+	for (const l of [`${source}-slab`, `${source}-slab-edge`]) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none');
 	if (on) {
 		map.setMaxPitch(80);
 		// tilt it, so the heights show (not when it was left flat on purpose: `tilt` false)
@@ -587,6 +604,7 @@ function outsetRing(ring: number[][], d: number, hole: boolean): number[][] {
  */
 export function spaceSlabs(features: GeoJSON.Feature[], storeyM: number): GeoJSON.Feature[] {
 	const out: GeoJSON.Feature[] = [];
+	const edges: GeoJSON.Feature[] = [];
 	for (const f of features) {
 		const p = f.properties;
 		if (!p || p.kind !== 'space' || p.ghost || p.slab || !f.geometry) continue;
@@ -598,11 +616,75 @@ export function spaceSlabs(features: GeoJSON.Feature[], storeyM: number): GeoJSO
 		const h = Number(p.height_m) > 0 ? Number(p.height_m) : storeyM;
 		const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
 		const outset = polys.map((rings) => rings.map((r, i) => outsetRing(r, 0.25, i > 0)));
+		const bottom = base + (base > 0 ? 0.05 : 0);
+		const top = base + Math.max(0.5, h - 0.1);
 		out.push({
 			type: 'Feature',
 			geometry: g.type === 'Polygon' ? { type: 'Polygon', coordinates: outset[0] } : { type: 'MultiPolygon', coordinates: outset },
-			properties: { ...p, slab: true, base_m: base + (base > 0 ? 0.05 : 0), top_m: base + Math.max(0.5, h - 0.1) }
+			properties: { ...p, slab: true, base_m: bottom, top_m: top }
 		});
+		// its outline, so rooms side by side don't run together: a dashed rim round its top (just
+		// above it) and a post up each corner (a line down the wall between two rooms)
+		const pieces = outlinePieces(outset.flat());
+		const rim = pieces.filter((r) => !r.post);
+		const posts = pieces.filter((r) => r.post);
+		if (rim.length) {
+			const { id, slug, name, kind, tenant, vacant_space } = p;
+			edges.push({
+				type: 'Feature',
+				geometry: { type: 'MultiPolygon', coordinates: rim.map((r) => [r.ring]) },
+				properties: { id, slug, name, kind, tenant, vacant_space, slab: 'edge', base_m: top - 0.03, top_m: top + 0.12 }
+			});
+			if (posts.length)
+				edges.push({
+					type: 'Feature',
+					geometry: { type: 'MultiPolygon', coordinates: posts.map((r) => [r.ring]) },
+					properties: { id, slug, name, kind, tenant, vacant_space, slab: 'edge', base_m: bottom, top_m: top + 0.12 }
+				});
+		}
+	}
+	return [...out, ...edges];
+}
+
+/**
+ * Dashes along each ring (1 m on, 0.6 m off, 0.3 m wide, centred on the line) and a 0.35 m square
+ * at each corner (`post`), as little rings in lon/lat. At most 400 pieces a space.
+ */
+function outlinePieces(rings: number[][][]): { ring: number[][]; post: boolean }[] {
+	const all = rings.flat();
+	if (!all.length) return [];
+	const lat0 = ((all.reduce((a, c) => a + c[1], 0) / all.length) * Math.PI) / 180;
+	const kx = 111320 * Math.cos(lat0), ky = 110540;
+	const back = (x: number, y: number) => [x / kx, y / ky];
+	const box = (cx: number, cy: number, ux: number, uy: number, along: number, across: number) => {
+		// a rectangle centred on (cx, cy), `along` long in direction u, `across` wide
+		const vx = -uy, vy = ux, a = along / 2, b = across / 2;
+		const c = [
+			[cx - ux * a - vx * b, cy - uy * a - vy * b],
+			[cx + ux * a - vx * b, cy + uy * a - vy * b],
+			[cx + ux * a + vx * b, cy + uy * a + vy * b],
+			[cx - ux * a + vx * b, cy - uy * a + vy * b]
+		].map(([x, y]) => back(x, y));
+		return [...c, c[0]];
+	};
+	const out: { ring: number[][]; post: boolean }[] = [];
+	const DASH = 1, GAP = 0.6, W = 0.3, POST = 0.35;
+	for (const ring of rings) {
+		const pts = ring.map(([x, y]) => [x * kx, y * ky]);
+		for (let i = 0; i + 1 < pts.length && out.length < 400; i++) {
+			const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+			const len = Math.hypot(x2 - x1, y2 - y1);
+			if (len < 0.05) continue;
+			const ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+			out.push({ ring: box(x1, y1, ux, uy, POST, POST), post: true });
+			// dashes, spread so the edge starts and ends on one
+			const n = Math.max(1, Math.round((len + GAP) / (DASH + GAP)));
+			const step = len / n, dash = Math.min(step, Math.max(0.3, step - GAP));
+			for (let k = 0; k < n && out.length < 400; k++) {
+				const m = step * (k + 0.5);
+				out.push({ ring: box(x1 + ux * m, y1 + uy * m, ux, uy, dash, W), post: false });
+			}
+		}
 	}
 	return out;
 }

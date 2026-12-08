@@ -178,6 +178,15 @@ t('spaces stand on their floor, just outside their outline', () => {
 	assert.ok(grew > 1.04 && grew < 1.06, `grew ${grew}`);
 	assert.ok((Math.max(...ys) - Math.min(...ys)) / dy > 1.04);
 	assert.equal(spaceSlabs([up], 4).length, 0); // a slab isn't raised again
+	// and its outline: a dashed rim just over its top, and corner posts from its floor up
+	const parts = spaceSlabs([f({ floor: 3 })], 4);
+	const [rim, posts] = parts.filter((x) => x.properties!.slab === 'edge');
+	assert.ok(rim && posts, 'rim and posts');
+	assert.ok((rim.geometry as GeoJSON.MultiPolygon).coordinates.length >= 4 * 6, 'about 6 dashes a 10 m side');
+	assert.equal((posts.geometry as GeoJSON.MultiPolygon).coordinates.length, 4);
+	assert.ok((rim.properties!.base_m as number) < 11.9 && (rim.properties!.top_m as number) > 11.9);
+	assert.ok(Math.abs((posts.properties!.base_m as number) - 8.05) < 1e-9);
+	assert.equal(spaceSlabs([rim], 4).length, 0);
 	// the storey worked out by /api/snapshot wins over the floor
 	assert.equal(spaceSlabs([f({ floor: 0, storey: 0 })], 4)[0].properties!.base_m, 0);
 	assert.equal(spaceSlabs([f({ floor: 0 })], 4).length, 0); // floor 0 with floor 1 the ground: a basement
