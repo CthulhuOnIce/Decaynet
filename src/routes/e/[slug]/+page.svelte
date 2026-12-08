@@ -8,6 +8,7 @@
 	import Badge from '$lib/components/Badge.svelte';
 	import KindBadge from '$lib/components/KindBadge.svelte';
 	import MiniMap from '$lib/components/MiniMap.svelte';
+	import FloorPlan from '$lib/components/FloorPlan.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import TagChips from '$lib/components/TagChips.svelte';
@@ -153,11 +154,8 @@
 	}
 	// an export shows the page as you're viewing it (the same year)
 	const exportQuery = $derived(data.year !== new Date().getFullYear() ? `?y=${data.year}` : '');
-	// Footprint (grey) + spaces (highlighted) for the floor-plan minimap
-	const floorPlan = $derived<GeoJSON.Feature[]>([
-		...data.geomFeatures.filter((f) => f.geometry?.type !== 'Point').map((f) => ({ ...f, properties: { current: false } })),
-		...data.spaces.filter((s) => s.geojson && s.present).map((s) => ({ type: 'Feature' as const, geometry: s.geojson!, properties: { current: true } }))
-	]);
+	// the building's outline that year, for the floor plan
+	const floorPlan = $derived(data.geomFeatures.filter((f) => f.properties?.current && /Polygon$/.test(f.geometry?.type ?? '')));
 </script>
 
 <svelte:head><title>{e.name} · {data.settings.site_name}</title></svelte:head>
@@ -367,26 +365,7 @@
 			{#if data.spaces.length || ['building', 'site'].includes(e.kind)}
 				<h2 id="spaces">Spaces & tenants in {data.year}</h2>
 				{#if data.spaces.length}
-					<div class="spaces">
-						<MiniMap features={floorPlan} height={240} />
-						<table>
-							<thead><tr><th>Space</th><th>Floor</th><th>Tenant in {data.year}</th></tr></thead>
-							<tbody>
-								{#each data.spaces as sp (sp.id)}
-									<tr class:gone={!sp.present}>
-										<td><a href="/e/{sp.slug}?y={data.year}">{sp.name}</a>{#if sp.unit_label} <span class="muted small">#{sp.unit_label}</span>{/if}</td>
-										<td class="mono">{sp.floor ?? '–'}</td>
-										<td>
-											{#if !sp.present}<span class="muted">not yet / no longer</span>
-											{:else if sp.tenants}{sp.tenants}
-											{:else if sp.in_use}{sp.name} <span class="muted small" title="Marked in use; the tenant has no page of its own (yet)">· no tenant page yet</span>
-											{:else}<span class="muted">vacant / unknown</span>{/if}
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+					<FloorPlan spaces={data.spaces} footprint={floorPlan} year={data.year} name={e.name} slug={e.slug} />
 				{:else}
 					<p class="muted small">
 						No spaces mapped inside this {e.kind} yet.
@@ -723,20 +702,6 @@
 		max-height: 70vh;
 		border-radius: var(--radius);
 		border: 1px solid var(--line);
-	}
-	.spaces {
-		display: grid;
-		grid-template-columns: 260px 1fr;
-		gap: 16px;
-		align-items: start;
-	}
-	@media (max-width: 700px) {
-		.spaces {
-			grid-template-columns: 1fr;
-		}
-	}
-	tr.gone {
-		opacity: 0.5;
 	}
 	.groups {
 		display: grid;

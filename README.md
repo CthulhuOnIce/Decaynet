@@ -377,7 +377,7 @@ Buildings are polygons, not dots. To record who occupied which part:
    Rows are prefilled from each feature's `name`, `first_name`, `address`, `unit` and `floor` properties. The spaces are added together or not at all: if one pokes outside the footprint, the message says which and nothing is added. The single-space form has the same optional *First name* and *Address* fields.
 3. Click **+ Tenant** on a space to add who occupied it and when (a business, a congregation, a resident).
 
-On the building's page you'll see a floor plan and a "tenant in YEAR" table. On the map, zoom past ~16 to see spaces labelled with their tenants. Tagging a tenant (say *Food & drink*) lights up the space it occupied when you filter the map by that tag.
+On the building's page you'll see a **floor plan** of the year shown: the footprint with each floor's spaces, coloured by whether they're let, in use or vacant, with a tab per floor (*Basement*, *Ground floor*, *Floor 2*…, by the site's floor numbering) and a "tenant in YEAR" table beside it. Click a space (or its row) to open its page; hovering one lights up the other. A space too small for its name shows a number, matching the table. **Export** it as *SVG* or *PNG* (the floor on white, with a title, scale, north arrow and a numbered key: for print or a report) or as *GeoJSON* (every floor's spaces with their names, floors, units, tenants and links, for GIS or CAD). On the map, zoom past ~16 to see spaces labelled with their tenants. Tagging a tenant (say *Food & drink*) lights up the space it occupied when you filter the map by that tag.
 
 ### Tracing from a scanned map (workbench)
 

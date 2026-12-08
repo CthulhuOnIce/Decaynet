@@ -439,7 +439,8 @@ export interface Space {
 	id: string;
 	slug: string;
 	name: string;
-	floor: number | null;
+	/** as written: "2", "G", "2nd", "B" (read with floors.ts) */
+	floor: string | number | null;
 	unit_label: string | null;
 	geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
 	tenants: string | null;
