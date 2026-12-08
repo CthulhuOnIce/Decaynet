@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { archiveMedia, rawSnapshot } from '../src/lib/server/archive.ts';
 import { archivedSrc } from '../src/lib/media.ts';
+import { preserveTubeSave, youtubeId } from '../src/lib/youtube.ts';
+import { checkVideo, findOnPreserveTube, videoUserAgent } from '../src/lib/server/videoArchive.ts';
 
 let n = 0;
 const t = async (name: string, fn: () => void | Promise<void>) => {
@@ -78,6 +80,54 @@ await t('a changed link is archived again', async () => {
 	const fetch = (async () => new Response(JSON.stringify({ archived_snapshots: { closest: { available: true, status: '200', url: `https://web.archive.org/web/20261201000000/${LINK}`, timestamp: '20261201000000' } } }))) as unknown as typeof globalThis.fetch;
 	assert.equal(await archiveMedia(sb, 'm6', { fetch, now: () => new Date('2026-12-08T00:00:00Z') }), 'archived');
 	assert.equal(upserts[0].link, LINK);
+});
+
+await t('YouTube links, every shape', () => {
+	for (const u of [
+		'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s',
+		'https://youtu.be/dQw4w9WgXcQ?si=abc',
+		'https://m.youtube.com/watch?v=dQw4w9WgXcQ',
+		'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+		'https://www.youtube.com/live/dQw4w9WgXcQ',
+		'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'
+	])
+		assert.equal(youtubeId(u), 'dQw4w9WgXcQ', u);
+	for (const u of ['https://www.youtube.com/@channel', 'https://vimeo.com/123', 'https://www.youtube.com/watch?v=short', 'not a link', null]) assert.equal(youtubeId(u), null, String(u));
+	assert.equal(preserveTubeSave('https://youtu.be/dQw4w9WgXcQ'), 'https://preservetube.com/save?url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ');
+});
+
+await t('PreserveTube: found, not found, no answer', async () => {
+	const ua = videoUserAgent('https://github.com/x/decaynet');
+	assert.match(ua, /^[^\s]+\/[\d.]+ \([^)]+\)$/, 'the User-Agent PreserveTube asks for');
+	let asked = '';
+	const answer = (status: number, body: unknown) =>
+		(async (u: string, init?: RequestInit) => {
+			asked = String(u);
+			assert.equal((init?.headers as Record<string, string>)['user-agent'], ua);
+			return new Response(JSON.stringify(body), { status });
+		}) as unknown as typeof globalThis.fetch;
+	assert.equal(await findOnPreserveTube('dQw4w9WgXcQ', ua, { fetch: answer(200, { id: 'dQw4w9WgXcQ', title: 'x' }) }), 'https://preservetube.com/watch?v=dQw4w9WgXcQ');
+	assert.equal(asked, 'https://preservetube.com/video/dQw4w9WgXcQ');
+	assert.equal(await findOnPreserveTube('dQw4w9WgXcQ', ua, { fetch: answer(404, { error: '404' }) }), null);
+	assert.equal(await findOnPreserveTube('dQw4w9WgXcQ', ua, { fetch: answer(200, { id: 'dQw4w9WgXcQ', disabled: true }) }), null);
+	await assert.rejects(findOnPreserveTube('dQw4w9WgXcQ', ua, { fetch: answer(503, {}) }), /HTTP 503/);
+});
+
+await t('a video is looked up once a day, and kept once found', async () => {
+	const found = (async () => new Response('{"id":"dQw4w9WgXcQ"}')) as unknown as typeof globalThis.fetch;
+	const never = (async () => assert.fail('no request')) as unknown as typeof globalThis.fetch;
+	const fresh = fakeDb({ video_archives: null });
+	assert.equal(await checkVideo(fresh.sb, 'https://youtu.be/dQw4w9WgXcQ', { fetch: found }), 'found');
+	assert.equal(fresh.upserts[0].archive_url, 'https://preservetube.com/watch?v=dQw4w9WgXcQ');
+	assert.equal(fresh.upserts[0].video_id, 'dQw4w9WgXcQ');
+	const kept = fakeDb({ video_archives: { archive_url: 'https://preservetube.com/watch?v=dQw4w9WgXcQ', checked_at: '2020-01-01T00:00:00Z' } });
+	assert.equal(await checkVideo(kept.sb, 'https://youtu.be/dQw4w9WgXcQ', { fetch: never, force: true }), 'skipped');
+	const recent = fakeDb({ video_archives: { archive_url: null, checked_at: new Date().toISOString() } });
+	assert.equal(await checkVideo(recent.sb, 'https://youtu.be/dQw4w9WgXcQ', { fetch: never }), 'skipped');
+	// after an editor has opened the save page: looked for again at once
+	const missing = (async () => new Response('{"error":"404"}', { status: 404 })) as unknown as typeof globalThis.fetch;
+	assert.equal(await checkVideo(recent.sb, 'https://youtu.be/dQw4w9WgXcQ', { fetch: missing, force: true }), 'missing');
+	assert.equal(await checkVideo(fresh.sb, 'https://example.org/a', { fetch: never }), 'skipped');
 });
 
 console.log(`${n} archive tests passed${process.exitCode ? ', some failed' : ''}`);

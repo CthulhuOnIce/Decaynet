@@ -1,3 +1,4 @@
+import { videoCopies } from '$lib/server/videoArchive';
 import { error, fail } from '@sveltejs/kit';
 import { archiveSource } from '$lib/server/archive';
 import { serviceClient } from '$lib/server/admin';
@@ -23,6 +24,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const { data: ents } = ids.length ? await sb.from('entities').select('id, slug, name').in('id', ids) : { data: [] };
 	return {
 		source,
+		/** a YouTube video's copy on PreserveTube (migration 0084) */
+		videoCopies: await videoCopies(sb, [source.url]).catch((): Record<string, string | null> => ({})),
 		facts: facts ?? [],
 		media: media ?? [],
 		articles: (articles ?? []).map((a) => a.entity_id as string),

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { can } from '$lib/perms';
+	import VideoCopy from '$lib/components/VideoCopy.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { readCamera } from '$lib/vitro/camera';
 	import { page } from '$app/state';
@@ -435,6 +436,7 @@
 							{#if s.published_on}, {formatFuzzy(s.published_on, s.published_precision)}{/if}
 							{#if s.url}· <a href={s.url} target="_blank" rel="noopener">link</a>{/if}
 							{#if s.archive_url}· <a href={s.archive_url} target="_blank" rel="noopener" title="Archived copy, in case the link stops working">archived</a>{/if}
+							<VideoCopy url={s.url} copies={data.videoCopies} {canEdit} />
 							{#if s.entity_id === data.entity.id}<span class="muted small">· this page's source</span>{/if}
 						</li>
 					{/each}
@@ -474,6 +476,7 @@
 						{:else if data.media?.external_url && canEdit && data.mediaArchive?.error}
 							<span class="muted small" title={data.mediaArchive.error}>Not archived yet</span>
 						{/if}
+						<VideoCopy url={data.media?.external_url} copies={data.videoCopies} {canEdit} button />
 						{#if canEdit}<a class="btn ghost" href="/e/{e.slug}/facts#media">Edit details</a>{/if}
 					</div>
 					{#if !shows.length && canEdit}<p class="hint">What does it show? <a href="/e/{e.slug}/facts#relations">Link the pages it depicts →</a></p>{/if}

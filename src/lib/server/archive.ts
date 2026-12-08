@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { serviceClient } from './admin';
+import { checkVideo, RECHECK_MS } from './videoArchive';
+import { youtubeId } from '$lib/youtube';
 
 /**
  * Archived copies of source links (migration 0029).
@@ -110,6 +112,8 @@ export async function archiveSource(sb: SupabaseClient, id: string, opt: Wayback
 		sb.from('sources').select('id, url, archive_url').eq('id', id).maybeSingle(),
 		sb.from('site_settings').select('archive_sources, site_name, source_code_url').single()
 	]);
+	// a YouTube video: also look for (or remember) its copy on PreserveTube
+	if (s?.url && st?.archive_sources && youtubeId(s.url)) queueVideoCheck(s.url, sb);
 	if (!s?.url || s.archive_url || !st?.archive_sources) return 'skipped';
 	const mark = (fields: Record<string, unknown>) =>
 		sb.from('sources').update({ archive_checked_at: new Date().toISOString(), ...fields }).eq('id', id).is('archive_url', null);
@@ -148,6 +152,7 @@ export async function archiveMedia(sb: SupabaseClient, entityId: string, opt: Wa
 		sb.from('site_settings').select('archive_sources, site_name, source_code_url').single()
 	]);
 	const link = m?.external_url;
+	if (link && st?.archive_sources && youtubeId(link)) queueVideoCheck(link, sb);
 	if (!link || m.storage_path || !st?.archive_sources) return 'skipped';
 	if (a?.archive_url && a.link === link) return 'skipped';
 	const mark = (fields: { archive_url?: string | null; error?: string | null }) =>
@@ -169,18 +174,34 @@ export async function archiveMedia(sb: SupabaseClient, entityId: string, opt: Wa
 
 // ----------------------------------------------------------------------------- background queue
 
-type Job = { what: 'source' | 'media'; id: string; sb: SupabaseClient };
+type Job = { what: 'source' | 'media' | 'video'; id: string; sb: SupabaseClient; force?: boolean };
 const queue: Job[] = [];
 const queued = new Set<string>();
 let running = false;
 
-function enqueue(what: Job['what'], id: string, sb?: SupabaseClient) {
+function enqueue(what: Job['what'], id: string, sb?: SupabaseClient, force = false) {
 	const client = serviceClient() ?? sb;
 	const key = `${what}:${id}`;
 	if (!client || queued.has(key)) return;
 	queued.add(key);
-	queue.push({ what, id, sb: client });
+	queue.push({ what, id, sb: client, force });
 	void drain();
+}
+
+/** Look a YouTube link's video up on PreserveTube soon (`force`: even if looked for lately). */
+export function queueVideoCheck(url: string, sb?: SupabaseClient, force = false) {
+	enqueue('video', url, sb, force);
+}
+
+/**
+ * After an editor has opened PreserveTube's save page for a video: look for the copy a few
+ * times over the next hour (saving takes a while), so it shows without waiting for the sweep.
+ */
+export function watchForVideoCopy(url: string, sb?: SupabaseClient) {
+	for (const min of [2, 6, 15, 40]) {
+		const t = setTimeout(() => queueVideoCheck(url, sb, true), min * 60_000);
+		(t as { unref?: () => void }).unref?.();
+	}
 }
 
 /** Archive a source soon, without holding up the request (service key if set, else the editor's client). */
@@ -201,7 +222,10 @@ async function drain() {
 			const job = queue.shift()!;
 			queued.delete(`${job.what}:${job.id}`);
 			try {
-				await (job.what === 'media' ? archiveMedia(job.sb, job.id) : archiveSource(job.sb, job.id));
+				if (job.what === 'video') {
+					const { data: st } = await job.sb.from('site_settings').select('source_code_url').single();
+					await checkVideo(job.sb, job.id, { force: job.force, sourceCodeUrl: st?.source_code_url });
+				} else await (job.what === 'media' ? archiveMedia(job.sb, job.id) : archiveSource(job.sb, job.id));
 			} catch (e) {
 				console.warn(`[decaynet] archiving ${job.what} ${job.id} failed: ${(e as Error).message}`);
 			}
@@ -233,6 +257,22 @@ export function startArchiveSweep() {
 		// and media added as links (migration 0083; an older database has no media_to_archive)
 		const { data: media } = await sb.rpc('media_to_archive', { p_limit: SWEEP_BATCH });
 		for (const r of (media ?? []) as { entity_id: string }[]) queueMediaArchive(r.entity_id);
+		// YouTube links whose video isn't known to be on PreserveTube, looked for at most daily (migration 0084)
+		const { data: yt } = await sb.rpc('youtube_links');
+		const byId = new Map<string, string>();
+		for (const r of (yt ?? []) as { url: string }[]) {
+			const id = youtubeId(r.url);
+			if (id && !byId.has(id)) byId.set(id, r.url);
+		}
+		if (byId.size) {
+			const { data: known } = await sb.from('video_archives').select('video_id, archive_url, checked_at').eq('service', 'preservetube').in('video_id', [...byId.keys()]);
+			const fresh = new Set(
+				((known ?? []) as { video_id: string; archive_url: string | null; checked_at: string }[])
+					.filter((k) => k.archive_url || Date.now() - new Date(k.checked_at).getTime() < RECHECK_MS)
+					.map((k) => k.video_id)
+			);
+			[...byId].filter(([id]) => !fresh.has(id)).slice(0, SWEEP_BATCH * 2).forEach(([, url]) => queueVideoCheck(url));
+		}
 	};
 	sweeping = setInterval(() => void sweep().catch(() => {}), SWEEP_EVERY_MS);
 	(sweeping as { unref?: () => void }).unref?.();

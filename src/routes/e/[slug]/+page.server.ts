@@ -1,3 +1,4 @@
+import { videoCopies } from '$lib/server/videoArchive';
 import { error, fail } from '@sveltejs/kit';
 import { entityBySlug, requirePermission } from '$lib/server/db';
 import { dbMessage } from '$lib/server/forms';
@@ -113,6 +114,8 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		tags: (tags.data ?? []) as EntityTag[],
 		spaces: (spaces ?? []) as Space[],
 		sources: (sources ?? []) as SourceRow[],
+		/** YouTube videos' copies on PreserveTube, by video id (migration 0084; none on an older database) */
+		videoCopies: await videoCopies(sb, [...(sources ?? []).map((s) => s.url as string | null), mediaItem.data?.external_url]).catch((): Record<string, string | null> => ({})),
 		timelineFixes
 	};
 };

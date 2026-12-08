@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { youtubeId } from '$lib/youtube';
+	import VideoCopy from '$lib/components/VideoCopy.svelte';
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import { formatFuzzy, formatRange } from '$lib/time';
 
@@ -41,6 +43,20 @@
 			{#if s.repository}<tr><th>Repository</th><td>{s.repository}</td></tr>{/if}
 			{#if s.call_number}<tr><th>Call number</th><td class="mono">{s.call_number}</td></tr>{/if}
 			{#if s.url}<tr><th>URL</th><td><a href={s.url} target="_blank" rel="noopener">{s.url}</a></td></tr>{/if}
+			{#if youtubeId(s.url)}
+				<tr>
+					<th>Video</th>
+					<td>
+						{#if data.videoCopies[youtubeId(s.url)!]}
+							<a href={data.videoCopies[youtubeId(s.url)!]} target="_blank" rel="noopener">Kept on PreserveTube</a>
+							<span class="muted small">· the video itself, in case it's taken down</span>
+						{:else}
+							<span class="muted">Not on PreserveTube yet (the Internet Archive often keeps the page but not the video).</span>
+							{#if data.user}<VideoCopy url={s.url} copies={data.videoCopies} canEdit />{/if}
+						{/if}
+					</td>
+				</tr>
+			{/if}
 			{#if s.archive_url}
 				<tr>
 					<th>Archived</th>
