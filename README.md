@@ -565,6 +565,8 @@ Everything goes in as one import, listed under *Recent spreadsheet imports*, and
 
 **[docs/bundles.md](docs/bundles.md)** is the full reference: every field, how matching works, replacing sections and the CSV layout. **[docs/agents.md](docs/agents.md)** is for setting up research agents and scripts: an account and role, signing in with a token, the dry-run → import loop, keeping pages up to date, a brief to give an agent, and examples in Python and JavaScript. **[docs/api.md](docs/api.md)** describes every endpoint. Machine-readable: the bundle format as JSON Schema (`/api/schema/bundle.json`, [docs/bundle.schema.json](docs/bundle.schema.json)) and the API as OpenAPI 3.1 (`/api/openapi.json`, [docs/openapi.json](docs/openapi.json)).
 
+**Data & API** (`/developers`, linked in every page's footer) is the same for people building on a site: links to the schema, the vocabulary and the OpenAPI file, every field of a bundle (with its alternative spellings), the site's own kinds, conditions, facts, link types, tags and banners as tables, and an example to copy. The site's schema has **its vocabulary in it**: those lists are choices in the schema, each with its label and description, so a bundle with `"$schema": "https://your-site/api/schema/bundle.json"` autocompletes them in VS Code and a validator catches `"kind": "buliding"` or `"floors": "three"` before an import. `?vocab=0` gives the plain schema, for any Decaynet site.
+
 ### Records: many pages at once, as of a year
 
 **Admin → Records** (`/admin/records`, admins only: the *Manage records* permission) is a spreadsheet of pages for managing and auditing the data in bulk: filter, tick, edit, and every edit is dated and cited for you.
@@ -908,7 +910,7 @@ docs/agents.md                   research agents and scripts: accounts, tokens, 
 docs/api.md                      the HTTP API, endpoint by endpoint
 docs/bundle.schema.json          the page bundle as JSON Schema (npm run docs:schemas writes it)
 docs/openapi.json                the API as OpenAPI 3.1 (likewise)
-src/lib/apiSchemas.ts            where both come from (also served at /api/schema/bundle.json, /api/openapi.json)
+src/lib/apiSchemas.ts            where both come from (also served at /api/schema/bundle.json, with the site's vocabulary put in, and /api/openapi.json)
 ROADMAP.md                       long-horizon tracker
 ```
 

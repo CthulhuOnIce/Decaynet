@@ -2691,6 +2691,10 @@
     "bundle": {
       "type": "object",
       "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "This schema's address (/api/schema/bundle.json on the site), so an editor checks and completes the file as you type. The import ignores it."
+        },
         "decaynet_bundle": {
           "type": "integer",
           "const": 1,

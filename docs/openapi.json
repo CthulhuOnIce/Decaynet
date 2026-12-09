@@ -240,6 +240,21 @@
             }
           },
           {
+            "name": "rename",
+            "in": "query",
+            "description": "A page found by its id or slug takes the name given (default true); its slug stays.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true",
+                "0",
+                "false"
+              ]
+            }
+          },
+          {
             "name": "private",
             "in": "query",
             "description": "New pages are private (default: the site's setting).",
@@ -4048,6 +4063,10 @@
       "bundle": {
         "type": "object",
         "properties": {
+          "$schema": {
+            "type": "string",
+            "description": "This schema's address (/api/schema/bundle.json on the site), so an editor checks and completes the file as you type. The import ignores it."
+          },
           "decaynet_bundle": {
             "type": "integer",
             "const": 1,
@@ -4327,6 +4346,10 @@
             "default": true
           },
           "match_names": {
+            "type": "boolean",
+            "default": true
+          },
+          "rename": {
             "type": "boolean",
             "default": true
           },

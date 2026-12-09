@@ -16,6 +16,12 @@ Bundles are made to be written by a script or a research agent with **very littl
 
 Machine-readable: the format as **JSON Schema 2020-12** ([bundle.schema.json](bundle.schema.json), served at
 `/api/schema/bundle.json`), and the API as **OpenAPI 3.1** ([openapi.json](openapi.json), `/api/openapi.json`).
+A site's own schema, at `/api/schema/bundle.json`, has **its vocabulary in it**: its kinds, conditions, link types,
+facts (each with its value type), tags, banner templates, event and district types and article statuses are lists
+to choose from, so an editor autocompletes them and a validator catches `"kind": "buliding"` or `"floors": "three"`.
+Put `"$schema": "https://your-site/api/schema/bundle.json"` at the top of a bundle and VS Code checks it as you type.
+`?vocab=0` gives the plain schema (the file here), for any site. Each site's **Data & API** page (`/developers`, linked
+in the footer) shows all of it for people: every field, the vocabulary as tables, and an example.
 Setting up a research agent or a script: [agents.md](agents.md). Every endpoint: [api.md](api.md).
 
 Contents: [Quick start](#quick-start) · [A bundle](#a-bundle) · [A page](#a-page) ·

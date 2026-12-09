@@ -419,7 +419,8 @@ curl -s "${origin}/api/bundle?kind=building&tag=movie-theater" -H "Authorization
 			></pre>
 		<p class="hint">The report says, for each page, what it matched (and how) or made, and what it added; an import made this way is listed above and can be undone.</p>
 		<p class="hint">
-			Machine-readable: the bundle's <a href="/api/schema/bundle.json" target="_blank" rel="noopener">JSON Schema</a> and the whole API in
+			Every field and this site's vocabulary: <a href="/developers">Data &amp; API</a>. Machine-readable: the bundle's
+			<a href="/api/schema/bundle.json" target="_blank" rel="noopener">JSON Schema</a> (with this site's kinds, conditions, facts, link types and tags) and the whole API in
 			<a href="/api/openapi.json" target="_blank" rel="noopener">OpenAPI</a>. Setting up an agent: <code>docs/agents.md</code> in the source code.
 		</p>
 	</section>

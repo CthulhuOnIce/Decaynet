@@ -193,6 +193,7 @@
 	<footer class="site-footer">
 		<span>{data.settings.site_name}</span>
 		<a href="/about">About</a>
+		<a href="/developers">Data &amp; API</a>
 		{#if data.settings.tips_enabled}<a href="/tip">Send a tip</a>{/if}
 		{#if analyticsOn && data.settings.analytics_ask_consent}<button type="button" class="linkish footer-link" onclick={() => analytics?.reopen()}>Analytics choices</button>{/if}
 		<span class="spacer"></span>

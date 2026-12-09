@@ -121,8 +121,9 @@ dates and source:
   builds the page's contents box, `{{banner|note}}` on its own line places a banner.
 - **Shapes** are GeoJSON in longitude/latitude (WGS 84).
 - Validate before sending, if you like: the schema is `GET /api/schema/bundle.json` (JSON Schema 2020-12).
-  It's stricter than the importer (which also reads common alternative field names), so a typo in a
-  field name shows up there.
+  It has the site's vocabulary in it (its kinds, conditions, link types, facts with their value types, tags), so a
+  typo in a field name, a kind or a tag shows up there. The importer is a little more forgiving (any case or
+  spacing), and the dry run is the final word.
 
 The full field reference is [docs/bundles.md](bundles.md).
 

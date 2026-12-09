@@ -33,6 +33,7 @@
 			You can use, study, share and modify it. If you run a modified version for others over a network, you must offer them its source too.
 		</p>
 		<p><a class="btn" href={s.source_code_url} target="_blank" rel="noopener">Get the source code</a></p>
+		<p>Building something with the data? <a href="/developers">Data &amp; API</a> describes the page bundle format, with its JSON Schema and this site's vocabulary.</p>
 		<p class="muted small">
 			Map data © OpenStreetMap contributors (ODbL) where the modern basemap is shown. Historical content is contributed
 			by this site's community; check each page's sources.

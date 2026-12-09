@@ -3,7 +3,8 @@
 The JSON endpoints a Decaynet site serves: the time-machine map's data, search, and whole pages in and
 out. The same API, machine-readable: **OpenAPI 3.1** at `GET /api/openapi.json`
 ([openapi.json](openapi.json)); the page bundle as **JSON Schema 2020-12** at
-`GET /api/schema/bundle.json` ([bundle.schema.json](bundle.schema.json)). For programs that write pages,
+`GET /api/schema/bundle.json`, with the site's vocabulary in it (`?vocab=0` for the plain one:
+[bundle.schema.json](bundle.schema.json)). For people, the site's `/developers` page shows the same. For programs that write pages,
 start with [agents.md](agents.md).
 
 | Endpoint | | Signed in |

@@ -283,6 +283,7 @@ const DEFS: Record<string, Schema> = {
 	bundle: {
 		type: 'object',
 		properties: {
+			$schema: { type: 'string', description: "This schema's address (/api/schema/bundle.json on the site), so an editor checks and completes the file as you type. The import ignores it." },
 			decaynet_bundle: { type: 'integer', const: 1, description: 'The format version.' },
 			exported: { type: 'string', format: 'date-time', description: 'Written by an export.' },
 			site: { type: 'string', description: 'Written by an export: the site it came from.' },
@@ -305,6 +306,158 @@ export const BUNDLE_SCHEMA: Schema = {
 	anyOf: [ref('bundle'), list(ref('page'), 'A list of pages.'), ref('page')],
 	$defs: DEFS
 };
+
+// ------------------------------------------------------------------ a site's own vocabulary
+type Term = { id: string; label: string; description?: string | null };
+/** What a site calls things (the part of /api/vocabulary the schema uses). */
+export interface BundleVocabulary {
+	kinds: Term[];
+	conditions: Term[];
+	link_types: (Term & { inverse_label?: string | null; subject_kinds?: string[] | null; object_kinds?: string[] | null })[];
+	facts: { id: string; label: string; value_type: string; unit?: string | null; applies_to?: string[] | null }[];
+	tags: { slug: string; label: string; path?: string }[];
+	banners: Term[];
+	event_types: Term[];
+	district_types: Term[];
+	article_statuses: Term[];
+}
+
+// the spellings the importer reads besides the id: the label, and either in another case or with
+// spaces for underscores ("Architect", "fire damaged"). It's forgiving; the schema lists them.
+const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+const cases = (x: string) => [x, x.toLowerCase(), cap(x.toLowerCase())];
+const spellingsOf = (t: { id: string; label: string }) => [...cases(t.label), ...cases(t.id.replace(/_/g, ' ')), cap(t.id)];
+
+/** One of a site's terms: each id (with its label and description, for editors' autocomplete),
+ *  or a label, which the importer reads as its id (case and spacing don't matter to it). */
+function choice(terms: Term[], what: string, keep: Schema = {}, more: Map<string, string> = new Map()): Schema {
+	if (!terms.length) return { type: 'string', ...keep };
+	const ids = new Set(terms.map((t) => t.id));
+	const labels = [...new Set([...terms.flatMap(spellingsOf), ...[...more.keys()].flatMap(cases)].filter((l) => l && !ids.has(l)))];
+	return {
+		...keep,
+		anyOf: [
+			...terms.map((t) => ({ const: t.id, title: t.label, ...(t.description ? { description: t.description } : {}) })),
+			...(labels.length ? [{ enum: labels, description: `A ${what}'s label, or its id in other words, read as the id.` }] : [])
+		]
+	};
+}
+
+/** A fact's value, by the fact's value type. */
+function factValue(f: BundleVocabulary['facts'][number]): Schema {
+	const unit = f.unit ? ` In ${f.unit}.` : '';
+	switch (f.value_type) {
+		case 'number':
+			return { anyOf: [{ type: 'number' }, { type: 'string', pattern: '^\\s*-?[0-9]+(\\.[0-9]+)?\\s*$' }], description: `${f.label}: a number.${unit} (A numeric string is read as one.)` };
+		case 'year':
+			return { ...DATE, description: `${f.label}: a year or date.` };
+		case 'url':
+			return { type: 'string', format: 'uri', description: `${f.label}: an address.` };
+		case 'boolean':
+			return { type: 'boolean', description: `${f.label}: true or false.` };
+		case 'text':
+			return { type: ['string', 'number'], description: `${f.label}: text.${unit}` };
+		default:
+			// a structured value (Vitro's camera): described in docs/bundles.md
+			return { description: `${f.label}: a ${f.value_type} value.` };
+	}
+}
+
+/**
+ * The page bundle schema with a site's vocabulary in it: kinds, conditions, link types, facts (each
+ * with its value type), tags, banner templates, event and district types and article statuses
+ * become lists to choose from, so an editor autocompletes them and a validator catches a typo
+ * before the import does. Served at /api/schema/bundle.json (?vocab=0 for the plain one).
+ */
+export function withVocabulary(v: BundleVocabulary, meta: { id: string; site: string }): Schema {
+	const defs = JSON.parse(JSON.stringify(DEFS)) as Record<string, { properties: Record<string, Schema> } & Schema>;
+	// each list once, in $defs (vocab_kind, vocab_condition…), and fields point at it
+	const vocab: Record<string, Schema> = {
+		vocab_kind: choice(v.kinds, 'kind', { description: "One of this site's kinds of page." }),
+		vocab_condition: choice(v.conditions, 'condition', { description: "One of this site's conditions." }),
+		vocab_fact: choice(
+			v.facts.map((f) => ({ id: f.id, label: f.label, description: [f.value_type, f.unit, f.applies_to?.length ? `for ${f.applies_to.join(', ')}` : ''].filter(Boolean).join(' · ') })),
+			'fact',
+			{ description: "One of this site's facts." }
+		),
+		vocab_link_type: choice(
+			v.link_types.map((r) => ({
+				id: r.id,
+				label: r.label,
+				description: [r.description, `${(r.subject_kinds ?? []).join(', ') || 'any'} → ${(r.object_kinds ?? []).join(', ') || 'any'}`, r.inverse_label ? `reverse: "${r.inverse_label}" (use direction "in", or the reverse label)` : '']
+					.filter(Boolean)
+					.join(' · ')
+			})),
+			'link type',
+			{ description: "One of this site's link types." },
+			new Map(v.link_types.filter((r) => r.inverse_label).map((r) => [r.inverse_label!, r.id]))
+		),
+		vocab_tag: choice(v.tags.map((t) => ({ id: t.slug, label: t.label, description: t.path })), 'tag', { description: "One of this site's tags, by slug or label." }),
+		vocab_banner: choice(v.banners, 'banner template', { description: "One of this site's banner templates." }),
+		vocab_event_type: choice(v.event_types, 'event type', { description: "One of this site's event types." }),
+		vocab_district_type: choice(v.district_types, 'district type', { description: "One of this site's district types." }),
+		vocab_article_status: choice(v.article_statuses, 'article status', { description: 'An article status.' })
+	};
+	const to = (name: string) => (keep: Schema) => ({ ...ref(name), ...keep });
+	const kinds = to('vocab_kind');
+	const conditions = to('vocab_condition');
+	const facts = to('vocab_fact');
+	const links = to('vocab_link_type');
+	const tags = to('vocab_tag');
+	const banners = to('vocab_banner');
+	/** replace a property, keeping its description ("Read as …" for an alias) */
+	const set = (def: string, props: string[], make: (keep: Schema) => Schema) => {
+		for (const k of props) {
+			const old = defs[def].properties[k];
+			if (old) defs[def].properties[k] = make(old.description ? { description: old.description } : {});
+		}
+	};
+	/** a "list of these, or a string" property: the string becomes the choice */
+	const short = (prop: string, make: (keep: Schema) => Schema) => {
+		const items = (defs.page.properties[prop] as { items?: { anyOf?: Schema[] } }).items;
+		if (items?.anyOf?.[0]) items.anyOf[0] = make(items.anyOf[0].description ? { description: items.anyOf[0].description } : {});
+	};
+
+	set('page', ['kind', 'type'], kinds);
+	set('link', ['target_kind', 'kind'], kinds);
+	set('page', ['event_type'], to('vocab_event_type'));
+	set('page', ['district_type'], to('vocab_district_type'));
+	set('condition', ['status', 'condition'], conditions);
+	short('conditions', conditions);
+	set('fact', ['key', 'fact'], facts);
+	set('link', ['predicate', 'type', 'relation', 'link'], links);
+	set('tag', ['tag', 'slug', 'label'], tags);
+	short('tags', tags);
+	set('banner', ['template'], banners);
+	short('banners', banners);
+	set('article', ['status'], to('vocab_article_status'));
+
+	// facts as an object: each of the site's facts by any spelling of it, with its value type (or
+	// that and dates), from $defs/vocab_fact_<id>
+	const byKey = (defs.page.properties.facts as { anyOf: Schema[] }).anyOf;
+	if (v.facts.length) {
+		const props: Record<string, Schema> = {};
+		for (const f of v.facts) {
+			const value = factValue(f);
+			vocab[`vocab_fact_${f.id}`] = { anyOf: [value, { allOf: [ref('fact'), { properties: { value } }] }] };
+			for (const k of new Set([f.id, ...spellingsOf(f)])) props[k] ??= ref(`vocab_fact_${f.id}`);
+		}
+		byKey[0] = {
+			type: 'object',
+			description: "The site's facts by id (or label), each a value or { value, from, until, source… }.",
+			properties: props,
+			propertyNames: { enum: Object.keys(props) }
+		};
+	}
+
+	return {
+		...BUNDLE_SCHEMA,
+		$id: meta.id,
+		title: `Decaynet page bundle: ${meta.site}`,
+		description: `${BUNDLE_SCHEMA.description} With ${meta.site}'s vocabulary: its ${v.kinds.length} kinds, ${v.conditions.length} conditions, ${v.link_types.length} link types, ${v.facts.length} facts and ${v.tags.length} tags. The plain schema, for any site: ?vocab=0.`,
+		$defs: { ...defs, ...vocab }
+	};
+}
 
 // ------------------------------------------------------------------ the import report
 const COUNTS: Schema = {
