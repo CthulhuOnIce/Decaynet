@@ -371,6 +371,7 @@ export type Permission =
 	| 'create_tags'
 	| 'review_tips'
 	| 'bulk_edit'
+	| 'manage_layers'
 	| 'moderate'
 	| 'clean_timelines'
 	| 'manage_users'
@@ -378,7 +379,7 @@ export type Permission =
 	| 'manage_records';
 
 /** Permissions that open the admin area (each section checks its own). */
-export const ADMIN_PERMS: Permission[] = ['manage_users', 'manage_settings', 'moderate', 'clean_timelines', 'manage_records'];
+export const ADMIN_PERMS: Permission[] = ['manage_users', 'manage_settings', 'moderate', 'clean_timelines', 'manage_records', 'manage_layers'];
 
 export interface SiteSettings {
 	site_name: string;
@@ -431,7 +432,6 @@ export interface SiteSettings {
 	/** how floors are numbered: 1 is the ground floor (US), or 0 is (UK, Europe) */
 	ground_floor?: 0 | 1;
 	/** aerial photo layers added in Site settings (see baselayers.ts) */
-	aerial_layers?: import('$lib/map/baselayers').SiteAerial[];
 	updated_at: string;
 }
 

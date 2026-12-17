@@ -1,9 +1,14 @@
 <script lang="ts">
-	// Insets cut out of the open sheet as sheets of their own (sub-maps), and the parts blanked out.
+	// Trimming the open sheet to its map (margins see-through), insets cut out of it as sheets of
+	// their own (sub-maps), and the parts blanked out.
 	import { boxAround, type Outline, type Sheet } from '$lib/workbench/alignment';
 
 	let {
 		cutting,
+		trimming,
+		keep,
+		ontrim,
+		onuntrim,
 		draft = $bindable(),
 		shape = $bindable(),
 		name = $bindable(),
@@ -20,6 +25,11 @@
 	}: {
 		/** the next drag on the scan cuts one out */
 		cutting: boolean;
+		/** the next drag on the scan trims the sheet to it */
+		trimming: boolean;
+		keep: Outline | null;
+		ontrim: () => void;
+		onuntrim: () => void;
 		draft: Outline | null;
 		shape: 'box' | 'lasso';
 		name: string;
@@ -39,15 +49,16 @@
 	const last = $derived(lastSub != null ? book.find((b) => b.id === lastSub) : undefined);
 </script>
 
-<div class="sheet-marks submaps">
+<div class="sheet-marks trim">
 	<div class="mark-row">
-		<span class="sw cut"></span>
-		<strong>Sub-maps</strong>
-		<button class="small-btn" class:on={cutting} aria-pressed={cutting} onclick={onstart} disabled={!!draft}>
-			{cutting ? 'Cancel' : 'Cut one out'}
+		<span class="sw keep"></span>
+		<strong>Trim</strong>
+		<button class="small-btn" class:on={trimming} aria-pressed={trimming} onclick={ontrim}>
+			{trimming ? 'Cancel' : keep ? 'Trim again' : 'Trim the margins'}
 		</button>
+		{#if keep}<button class="ghost small-btn" onclick={onuntrim} title="Show the whole sheet again">Untrim</button>{/if}
 	</div>
-	<div class="seg cut-shape" role="radiogroup" aria-label="Cut out with">
+	<div class="seg cut-shape" role="radiogroup" aria-label="Draw with">
 		<button class:on={shape === 'box'} role="radio" aria-checked={shape === 'box'} onclick={() => (shape = 'box')} title="Drag a box round it">Box</button>
 		<button
 			class:on={shape === 'lasso'}
@@ -56,6 +67,27 @@
 			onclick={() => (shape = 'lasso')}
 			title="Click its corners, or drag round it: for an inset that isn't a rectangle">Lasso</button
 		>
+	</div>
+	{#if keep && scanSize}
+		{@const bx = boxAround(keep, scanSize.width, scanSize.height)}
+		<p class="muted small">
+			Trimmed to {bx[2]} × {bx[3]} px{keep.length !== 4 ? ` (${keep.length} corners)` : ''}: {Math.round(100 - (100 * bx[2] * bx[3]) / (scanSize.width * scanSize.height))}% of
+			the sheet is see-through.
+		</p>
+	{/if}
+	<p class="hint">
+		Draw round the map itself (a <strong>box</strong> inside the margins, or a <strong>lasso</strong> along its edge): the margins, title and key go see-through,
+		so sheets placed side by side overlap without covering each other. It's kept in the alignment file, the book's export and a saved layer.
+	</p>
+</div>
+
+<div class="sheet-marks submaps">
+	<div class="mark-row">
+		<span class="sw cut"></span>
+		<strong>Sub-maps</strong>
+		<button class="small-btn" class:on={cutting} aria-pressed={cutting} onclick={onstart} disabled={!!draft}>
+			{cutting ? 'Cancel' : 'Cut one out'}
+		</button>
 	</div>
 	{#if draft}
 		<div class="crop-form">
@@ -94,6 +126,12 @@
 </div>
 
 <style>
+	.sw.keep {
+		border: 2px dashed #7bd389;
+	}
+	.trim {
+		margin-bottom: 10px;
+	}
 	.seg.cut-shape {
 		margin: 4px 0;
 	}

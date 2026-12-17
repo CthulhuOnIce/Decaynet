@@ -6,7 +6,7 @@
 	import type { Pin, ScaleBar } from '$lib/workbench/alignment';
 
 	type PinFitKind = FitKind | 'rigid' | 'one';
-	type Target = 'pin' | 'scale' | 'north' | 'crop';
+	type Target = 'pin' | 'scale' | 'north' | 'crop' | 'trim';
 	let {
 		pins,
 		pinSeq,
@@ -60,7 +60,7 @@
 		/** the street corner lookup */
 		crossing: Snippet;
 		/** cutting sub-maps out */
-		submaps: Snippet;
+		submaps?: Snippet;
 		onremovepin: (id: number) => void;
 		onclearpins: () => void;
 		/** turn the sheet about its one pin (degrees) */
@@ -88,6 +88,8 @@
 		<span class="sw north"></span> North arrow: click its {north.length === 1 ? 'head' : 'tail'} on the <strong>scan</strong>.
 	{:else if scanTarget === 'crop'}
 		<span class="sw cut"></span> Sub-map: drag a box round it on the <strong>scan</strong>.
+	{:else if scanTarget === 'trim'}
+		<span class="sw cut"></span> Trim: draw round the map on the <strong>scan</strong>, inside its margins.
 	{:else if waitingHasImg}
 		<span class="sw pin"></span> Pin {waitingMap}: now click the same spot on the <strong>map</strong>, or type the corner below.
 	{:else if waitingImg != null}
@@ -218,7 +220,7 @@
 		head.
 	</p>
 </div>
-{@render submaps()}
+{@render submaps?.()}
 <div class="field">
 	<label for="fk">Fit</label>
 	<select id="fk" bind:value={fitChoice}>

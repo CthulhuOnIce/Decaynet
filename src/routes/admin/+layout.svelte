@@ -12,6 +12,7 @@
 			can('manage_settings') && { href: '/admin/roles', label: 'Roles & permissions' },
 			can('moderate') && { href: '/admin/vocabulary', label: 'Vocabulary' },
 			can('moderate') && { href: '/admin/banners', label: 'Banners' },
+			can('manage_layers') && { href: '/admin/layers', label: 'Base layers' },
 			can('manage_settings') && { href: '/admin/settings', label: 'Site settings' }
 		].filter(Boolean) as { href: string; label: string; exact?: boolean }[]
 	);

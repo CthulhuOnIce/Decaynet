@@ -401,6 +401,11 @@
 		stroke: #5fd0e8;
 		fill: rgba(95, 208, 232, 0.12);
 	}
+	.cuts .keep {
+		stroke: #7bd389;
+		fill: none;
+		stroke-width: 2.5;
+	}
 	.cuts .mask {
 		stroke: #e0574a;
 		fill: url(#cut-hatch);

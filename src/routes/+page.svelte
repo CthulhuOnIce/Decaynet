@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { env } from '$env/dynamic/public';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
@@ -28,7 +29,7 @@
 	);
 	let basemap = $state(untrack(() => data.settings.basemap_mode));
 	// an aerial photo over the streets (kept in this browser)
-	const aerials = $derived(aerialsFor(data.settings));
+	const aerials = $derived(aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
 	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
 	let baseLoaded = false;
 	onMount(() => {

@@ -2,6 +2,7 @@ import { getRequestEvent } from '$app/server';
 import { error, redirect } from '@sveltejs/kit';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Entity, Permission, SiteSettings, TagRow, Vocabulary } from '$lib/types';
+import type { BaseLayerRow } from '$lib/map/baselayers';
 
 export async function entityBySlug(supabase: SupabaseClient, slug: string): Promise<Entity> {
 	const { data, error: err } = await supabase.from('entities').select('*').eq('slug', slug).maybeSingle();
@@ -26,11 +27,27 @@ export async function entityBySlug(supabase: SupabaseClient, slug: string): Prom
 const SITE_DATA_TTL = 60_000;
 let vocabCache: { at: number; value: Promise<Vocabulary> } | null = null;
 let settingsCache: { at: number; value: Promise<SiteSettings> } | null = null;
+let layersCache: { at: number; value: Promise<BaseLayerRow[]> } | null = null;
 
 /** Call after changing site settings or the vocabulary. */
 export function invalidateSiteData() {
 	vocabCache = null;
 	settingsCache = null;
+	layersCache = null;
+}
+
+/** The base layers switched on (see baselayers.ts), for every map's picker. */
+export function loadBaseLayers(supabase: SupabaseClient): Promise<BaseLayerRow[]> {
+	return cached(
+		layersCache,
+		(s) => (layersCache = s),
+		async () => {
+			const { data, error: err } = await supabase.from('base_layers').select('*').eq('enabled', true).order('sort');
+			// a database from before base layers (0085): none
+			if (err) return [];
+			return (data ?? []) as BaseLayerRow[];
+		}
+	);
 }
 
 function cached<T>(slot: { at: number; value: Promise<T> } | null, set: (s: { at: number; value: Promise<T> } | null) => void, load: () => Promise<T>) {

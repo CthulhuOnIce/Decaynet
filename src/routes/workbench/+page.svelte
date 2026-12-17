@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { env } from '$env/dynamic/public';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import './workbench.css';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -66,8 +67,10 @@
 		type ScanSize,
 		type Sheet
 	} from '$lib/workbench/alignment';
-	import { blankOut, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
+	import { blankOut, keepOnly, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
 	import { packBook } from '$lib/workbench/bookExport';
+	import SaveToLayer from '$lib/components/layers/SaveToLayer.svelte';
+	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
 	import { addToolLayers, hitAt, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
 	import { avg, featureVertices, holder, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
@@ -158,7 +161,7 @@
 		features: [...fc.features, ...spaceSlabs(fc.features, (data.settings.storey_height_ft ?? 12) * 0.3048)]
 	});
 	// an aerial photo over the streets (kept in this browser)
-	const aerials = aerialsFor(untrack(() => data.settings));
+	const aerials = $derived(aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
 	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
 	let baseLoaded = false;
 	/** the middle of the map: which aerials have pictures of it */
@@ -204,6 +207,17 @@
 	// Two ways to align a scan: drag its four corners, or match pins (control
 	// points) on the scan to the same spots on the map and fit the sheet to them.
 	let alignMode = $state<'corners' | 'pins'>('corners');
+	// Base map: open a scan, align it, trim it (and cut out insets), save it
+	type BmStep = 'open' | 'align' | 'trim' | 'save';
+	let bmStep = $state<BmStep>('open');
+	const BM_STEPS: { id: BmStep; label: string; tip: string }[] = [
+		{ id: 'open', label: 'Open', tip: 'The sheets of the book, and the year they show' },
+		{ id: 'align', label: 'Align', tip: 'Line the sheet up with the map: corners or pins' },
+		{ id: 'trim', label: 'Trim', tip: 'Trim the margins off, cut out insets' },
+		{ id: 'save', label: 'Save', tip: 'Save it as a base layer, or export the book' }
+	];
+	/** a local picture laid under the tracing, being put in place (Trace › Trace over) */
+	let placing = $state(false);
 	let pins = $state<Pin[]>([]);
 	let pinSeq = $state(0);
 	type FitChoice = 'auto' | FitKind | 'rigid';
@@ -346,6 +360,41 @@
 		const picked = [...(input.files ?? [])];
 		// so choosing the same file again opens it again
 		input.value = '';
+		await openFiles(picked);
+	}
+
+	/** A saved base layer's sheets (/workbench?layer=…): its kept scans, with their alignments, as a book. */
+	let savedLayer = $state('');
+	async function openSavedLayer(id: string) {
+		scanError = null;
+		scanBusy = 'Fetching the saved sheets…';
+		try {
+			const r = await fetch(`/api/layers?layer=${encodeURIComponent(id)}`);
+			if (!r.ok) throw new Error('That layer is gone.');
+			const j = (await r.json()) as { layer: { title: string; from_year: number | null }; sheets: { name: string; alignment: Record<string, unknown> | null; original_path: string | null }[] };
+			const kept = j.sheets.filter((s) => s.original_path);
+			if (!kept.length) throw new Error(`“${j.layer.title}” has no kept scans to open (they weren't kept when it was saved).`);
+			const files: File[] = [];
+			for (const [i, s] of kept.entries()) {
+				scanBusy = `Fetching ${s.name} (${i + 1} of ${kept.length})…`;
+				const b = await fetch(`${(env.PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '')}/storage/v1/object/public/layers/${s.original_path!.split('/').map(encodeURIComponent).join('/')}`);
+				if (!b.ok) throw new Error(`${s.name} couldn't be fetched.`);
+				files.push(new File([await b.blob()], s.name));
+			}
+			const bookJson = { decaynet_book: 1, sheets: kept.map((s) => ({ ...(s.alignment ?? {}), file: s.name })) };
+			files.push(new File([JSON.stringify(bookJson)], 'book.json', { type: 'application/json' }));
+			savedLayer = id;
+			if (j.layer.from_year) depictsYear = String(j.layer.from_year);
+			scanBusy = null;
+			await openFiles(files);
+		} catch (err) {
+			scanError = `Couldn't open the saved layer: ${(err as Error).message}`;
+		} finally {
+			scanBusy = null;
+		}
+	}
+
+	async function openFiles(picked: File[]) {
 		if (!picked.length || !map) return;
 		scanError = null;
 		bookNote = null;
@@ -449,7 +498,13 @@
 				}
 			}
 			tileUrl = '';
-			aligning = true;
+			// a picture laid under the tracing goes straight to being put in place; in Base map, a
+			// sheet opens to be aligned (or trimmed, going through a book trimming)
+			if (tool === 'trace') {
+				placing = true;
+				alignMode = 'corners';
+			} else if (bmStep !== 'trim') bmStep = 'align';
+			aligning = tool === 'trace' || bmStep === 'align';
 			panelOpen = false;
 			resetAlignment();
 			current = id;
@@ -494,7 +549,7 @@
 		for (const s of sheets) {
 			if (!s.alignment?.aligned || s.thumb || !/\.(png|jpe?g|webp|gif)$/i.test(s.name)) continue;
 			try {
-				const t = await thumbnail(s.file, s.alignment.masks ?? [], s.alignment.width);
+				const t = await thumbnail(s.file, s.alignment.masks ?? [], s.alignment.width, s.alignment.keep ?? null);
 				const live = book.find((x) => x.id === s.id);
 				if (live && !live.thumb && live.id !== current) live.thumb = t;
 				else URL.revokeObjectURL(t);
@@ -587,7 +642,8 @@
 			north_arrow: north.length === 2 ? ($state.snapshot(north) as [XY, XY]) : null,
 			aligned: scanAligned,
 			...cropFields(book.find((s) => s.id === current), book),
-			...(masks.length ? { masks: $state.snapshot(masks) as Outline[] } : {})
+			...(masks.length ? { masks: $state.snapshot(masks) as Outline[] } : {}),
+			...(keep ? { keep: $state.snapshot(keep) as Outline } : {})
 		};
 	}
 
@@ -609,10 +665,9 @@
 		pinSeq = pins.length;
 		if (a.scale_bar) scaleBar = { pts: a.scale_bar.image.map(px), length: a.scale_bar.length, unit: a.scale_bar.unit };
 		if (a.north_arrow) north = a.north_arrow.map(px);
-		if (a.masks?.length) {
-			masks = a.masks.map((o) => o.map(px));
-			renderMasks();
-		}
+		if (a.masks?.length) masks = a.masks.map((o) => o.map(px));
+		if (a.keep) keep = a.keep.map(px);
+		if (a.masks?.length || a.keep) renderMasks();
 		scanAligned = a.aligned;
 		placeMarkers();
 		if (fly) {
@@ -655,6 +710,8 @@
 	// turn. Cut it out (a box on the scan) and it becomes a sheet of its own in the book, aligned on
 	// its own; on the sheet it came from it's blanked out, so it doesn't cover the wrong place.
 	let masks = $state<Outline[]>([]);
+	/** the open sheet trimmed to its map: outside this outline is see-through (margins, title, index) */
+	let keep = $state<Outline | null>(null);
 	let cropDraft = $state<Outline | null>(null);
 	/** cut out with a box, or a lasso (an inset that isn't a rectangle: a box and a triangle, say) */
 	let cutShape = $state<'box' | 'lasso'>('box');
@@ -666,13 +723,13 @@
 	let maskSeq = 0;
 
 
-	/** Show the open sheet with its cut-out parts blanked (see-through). */
+	/** Show the open sheet with its cut-out parts blanked, and its margins if it's trimmed (see-through). */
 	async function renderMasks() {
 		const s = scan;
 		if (!s) return;
 		const base = s.baseUrl;
 		const my = ++maskSeq;
-		if (!masks.length) {
+		if (!masks.length && !keep) {
 			if (s.url !== base) {
 				URL.revokeObjectURL(s.url);
 				s.url = base;
@@ -686,6 +743,7 @@
 		const g = c.getContext('2d')!;
 		g.drawImage(img, 0, 0, s.width, s.height);
 		blankOut(g, masks);
+		keepOnly(g, keep);
 		const blob = await pngOf(c);
 		// another sheet opened, or the masks changed again, meanwhile
 		if (my !== maskSeq || scan?.baseUrl !== base) return;
@@ -694,12 +752,32 @@
 	}
 
 	function startCrop() {
-		alignMode = 'pins';
-		aligning = true;
 		cropDraft = null;
 		lastSub = null;
 		scanTarget = scanTarget === 'crop' ? 'pin' : 'crop';
 	}
+	// ---------------------------------------------------------------- trimming
+	// A Sanborn sheet's map sits inside wide margins (and a title, a key, an index). Placed next to
+	// each other the sheets overlap, and each one's margins would cover its neighbour: trim the sheet
+	// to its map (a box or lasso round the neat line) and the rest goes see-through.
+	function startTrim() {
+		cropDraft = null;
+		scanTarget = scanTarget === 'trim' ? 'pin' : 'trim';
+	}
+	function trimDrawn(o: Outline) {
+		if (scanTarget !== 'trim' || !scan) return;
+		keep = o.map(([x, y]) => [Math.min(scan!.width, Math.max(0, x)), Math.min(scan!.height, Math.max(0, y))] as XY);
+		scanTarget = 'pin';
+		panelOpen = true;
+		renderMasks();
+	}
+	function untrim() {
+		keep = null;
+		renderMasks();
+	}
+	/** a box or lasso drawn on the scan: a trim, or a sub-map */
+	const scanDrawn = (o: Outline) => (scanTarget === 'trim' ? trimDrawn(o) : cutDrawn(o));
+
 	function cutDrawn(o: Outline) {
 		if (scanTarget !== 'crop' || !scan) return;
 		cropDraft = o;
@@ -931,7 +1009,9 @@
 	}
 
 	// ---------------------------------------------------------------- pin alignment
-	const pinning = $derived(tool === 'overlay' && !!scan && aligning && alignMode === 'pins');
+	const pinning = $derived(tool === 'overlay' && !!scan && aligning && alignMode === 'pins' && bmStep === 'align');
+	/** the scan beside the map: pinning, or trimming and cutting out (step 3) */
+	const splitView = $derived(pinning || (tool === 'overlay' && !!scan && bmStep === 'trim'));
 	const pairs = $derived(pins.filter((p) => p.img && p.map));
 
 	// The sheet's scale bar and north arrow, drawn on the scan: with them one pin is enough (a street
@@ -939,7 +1019,7 @@
 	let scaleBar = $state<ScaleBar>({ pts: [], length: null, unit: 'ft' });
 	let north = $state<XY[]>([]);
 	/** what a click on the scan does */
-	let scanTarget = $state<'pin' | 'scale' | 'north' | 'crop'>('pin');
+	let scanTarget = $state<'pin' | 'scale' | 'north' | 'crop' | 'trim'>('pin');
 	let scaleInput = $state<HTMLInputElement | null>(null);
 	/** One pin: the sheet turns (radians, clockwise) and, without a scale bar, scales about it. */
 	let turnTh = $state(0);
@@ -1027,9 +1107,17 @@
 					? cutShape === 'lasso'
 						? 'Click its corners, or drag round it; click the first corner to close'
 						: 'Drag a box round the part to cut out'
-					: null
+					: scanTarget === 'trim'
+						? cutShape === 'lasso'
+							? "Click round the map's edge (its neat line); click the first corner to close"
+							: 'Drag a box round the map, inside the margins'
+						: null
 	);
-	const scanBoxes = $derived([...masks.map((pts) => ({ pts, kind: 'mask' })), ...(cropDraft ? [{ pts: cropDraft, kind: 'draft' }] : [])]);
+	const scanBoxes = $derived([
+		...(keep ? [{ pts: keep, kind: 'keep' }] : []),
+		...masks.map((pts) => ({ pts, kind: 'mask' })),
+		...(cropDraft ? [{ pts: cropDraft, kind: 'draft' }] : [])
+	]);
 	/** A click on the scan: a pin's spot, or a point of the scale bar or north arrow being drawn. */
 	function scanClick(img: XY) {
 		if (scanTarget === 'scale') {
@@ -1133,6 +1221,7 @@
 		fitChoice = 'auto';
 		crossProblem = null;
 		masks = [];
+		keep = null;
 		cropDraft = null;
 	}
 
@@ -1328,7 +1417,7 @@
 	// ---------------------------------------------------------------- drawing (trace + area)
 	let drawMode = $state<'polygon' | 'line' | 'point'>('polygon');
 	let pts = $state<[number, number][]>([]);
-	const drawing = $derived(tool === 'trace');
+	const drawing = $derived(tool === 'trace' && !placing);
 	const effectiveMode = $derived(drawMode);
 	const geometry = $derived.by((): GeoJSON.Geometry | null => {
 		if (effectiveMode === 'point') return pts.length ? { type: 'Point', coordinates: pts[pts.length - 1] } : null;
@@ -1794,7 +1883,7 @@
 		resizeObs = new ResizeObserver(() => {
 			const w = mapEl.clientWidth;
 			const h = mapEl.clientHeight;
-			const layout = `${focus}|${selectFocus}|${pinning}`;
+			const layout = `${focus}|${selectFocus}|${splitView}`;
 			map?.resize();
 			top?.resize();
 			// Only the bottom bar grew or shrank (same layout, same width): resizing keeps the centre,
@@ -1897,6 +1986,12 @@
 			applyOverlay();
 			applyView();
 			refresh();
+			// a saved base layer's sheets, to align, trim or add to again
+			const layer = page.url.searchParams.get('layer');
+			if (layer) {
+				tool = 'overlay';
+				openSavedLayer(layer);
+			}
 		});
 	});
 
@@ -1980,10 +2075,30 @@
 		void [ready, layerRows.map((r) => r.key).join()];
 		untrack(applyOrder);
 	});
-	// Hide handles while drawing so clicks land on the map
+	// Hide handles while drawing so clicks land on the map (unless a picture under it is being placed)
 	$effect(() => {
-		if (tool === 'trace') aligning = false;
+		if (tool === 'trace' && !placing) aligning = false;
+		if (tool !== 'trace') untrack(() => (placing = false));
 	});
+	// Base map's steps: the handles while aligning; the scan beside the map while trimming
+	$effect(() => {
+		const st = bmStep;
+		untrack(() => {
+			if (tool !== 'overlay' || !scan) return;
+			aligning = st === 'align';
+			if (st !== 'trim' && (scanTarget === 'trim' || scanTarget === 'crop')) scanTarget = 'pin';
+		});
+	});
+	/** the book's placed sheets, to save as a base layer */
+	const bookSheetsToSave = $derived(
+		tool === 'overlay' && bmStep === 'save'
+			? book.flatMap((s) => {
+					const a = s.id === current ? alignmentNow() : s.alignment;
+					const placed = s.id === current ? scanAligned : s.aligned;
+					return a && placed ? [{ name: s.name, file: s.file, alignment: { ...a, file: s.name, ...cropFields(s, book) } }] : [];
+				})
+			: []
+	);
 	$effect(() => {
 		void [geometry, pts.length];
 		untrack(drawDraft);
@@ -2098,7 +2213,7 @@
 	}
 
 	const TOOLS: { id: Tool; label: string; ok: boolean }[] = $derived([
-		{ id: 'overlay', label: 'Scan', ok: true },
+		{ id: 'overlay', label: 'Base map', ok: true },
 		{ id: 'trace', label: 'Trace', ok: can('edit_content') },
 		{ id: 'import', label: 'Import', ok: can('bulk_edit') },
 		{ id: 'vitro', label: 'Vitro', ok: true }
@@ -2106,7 +2221,7 @@
 	const msg = $derived(form && form.tool === tool ? form : null);
 	// on a phone, selecting takes the screen like aligning does (the bar holds the bulk actions)
 	const selectFocus = $derived(narrow && (selecting || selected.length > 0));
-	const focus = $derived(!selectFocus && narrow && tool === 'overlay' && !!scan && aligning && !panelOpen);
+	const focus = $derived(!selectFocus && narrow && tool === 'overlay' && !!scan && aligning && bmStep === 'align' && !panelOpen);
 	const spatialKinds = $derived(data.vocab.kinds.filter((k) => !['person', 'organization', 'event', 'media'].includes(k.id)));
 </script>
 
@@ -2145,12 +2260,12 @@
 			{/if}
 		</div>
 
-		<!-- ======================= SCAN (session only) ======================= -->
+		<!-- ======================= BASE MAP (scans: open, align, trim, save) ======================= -->
 		{#if tool === 'overlay'}
 			{#if !scan && !tileUrl}
 				<p class="hint">
-					Lay a Sanborn sheet, plat, aerial or any scanned map over the data to line things up and trace from it.
-					<strong>Scans stay in your browser for this session only</strong>: nothing is uploaded or published.
+					Make a base map from a Sanborn sheet, plat, aerial or any scanned map: open it, line it up, trim its margins, then trace from it or save it as a
+					base layer for everyone. <strong>Scans stay in your browser</strong> until you save one as a layer.
 				</p>
 			{/if}
 			{#if scanError}<p class="notice error small" role="alert">{scanError}</p>{/if}
@@ -2174,7 +2289,7 @@
 				</p>
 				{#if book.length}{@render bookUI()}{/if}
 				<h3><label for="tile-url">…or a tile layer</label></h3>
-				<p class="hint">Already georeferenced in Map Warper, Allmaps or similar? Paste its XYZ URL.</p>
+				<p class="hint">Already georeferenced in Map Warper, Allmaps or similar? Paste its XYZ URL (or add it for everyone under Administration › Base layers).</p>
 				<div class="row">
 					<input id="tile-url" bind:value={tileInput} placeholder={'https://…/{z}/{x}/{y}.png'} style="flex: 1" />
 					<button onclick={useTiles}>Use</button>
@@ -2183,110 +2298,148 @@
 				<div class="scan-card">
 					<div class="scan-head">
 						<strong class="scan-name">{scan ? scan.name : 'Tile layer'}</strong>
-						<span class="session" title="Not uploaded or saved anywhere; gone when you close the page">this session only</span>
+						<span class="session" title="Not uploaded or saved anywhere until you save it as a layer; gone when you close the page">in this browser</span>
 					</div>
 					{#if scan && scanNote}<p class="hint scan-note">{scanNote}</p>{/if}
-					{#if scan && scanGeo}
-						<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />
-					{/if}
 					<div class="row scan-actions">
-						{#if scan}
-							{#if aligning}
-								<button class="primary" onclick={() => (aligning = false)}>Finish aligning</button>
-							{:else}
-								<button onclick={() => ((aligning = true), (panelOpen = false))} title="Show the corner handles or pins to line the scan up">Align scan</button>
-							{/if}
-						{/if}
 						{#if scan && book.length > 1}
-							<button class:primary={!aligning} onclick={nextSheet} title="Keep this one where it is and open the next sheet to align">
-								{nextUp ? 'Next sheet →' : 'Next sheet'}
-							</button>
+							<button onclick={nextSheet} title="Keep this one where it is and open the next sheet">{nextUp ? 'Next sheet →' : 'Next sheet'}</button>
 						{/if}
 						<button class="ghost danger-btn" onclick={removeScan} title="Take the scan off the map">Remove {book.length > 1 ? 'sheet' : 'scan'}</button>
 					</div>
 				</div>
-				{#if scan}{@render bookUI()}{/if}
-				<div class="field">
-					<label for="dy">Scan shows the year</label>
-					<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && (year = Number(depictsYear))} />
-					<p class="hint">Moves the time slider and pre-fills dates on traced shapes.</p>
-				</div>
+				{#if scan}
+					<div class="steps" role="tablist" aria-label="Making the base map">
+						{#each BM_STEPS as s, i (s.id)}
+							<button role="tab" aria-selected={bmStep === s.id} class:on={bmStep === s.id} onclick={() => (bmStep = s.id)} title={s.tip}><span class="n">{i + 1}</span> {s.label}</button>
+						{/each}
+					</div>
+				{/if}
 
-				{#if scan && aligning}
-					<section class="aligning" aria-labelledby="aligning-h">
-						<h3 id="aligning-h">Aligning</h3>
-						<div class="field">
-							<label for="op">Scan opacity {Math.round(opacity * 100)}%</label>
-							<input id="op" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe'} />
+				{#if !scan || bmStep === 'open'}
+					{#if scan && scanGeo}
+						<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />
+					{/if}
+					{#if scan}{@render bookUI()}{/if}
+					<div class="field">
+						<label for="dy">Scan shows the year</label>
+						<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && (year = Number(depictsYear))} />
+						<p class="hint">Moves the time slider and pre-fills dates on traced shapes.</p>
+					</div>
+					{#if scan}<button class="primary" onclick={() => (bmStep = 'align')}>Align it →</button>{/if}
+				{/if}
+
+				{#if scan && bmStep === 'align'}
+					{#if !aligning}
+						<p class="hint">{scanAligned ? 'Placed.' : 'Not placed yet.'} Show the handles to adjust it.</p>
+						<div class="row">
+							<button onclick={() => ((aligning = true), (panelOpen = false))}>Adjust alignment</button>
+							<button class="primary" onclick={() => (bmStep = 'trim')}>Trim it →</button>
 						</div>
-						<div class="seg" role="radiogroup" aria-label="Align by">
-							<button role="radio" aria-checked={alignMode === 'corners'} class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
-							<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
-						</div>
-						{#if alignMode === 'corners'}
-							<p class="hint">Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet. Lower the opacity to see streets beneath.</p>
-							<div class="row nudges">
-								<button title="Rotate left" aria-label="Rotate left 1°" onclick={() => transform(-1, 1)}>⟲ 1°</button>
-								<button title="Rotate right" aria-label="Rotate right 1°" onclick={() => transform(1, 1)}>⟳ 1°</button>
-								<button title="Rotate left a little" aria-label="Rotate left 0.2°" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
-								<button title="Rotate right a little" aria-label="Rotate right 0.2°" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
-								<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
-								<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
+					{:else}
+						<section class="aligning" aria-labelledby="aligning-h">
+							<h3 id="aligning-h">Aligning</h3>
+							<div class="field">
+								<label for="op">Scan opacity {Math.round(opacity * 100)}%</label>
+								<input id="op" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe'} />
 							</div>
-							{@render subMapUI()}
-						{:else}
-							<PinAlign
-								{pins}
-								{pinSeq}
-								pairsCount={pairs.length}
-								firstPairId={pairs[0]?.id}
-								{residuals}
-								{rms}
-								fit={pinFit}
-								{fitKind}
-								{needPins}
-								{metresPerPx}
-								{northOff}
-								{waitingImg}
-								{waitingMap}
-								scanSize={scan}
-								bind:scanTarget
-								bind:scaleBar
-								bind:north
-								bind:fitChoice
-								bind:scaleInput
-								onremovepin={removePin}
-								onclearpins={clearPins}
-								onturn={turnBy}
-								onscale={scaleBy}
-								onapplyscale={applyScale}
-								onclearscale={clearScaleBar}
-								onclearnorth={clearNorth}
-							>
-								{#snippet crossing()}{@render crossingForm('xq')}{/snippet}
-								{#snippet submaps()}{@render subMapUI()}{/snippet}
-							</PinAlign>
-						{/if}
-						{#if narrow}
-							<button class="primary" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>
-						{/if}
+							<div class="seg" role="radiogroup" aria-label="Align by">
+								<button role="radio" aria-checked={alignMode === 'corners'} class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
+								<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
+							</div>
+							{#if alignMode === 'corners'}
+								<p class="hint">Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet. Lower the opacity to see streets beneath.</p>
+								<div class="row nudges">
+									<button title="Rotate left" aria-label="Rotate left 1°" onclick={() => transform(-1, 1)}>⟲ 1°</button>
+									<button title="Rotate right" aria-label="Rotate right 1°" onclick={() => transform(1, 1)}>⟳ 1°</button>
+									<button title="Rotate left a little" aria-label="Rotate left 0.2°" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
+									<button title="Rotate right a little" aria-label="Rotate right 0.2°" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
+									<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
+									<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
+								</div>
+							{:else}
+								<PinAlign
+									{pins}
+									{pinSeq}
+									pairsCount={pairs.length}
+									firstPairId={pairs[0]?.id}
+									{residuals}
+									{rms}
+									fit={pinFit}
+									{fitKind}
+									{needPins}
+									{metresPerPx}
+									{northOff}
+									{waitingImg}
+									{waitingMap}
+									scanSize={scan}
+									bind:scanTarget
+									bind:scaleBar
+									bind:north
+									bind:fitChoice
+									bind:scaleInput
+									onremovepin={removePin}
+									onclearpins={clearPins}
+									onturn={turnBy}
+									onscale={scaleBy}
+									onapplyscale={applyScale}
+									onclearscale={clearScaleBar}
+									onclearnorth={clearNorth}
+								>
+									{#snippet crossing()}{@render crossingForm('xq')}{/snippet}
+								</PinAlign>
+							{/if}
+							{#if narrow}
+								<button class="primary" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>
+							{:else}
+								<button class="primary" onclick={() => (bmStep = 'trim')}>Done: trim it →</button>
+							{/if}
+						</section>
+					{/if}
+				{/if}
+
+				{#if scan && bmStep === 'trim'}
+					<section class="aligning" aria-label="Trim and cut out">
+						<p class="hint">
+							On the scan beside the map: trim the margins, title and index off so neighbouring sheets overlap cleanly, and cut out insets (a block
+							shown somewhere else) as sheets of their own.
+						</p>
+						{@render subMapUI()}
+						<button class="primary" onclick={() => (bmStep = 'save')}>Done: save it →</button>
 					</section>
 				{/if}
-				{#if scan}
-					<details class="align-file">
-						<summary>Alignment file</summary>
+
+				{#if scan && bmStep === 'save'}
+					<section class="save-step" aria-label="Save">
+						<h3>Save as a base layer</h3>
+						{#if can('manage_layers')}
+							<p class="hint">
+								Everyone gets it under the map and on each building's page. {bookSheetsToSave.length} of {book.length} sheet{book.length === 1 ? ' is' : 's are'} placed.
+							</p>
+							<SaveToLayer bind:target={savedLayer} sheets={bookSheetsToSave} title={bookName(book.map((s) => s.name)).replace(/[-_]+/g, ' ')} year={depictsYear} />
+						{:else}
+							<p class="hint">Saving a base layer for everyone needs the “Manage base layers” permission: export the book and send it to an editor who has it.</p>
+						{/if}
+						<h3>Or keep it yourself</h3>
 						<div class="row">
-							<button class="ghost" onclick={exportAlignment} title="Download the corner positions as a small JSON file">Save alignment file</button>
-							<label class="btn ghost filebtn">
-								Load alignment
-								<input type="file" accept=".json,application/json" onchange={importAlignment} />
-							</label>
+							<button onclick={exportBook} disabled={!!bookBusy}>{bookBusy ?? 'Export the book (zip)'}</button>
+							<label class="check"><input type="checkbox" bind:checked={bookImages} /> with the scans</label>
 						</div>
-						<p class="hint">Alignment files keep your work between sessions; the scan itself never leaves your computer.</p>
-					</details>
+						<details class="align-file">
+							<summary>Alignment file (this sheet)</summary>
+							<div class="row">
+								<button class="ghost" onclick={exportAlignment} title="Download the corner positions as a small JSON file">Save alignment file</button>
+								<label class="btn ghost filebtn">
+									Load alignment
+									<input type="file" accept=".json,application/json" onchange={importAlignment} />
+								</label>
+							</div>
+							<p class="hint">Alignment files keep your work between sessions; the scan itself never leaves your computer.</p>
+						</details>
+					</section>
 				{/if}
-				{#if !(scan && aligning)}
-					<button class="primary start-tracing" onclick={() => (tool = 'trace')}>Start tracing →</button>
+				{#if !(scan && aligning) || bmStep === 'save'}
+					<button class="primary start-tracing" onclick={() => (tool = 'trace')}>Trace over it →</button>
 					<p class="hint">Opacity, swipe and what's shown are under <strong>View</strong> on the map.</p>
 				{/if}
 			{/if}
@@ -2294,6 +2447,7 @@
 
 		<!-- ======================= TRACE ======================= -->
 		{#if tool === 'trace'}
+			{@render underlayUI()}
 			<TracePanel
 				{data}
 				{narrow}
@@ -2332,8 +2486,8 @@
 		{/if}
 	</aside>
 
-	<div class="stage" class:split={pinning}>
-		{#if pinning && scan}
+	<div class="stage" class:split={splitView}>
+		{#if splitView && scan}
 			<div class="scanpane" class:await={pinStep.where === 'scan' || scanTarget !== 'pin'}>
 				<ScanPinView
 					url={scan.url}
@@ -2343,12 +2497,12 @@
 					waiting={waitingImg != null && !(waitingMap != null && pins.find((p) => p.id === waitingMap)?.img) ? waitingImg : null}
 					lines={scanLines}
 					tip={scanTip}
-					boxing={scanTarget === 'crop' && cutShape === 'box'}
-					lassoing={scanTarget === 'crop' && cutShape === 'lasso'}
+					boxing={(scanTarget === 'crop' || scanTarget === 'trim') && cutShape === 'box'}
+					lassoing={(scanTarget === 'crop' || scanTarget === 'trim') && cutShape === 'lasso'}
 					boxes={scanBoxes}
-					onbox={(b) => cutDrawn(rectOutline(b))}
-					onlasso={cutDrawn}
-					onpin={scanClick}
+					onbox={(b) => scanDrawn(rectOutline(b))}
+					onlasso={scanDrawn}
+					onpin={(p) => bmStep === 'align' && scanClick(p)}
 					onmove={moveImgPin}
 				/>
 			</div>
@@ -2520,9 +2674,45 @@
 	/>
 {/snippet}
 
+{#snippet underlayUI()}
+	<details class="underlay" open={!!scan || !!tileUrl}>
+		<summary>Trace over{scan ? `: ${scan.name}` : aerial ? `: ${aerial.label}` : ': the street map'}</summary>
+		<div class="field"><AerialPicker id="tr-aerial" {aerials} {year} at={mapCenter} bind:aerial={base.aerial} bind:opacity={base.opacity} /></div>
+		{#if scan}
+			<div class="field">
+				<label for="tr-op">{scan.name}: {Math.round(opacity * 100)}%</label>
+				<input id="tr-op" type="range" min="0" max="1" step="0.05" bind:value={opacity} />
+			</div>
+			<div class="row">
+				{#if placing}
+					<button class="primary" onclick={() => ((placing = false), (aligning = false), (scanAligned = true))}>Done placing</button>
+				{:else}
+					<button onclick={() => ((placing = true), (alignMode = 'corners'), (aligning = true))} title="Drag its corners again">Move it</button>
+				{/if}
+				<button class="ghost danger-btn" onclick={removeScan}>Remove</button>
+			</div>
+			{#if placing}
+				<p class="hint">Drag its <span class="sw corner"></span> corners onto the walls or streets they match; drag <span class="sw move"></span> to move it. Tracing waits until you're done.</p>
+			{/if}
+		{:else}
+			<label class="lbl" for="tr-pic">Lay a picture from your disk</label>
+			<input id="tr-pic" type="file" accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
+			{#if scanBusy}<p class="notice small" role="status">{scanBusy}</p>{/if}
+			<p class="hint">
+				A floor plan, a fire-escape diagram, a photo of a plan: put it roughly in place and trace rooms from it. It stays in this browser and isn't saved. To
+				line a map up exactly (or save it for everyone), use <button class="link" onclick={() => (tool = 'overlay')}>Base map</button>.
+			</p>
+		{/if}
+	</details>
+{/snippet}
+
 {#snippet subMapUI()}
 	<SubMaps
 		cutting={scanTarget === 'crop'}
+		trimming={scanTarget === 'trim'}
+		{keep}
+		ontrim={startTrim}
+		onuntrim={untrim}
 		bind:draft={cropDraft}
 		bind:shape={cutShape}
 		bind:name={cropName}
@@ -2715,6 +2905,58 @@
 	}
 	.map-tl > :global(*) {
 		pointer-events: auto;
+	}
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		gap: 2px;
+		margin: 10px 0;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		padding: 2px;
+	}
+	.steps button {
+		border: 0;
+		background: none;
+		padding: 6px 2px;
+		font-size: 0.85rem;
+		border-radius: 6px;
+		white-space: nowrap;
+	}
+	.steps button.on {
+		background: var(--accent, #c2562b);
+		color: #fff;
+	}
+	.steps .n {
+		opacity: 0.7;
+		font-size: 0.75rem;
+	}
+	.underlay {
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		padding: 6px 10px;
+		margin: 0 0 12px;
+	}
+	.underlay summary {
+		font-weight: 600;
+		cursor: pointer;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.underlay .lbl {
+		display: block;
+		margin: 8px 0 4px;
+		font-size: 0.9rem;
+	}
+	.save-step h3 {
+		margin: 14px 0 6px;
+	}
+	.save-step .check {
+		display: inline-flex;
+		gap: 4px;
+		align-items: center;
+		font-size: 0.88rem;
 	}
 	.scan-card {
 		display: grid;

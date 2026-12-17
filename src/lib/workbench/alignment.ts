@@ -32,6 +32,9 @@ export type Alignment = {
 	aligned: boolean;
 	/** parts blanked out of the sheet (cut out as sub-maps): outlines, in its pixels */
 	masks?: Outline[];
+	/** the part of the sheet that's map (its margins, title and index trimmed off), in its pixels:
+	 *  outside it is see-through, so the sheets next to it show where they overlap */
+	keep?: Outline;
 	/** a sub-map: the sheet it was cut from, and where (the box round it, and its outline), in that sheet's full-size pixels */
 	crop_of?: string;
 	crop?: Rect;
@@ -116,6 +119,7 @@ export function readAlignment(j: Record<string, unknown> | null): Alignment | nu
 		// alignment files from before books were all of aligned sheets
 		aligned: j.aligned !== false,
 		// masks: outlines (and boxes, as the first sub-maps saved them)
+		...(isOutline(j.keep) ? { keep: j.keep } : isRect(j.keep) ? { keep: rectOutline(j.keep) } : {}),
 		...(Array.isArray(j.masks) ? { masks: (j.masks as unknown[]).flatMap((m) => (isOutline(m) ? [m] : isRect(m) ? [rectOutline(m)] : [])) } : {}),
 		...(typeof j.crop_of === 'string' && isRect(j.crop)
 			? { crop_of: j.crop_of, crop: j.crop, ...(isOutline(j.crop_outline) ? { crop_outline: j.crop_outline } : {}) }

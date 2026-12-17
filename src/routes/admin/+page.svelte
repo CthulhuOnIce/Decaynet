@@ -48,6 +48,7 @@
 			},
 			can('manage_settings') && { href: '/admin/roles', title: 'Roles & permissions', text: 'What each role may do, including who can clean up timelines.' },
 			can('moderate') && { href: '/admin/vocabulary', title: 'Vocabulary', text: 'Kinds, conditions, relation types and attributes.' },
+			can('manage_layers') && { href: '/admin/layers', title: 'Base layers', text: 'Aerial photos and old maps under the map: add one from any map service, or save a workbench book.' },
 			can('manage_settings') && { href: '/admin/settings', title: 'Site settings', text: 'Name, region and map, sign-ups, tips and captcha, secrets.' },
 			can('bulk_edit') && {
 				href: '/import',

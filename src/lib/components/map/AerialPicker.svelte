@@ -1,6 +1,8 @@
 <script lang="ts">
-	// Which aerial photo shows over the streets: none, one flight, or "match the year" (the newest
-	// flown by the map's year), and how strongly.
+	// Which base layer shows over the streets (an aerial photo, a fire-insurance map…): none, one, or
+	// "match the year" (the newest made by the map's year), and how strongly. The list is the site's
+	// (Administration → Base layers).
+	import { page } from '$app/state';
 	import { aerialForYear, covers, type Aerial } from '$lib/map/baselayers';
 
 	let {
@@ -14,7 +16,8 @@
 
 	const matched = $derived(aerialForYear(aerials, year, at));
 	const current = $derived(aerial === 'year' ? matched : (aerials.find((a) => a.id === aerial) ?? null));
-	const indiana = $derived(aerials.some((a) => a.indiana));
+	const indiana = $derived(aerials.some((a) => a.group === 'Indiana, statewide'));
+	const canEdit = $derived(page.data.perms?.includes('manage_layers'));
 	/** the aerials by source (the county's, the state's, the site's own, the national one), in order */
 	const groups = $derived.by(() => {
 		const m = new Map<string, Aerial[]>();
@@ -24,7 +27,7 @@
 </script>
 
 <div class="aerial">
-	<label for={id}>Aerial photo</label>
+	<label for={id}>Aerial photo or old map{#if canEdit}<a class="edit" href="/admin/layers">Edit list</a>{/if}</label>
 	<select {id} value={aerial ?? ''} onchange={(e) => (aerial = e.currentTarget.value || null)}>
 		<option value="">None</option>
 		<option value="year">Match the year ({matched ? matched.label : 'none yet'})</option>
@@ -45,7 +48,7 @@
 			<p class="hint">{current.note}</p>
 		{/if}
 	{/if}
-	{#if indiana}<p class="hint">Lake County's own flights (1978–2026) and Indiana's statewide orthophotos (IndianaMap, public domain). The state's tiles are drawn on request, so they can take a moment.</p>{/if}
+	{#if indiana && !current?.stored}<p class="hint">Lake County's own flights (1978–2026) and Indiana's statewide orthophotos (IndianaMap, public domain). The state's tiles are drawn on request, so they can take a moment.</p>{/if}
 </div>
 
 <style>
@@ -56,6 +59,10 @@
 	label {
 		font-size: 0.78rem;
 		color: var(--ink-2);
+	}
+	.edit {
+		float: right;
+		font-size: 0.72rem;
 	}
 	.op {
 		margin-top: 2px;
