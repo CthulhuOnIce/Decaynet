@@ -264,7 +264,7 @@ At country or world scale, the map only fetches what's in view (plus a margin) a
   - **Find in 1945–1950**: search what was there in the slider's year and the five before, by the names and addresses it had then. Type "Gary Arcade" with the slider at 1950 and the building comes up under that name, with its later name beside it, and anything already gone by the year is marked *gone*. Click a result to fly to it. The years follow the slider, and *More filters* opens advanced search with the same words and years;
   - toggle kinds (streets, buildings, spaces, water…);
   - choose how the modern street map (OpenStreetMap) behaves (*fade with time*, *always*, *hidden*);
-  - lay an **aerial photo** over it: Lake County, Indiana's own flights (1978 and 1980 in black and white, 1998, 2005, 2008, 2013, 2018, 2023, 2025 and 2026, from the county's GIS), Indiana's statewide orthophotos from IndianaMap (newest 2022–2025, 2016–2019, 2011–2013, 2005, 1998 and, for six southwestern counties only, 1976–1979; public domain, up to 3–6 inches a pixel), the USGS National Map's imagery anywhere in the US, or layers the site adds (below). *Match the year* shows the newest one flown by the slider's year that has photos of where the map is; one with none there says so. Indiana's are offered when the site's map is in Indiana. The choice and its strength are kept in the browser;
+  - lay an **aerial photo** over it: Lake County, Indiana's own flights (1978 and 1980 in black and white, 1998, 2005, 2008, 2013, 2018, 2023, 2025 and 2026, from the county's GIS), Indiana's statewide orthophotos from IndianaMap (newest 2022–2025, 2016–2019, 2011–2013, 2005, 1998 and, for six southwestern counties only, 1976–1979; public domain, up to 3–6 inches a pixel), the USGS National Map's imagery anywhere in the US, old maps saved from the workbench, or any layer the site adds (see [Base layers](#base-layers)). *Match the year* shows the newest one flown by the slider's year that has photos of where the map is; one with none there says so. Indiana's are offered when the site's map is in Indiana. The choice and its strength are kept in the browser;
   - switch each type of district (cities, historic districts, neighborhoods…) on or off;
   - filter to things carrying a tag, including its sub-traits.
 - **Events ±5 years** appear as glowing dots and in a list. Things fade with distance in time.
@@ -383,9 +383,9 @@ On the building's page you'll see a **floor plan** of the year shown: the footpr
 
 ### Tracing from a scanned map (workbench)
 
-The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial photo over the live data, so you can line things up and trace from it.
+The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial photo over the live data, so you can line things up and trace from it. Its **Base map** tool makes a base map from scans, in four steps (**Open**, **Align**, **Trim**, **Save**); **Trace** draws over any base map.
 
-> **Scans are session-only drawing aids.** The image is opened straight from your computer and never uploaded, stored or shown to anyone else. It disappears when you close the page. Only the shapes you trace are saved.
+> **Scans stay in your browser.** The image is opened straight from your computer and isn't uploaded, stored or shown to anyone else, unless you save it as a base layer (step 4). It disappears when you close the page. Only the shapes you trace are saved.
 
 | 1. Pin the scan | 2. Compare | 3. Trace |
 |---|---|---|
@@ -393,7 +393,7 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
 
 *(The sheet in these screenshots is a synthetic sample, not a real Sanborn map.)*
 
-1. **Workbench → Scan → Open a scan** (JPEG, PNG, WebP, GIF, **JPEG 2000** or **GeoTIFF**, or a zip of them). It appears over the map with four yellow corner handles, or already in place if it's georeferenced.
+1. **Workbench → Base map → Open a scan** (JPEG, PNG, WebP, GIF, **JPEG 2000** or **GeoTIFF**, or a zip of them). It appears over the map with four yellow corner handles, or already in place if it's georeferenced.
    - **JPEG 2000** (`.jp2`, `.j2k`) is how the [Library of Congress](https://www.loc.gov/collections/sanborn-maps/) serves its Sanborn sheets: download the JP2 from a sheet's page and open it as it is. Browsers can't show JP2, so the workbench decodes it in your browser (OpenJPEG, in a background worker; still nothing is uploaded). A computer opens a whole sheet (about 6,200 × 7,700 px) at full resolution in about ten seconds. A sheet bigger than the browser can draw, or any sheet on a phone (about 16 megapixels), opens at a reduced resolution and says so. Alignment files record the sheet's size, so pins saved on one device line up on another. A file that ends early (a download cut short) is refused rather than shown half blank.
    - **Georeferenced imagery lands in place by itself**, as four pins you can adjust like any others:
      - **GeoTIFF** (`.tif`), for example a county's aerials or a map from Map Warper. It's read in the browser, in a background worker; a big one opens reduced to what the browser can draw, strip by strip, so it never has to fit in memory whole. One with overviews (`gdaladdo`) opens much faster.
@@ -401,7 +401,7 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
      - **A zip** of either (as counties and state GIS sites hand them out).
      - The coordinate system comes from the GeoTIFF's EPSG code or the `.prj`. Built in: longitude/latitude, Web Mercator, UTM 16N, Indiana State Plane East and West (feet and metres, NAD83 and NAD27), and the InGCS county systems for Lake, Porter and LaPorte. For a world file with no `.prj`, it uses the built-in system that puts the image nearest where the map is, and says it guessed. Any other system can be pasted (an EPSG code, a PROJ.4 string, or the `.prj`'s text), and the *Coordinate system* menu re-places the scan in another.
      - **ECW and MrSID** can't be read in a browser: their decoders are proprietary and licensed. Convert them to GeoTIFF on your computer first; the georeferencing comes along. In QGIS, use *Raster › Conversion › Translate*, or run `gdal_translate -of GTiff -co COMPRESS=JPEG in.ecw out.tif`. The free desktop reader in the QGIS installers for Windows and macOS opens ECW.
-2. **Align it**, either way (switch under *Alignment*):
+2. **Align it** (step 2), either way (switch under *Align by*):
    - **Drag corners:** drag each corner onto the matching street intersection; drag the blue centre handle to move the whole sheet. Use the ⟲/⟳ and ±2 % buttons for fine rotation and scale, and lower the opacity to see the streets underneath.
    - **Match pins:** the scan opens in its own pane beside the map. Click a recognisable spot on the scan (a street corner, a church), then click the same spot on the map (map clicks snap to existing shapes); repeat. Spread pins toward the edges of the sheet. Drag any pin on either side to fine-tune; with more pins than the fit needs, each pin shows how many metres off it is, so a misplaced one stands out. <kbd>Backspace</kbd> removes the last pin.
      - **Type the street corner** instead of finding it on the map: click the corner on the scan, type `Broadway & 5th Ave` (or *and*, *at*, `/`), and the pin goes there and the map flies to it. It looks in the wiki's own streets first, by any name a street had and in the year the scan shows (so a renamed or vanished street is found under its old name). Streets mapped as centrelines or as areas both count, and so do streets that stop up to 60 m short of each other. Streets that aren't mapped as pages, or that are but don't meet, are looked up on OpenStreetMap (today's streets), the way address search does: one request a second, cached, signed-in editors only. It searches around where the map is first, then the whole site, and where the two streets come closest without meeting it looks again right there, since a long street comes back from a search in pieces. A street the wiki has (one that's gone, say) is crossed with today's other street. When there's more than one match the others are listed: click one to move the pin there. *Not right? Look on today's map too* checks OpenStreetMap even when the wiki found something.
@@ -412,13 +412,16 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
      - **Two pins** move, turn and scale the sheet into place; with a scale bar, they only move and turn it, at the bar's scale (better when the two corners are close together). **Three or more** also correct stretch and skew. *Fit* picks one of these by hand.
 3. **Compare** in *Blend* or *Swipe* mode, or hold <kbd>F</kbd> to flicker the scan off and on.
 4. Enter the **year the scan shows**. This moves the time slider and pre-fills dates on what you trace.
-5. Switch to **Trace**:
+5. **Trim it** (step 3): the scan opens beside the map. **Trim the margins**, then drag a box round the map itself (inside its margins), or pick **Lasso** and click round its edge. Outside it (margins, title, key, index) goes see-through, so sheets placed side by side overlap without covering each other. **Untrim** undoes it. Sub-maps are cut out here too (below). The trim is kept in the alignment file, the book's export and a saved layer.
+6. **Save it** (step 4): **Save as base layer** (below), or **Export the book (zip)** and the alignment file to keep it yourself.
+7. Switch to **Trace**:
+   - **Trace over** (at the top) picks what's under the tracing: the scan you aligned, any [base layer](#base-layers) (an aerial, a saved Sanborn), or **a picture from your disk**, such as a floor plan or a photo of a fire-escape diagram, to trace rooms from. It opens with corner handles to put it roughly in place (**Done placing** to start drawing, **Move it** to adjust again); its opacity is beside it. It stays in the browser and isn't saved.
    - Click to place vertices; they snap to existing corners. <kbd>Backspace</kbd> undoes and <kbd>Esc</kbd> clears.
    - Then either attach the shape to an existing page or create a new page (building, street, parcel…).
    - A new **space** drawn inside a building goes in that building: the form shows *In Gordon's Annex (drawn inside it)* as you draw, and saving makes the space part of it, from the same date, with the **Floor** you type. **Pick another** puts it in a different building or site, and **None** leaves it on its own. If the building isn't on the map, the building or site whose footprint holds it that year is used (the smallest, where footprints overlap).
    - Pick a condition, a role (*footprint*, *centerline*…), dates and a citation.
    - Or skip the page entirely: under **Export** (at the top of the Trace tool), **Download** saves the shape as a `.geojson` file and **Copy** puts it on the clipboard (lon/lat, with the name, kind, role and year as properties). **Keep & draw another** sets shapes aside so you can export several at once with **Download all** / **Copy all**. Kept shapes live only in that browser tab.
-6. **Save alignment file** downloads the corner positions (and the pins, scale bar and north arrow) as a small JSON file. Next time, open the same scan and choose **Load alignment** to pick up where you left off. The scan itself never leaves your computer.
+8. **Save alignment file** (under *Save*) downloads the corner positions (and the pins, scale bar and north arrow) as a small JSON file. Next time, open the same scan and choose **Load alignment** to pick up where you left off. The scan itself never leaves your computer.
 
 **A whole Sanborn volume.** Pick all its sheets at once (or a zip of them) and they open as a **book**, in name order (sheet 2 before sheet 10):
 
@@ -429,7 +432,25 @@ The **workbench** lays a Sanborn fire-insurance sheet, an old plat or an aerial 
 - To carry on later, open the zip again (with the scans picked alongside it, if you left them out): the book comes back in order, each sheet where it was. Placed PNG and JPEG sheets show on the map straight away; JPEG 2000 and TIFF ones once you've opened them (decoding takes seconds each).
 - World files can only stretch and skew, not bend: a sheet aligned by dragging its four corners independently is exported as the nearest fit. QGIS (through GDAL) prefers a GeoTIFF's own georeferencing to a world file, so for a GeoTIFF that was already georeferenced it keeps using the GeoTIFF's own.
 
-Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ tile URL under **…or a tile layer**. It's also session-only.
+Already georeferenced a sheet elsewhere (Map Warper, Allmaps…)? Paste its XYZ tile URL under **…or a tile layer**. It's also session-only; to offer it to everyone, add it under *Administration → Base layers*.
+
+**Save as base layer** (step 4, for editors with the *Manage base layers* permission) keeps a book on the site as a layer anyone can put under the map, and that shows on each building's page under *From above*:
+
+- Each placed sheet is cut into map tiles **in your browser**, exactly where it was aligned (the same two-triangle stretch the map uses), from its own resolution down to zoom 13, and uploaded to the site's storage (the `layers` bucket, one WebP file per tile). Trimmed margins and cut-out insets are left see-through, and where sheets overlap, each is drawn over the tiles already there, so neighbours both show.
+- Save into **a new layer** (a name, the year, map or aerial) or **add to one already saved**: a volume can be saved a few sheets at a time. Saving a sheet of the same name again replaces it.
+- **Detail**: *Full* is as sharp as the scans (a Library of Congress Sanborn sheet comes to zoom 20 or 21); *one step less* takes about a quarter of the disk, *two steps* a sixteenth. Before saving it says how many tiles and roughly how much space: a full-detail Sanborn sheet is a few thousand tiles, tens of megabytes; a volume, a gigabyte or more.
+- **Keep the scans too** (on by default) stores the scans as they came, so the layer can be opened again with **Workbench** beside it under *Base layers* (`/workbench?layer=<id>`), its sheets where they were, to re-align, re-trim or add sheets.
+- Keep the tab open while it saves; **Stop** keeps the sheets already saved. A book exported from the workbench (with its scans) can also be saved from *Administration → Base layers → Save a workbench book as a layer*.
+
+### Base layers
+
+What can go under the maps (the map's *Aerial photo or old map*, the workbench, and each page's *From above*) is a list editors with the *Manage base layers* permission keep under **Administration → Base layers**: every layer can be edited, switched off, moved up or down, or removed. The built-in aerials (Lake County, Indiana, the USGS) are rows like any other.
+
+- **Add a layer from anywhere**: paste an address and it's looked up and filled in to check, with a live preview: an **XYZ** template (`…/{z}/{x}/{y}.png`, Leaflet's `{s}` too), a **WMS** (its layers listed to pick one), a **WMTS** (in Web Mercator), an ArcGIS **MapServer** or **ImageServer** (its cached tiles, or drawn on request), **TileJSON**, an **Allmaps** map (its annotation or a viewer link; the Library of Congress's Sanborn sheets are often georeferenced there) or a **Map Warper** map or mosaic. The title, year, area, zooms and credit come from the service where it says them. *Type it in* takes a template by hand.
+- Each layer has a name, a year or years, a kind (aerial photo, map, other), an optional group for the picker, its zooms, the area it covers (it isn't offered outside it) and its credit. Only layers whose area meets the site's map are offered.
+- **Saved books** (workbench sheets saved as layers, above) list their sheets, with the zoom, tiles and disk each takes. Removing a layer removes its tiles and kept scans too.
+
+**From above.** A page with a shape (a building, a site, a parcel…) shows every base layer with a picture of it, oldest first: each aerial whose area covers it, and each saved book with a sheet over it. Each is shown at the most detail that layer has, square round the shape, with the shape it had in that layer's year outlined (dashed where it wasn't standing yet, or any more); **Outline** turns the outlines off to see the picture as it is. Click one to see it bigger. The pictures come straight from each layer's server.
 
 ### Vitro: old photos in the 3D city
 
@@ -695,7 +716,7 @@ Tips are written only by the app server, after the captcha, rate-limit and honey
 | Section | Settings |
 |---|---|
 | Identity | Site name, tagline, region, **source code URL** (see [License](#license)), About page text |
-| Map | Default centre, zoom and year; earliest slider year; basemap tiles, attribution and fade behaviour; **aerial photo layers** of your own (an XYZ tile address, a WMS and its layer, or an ArcGIS MapServer / ImageServer and the layer number), each with the year or years it was flown, offered beside the built-in ones |
+| Map | Default centre, zoom and year; earliest slider year; basemap tiles, attribution and fade behaviour (aerials and old maps are under [Base layers](#base-layers)) |
 | Accounts | Allow sign-ups; role given to new accounts |
 | Tips | On/off, intro text, images (count and size), **IP mode**, **captcha**, rate limit |
 | Analytics | **Matomo** (its address and site id, cookieless by default) and / or **Google Analytics** (a GA4 measurement id); whether signed-in people are counted, Do Not Track, and an optional consent banner |
@@ -730,6 +751,7 @@ Tick a box to grant a permission to a role, and add your own roles (e.g. "Archiv
 | Create tags | ✓ | ✓ | ✓ | ✓ |
 | Review tips | | ✓ | ✓ | ✓ |
 | Bulk map tools (imports) | | ✓ | ✓ | ✓ |
+| Manage base layers (add, edit and remove them; save workbench books as layers) | | ✓ | ✓ | ✓ |
 | Moderate (delete others' content, lock & feature articles) | | | ✓ | ✓ |
 | Clean up timelines (review and apply timeline fixes) | | | ✓ | ✓ |
 | Manage users | | | | ✓ |
@@ -889,7 +911,7 @@ supabase/migrations/             0001 foundation · 0002 components · 0003 arti
                                  0043 spreadsheet import · 0044 its citations, spaces' first names
                                  and addresses · 0045–0047 sheet rows over time, not seen yet,
                                  spaces fit any footprint · 0048 advanced search · 0049 records
-                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines · 0078 page addresses · 0079 Vitro, 3D heights · 0080–0082 building spaces, floor numbering · 0083 archived media links · 0084 YouTube copies (PreserveTube)
+                                 … 0055 banners · 0056 page bundles (JSON import) · 0059 media in records · 0060 bundle lifespans update · 0061 queries · 0062 group by · 0063 imports merge facts · 0064 text lengths · 0065 district types · 0066 in bundles · 0067 map colours · 0068 analytics · 0069 import speed · 0070 import speed (permission checks, similar names) · 0071 imports rename pages · 0072 aerial layers · 0073 similar names · 0074 import sources speed · 0075 records uncited for admins · 0076 duplicates, merge relations · 0077 imports without JIT, big outlines · 0078 page addresses · 0079 Vitro, 3D heights · 0080–0082 building spaces, floor numbering · 0083 archived media links · 0084 YouTube copies (PreserveTube) · 0085 base layers, saved books
                                  (each file's header explains it)
 supabase/seed.sql                optional Gary, Indiana demo (settings, pages, eras)
 src/lib/map/style.ts             MapLibre layers for snapshots, ghosts, spaces, moments

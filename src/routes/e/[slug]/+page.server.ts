@@ -25,7 +25,7 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 	const canClean = (perms ?? []).includes('clean_timelines');
 
 	// Everything that only needs the page, in one round
-	const [article, snapshot, timeline, relations, geoms, mediaItem, mediaArchive, eventDetail, statusEvents, tags, spacesRes, timelineFixes] = await Promise.all([
+	const [article, snapshot, timeline, relations, geoms, mediaItem, mediaArchive, eventDetail, statusEvents, tags, spacesRes, timelineFixes, sheetsOver] = await Promise.all([
 		sb.from('articles').select('*, article_statuses(label, color, description)').eq('entity_id', entity.id).maybeSingle(),
 		sb.rpc('entity_snapshot', { p_entity: entity.id, p_at: yearToDate(year) }),
 		sb.rpc('entity_timeline', { p_entity: entity.id }),
@@ -43,7 +43,9 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 			? sb.rpc('building_spaces', { p_building: entity.id, p_at: yearToDate(year) })
 			: Promise.resolve({ data: [] }),
 		// for people who can clean up timelines: how many fixes this page has waiting
-		canClean ? waitingFixes(sb, entity.id) : Promise.resolve(0)
+		canClean ? waitingFixes(sb, entity.id) : Promise.resolve(0),
+		// the saved books (workbench sheets kept as base layers) with a sheet over its shapes
+		entity.kind === 'media' ? Promise.resolve({ data: [] }) : sb.rpc('sheets_over', { p_entity: entity.id })
 	]);
 	for (const r of [snapshot, timeline, relations, geoms]) if (r.error) error(500, r.error.message);
 
@@ -77,6 +79,8 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		properties: {
 			id: g.id,
 			role: g.role,
+			from: g.valid_from ? Number(String(g.valid_from).slice(0, 4)) : null,
+			to: g.valid_to ? Number(String(g.valid_to).slice(0, 4)) : null,
 			current:
 				(!g.valid_from || g.valid_from <= yearToDate(year)) &&
 				(!g.valid_to || Number(g.valid_to.slice(0, 4)) >= year)
@@ -97,6 +101,8 @@ export const load: PageServerLoad = async ({ params, url, locals, parent }) => {
 		timeline: tl,
 		relations: rels,
 		geomFeatures,
+		/** saved books with a sheet over its shapes */
+		sheetLayers: [...new Set(((sheetsOver.data ?? []) as { layer_id: string }[]).map((r) => r.layer_id))],
 		media: mediaItem.data,
 		/** the Internet Archive's copy of a file added as a link, if it's been saved (and is still its link) */
 		mediaArchive: (mediaArchive.data && mediaArchive.data.link === mediaItem.data?.external_url ? mediaArchive.data : null) as {

@@ -10,6 +10,9 @@
 	import KindBadge from '$lib/components/KindBadge.svelte';
 	import MiniMap from '$lib/components/MiniMap.svelte';
 	import FloorPlan from '$lib/components/FloorPlan.svelte';
+	import FromAbove from '$lib/components/FromAbove.svelte';
+	import { aerialsFor } from '$lib/map/baselayers';
+	import { env } from '$env/dynamic/public';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
 	import TagChips from '$lib/components/TagChips.svelte';
@@ -164,6 +167,9 @@
 	const exportQuery = $derived(data.year !== new Date().getFullYear() ? `?y=${data.year}` : '');
 	// the building's outline that year, for the floor plan
 	const floorPlan = $derived(data.geomFeatures.filter((f) => f.properties?.current && /Polygon$/.test(f.geometry?.type ?? '')));
+	// every base layer with a picture of it (its shapes in all their years)
+	const floorPlanAll = $derived(data.geomFeatures.filter((f) => f.properties?.role !== 'viewpoint' && /Polygon$/.test(f.geometry?.type ?? '')));
+	const aboveLayers = $derived(isMedia ? [] : aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
 </script>
 
 <svelte:head><title>{e.name} · {data.settings.site_name}</title></svelte:head>
@@ -383,6 +389,11 @@
 						{#if canEdit}<a href="/e/{e.slug}/facts#spaces">Divide the footprint into storefronts, suites or halls →</a>{/if}
 					</p>
 				{/if}
+			{/if}
+
+			{#if aboveLayers.length && floorPlanAll.length}
+				<h2 id="from-above">From above</h2>
+				<FromAbove features={floorPlanAll} layers={aboveLayers} sheetLayers={data.sheetLayers} name={e.name} />
 			{/if}
 
 			<h2 id="timeline">Timeline</h2>
