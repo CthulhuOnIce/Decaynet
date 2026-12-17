@@ -76,6 +76,11 @@ export async function storedFiles(sb: SupabaseClient, layerId: string, sheetIds?
 		for (const t of s.tiles ?? []) files.add(`${layerId}/${t}.webp`);
 		if (s.original_path) files.add(s.original_path);
 	}
+	// batches of tiles a save left unpacked (stopped, or the tab closed)
+	if (!sheetIds) {
+		const { data: left } = await sb.storage.from('layers').list(`${layerId}/_incoming`, { limit: 1000 });
+		for (const f of left ?? []) files.add(`${layerId}/_incoming/${f.name}`);
+	}
 	return [...files];
 }
 

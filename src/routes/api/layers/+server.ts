@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { unzipSync } from 'fflate';
 import { invalidateSiteData, requirePermission } from '$lib/server/db';
 import { newLayerId, removeFiles } from '$lib/server/layers';
 import type { RequestHandler } from './$types';
@@ -77,6 +78,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// over them; a sheet of the same name is replaced, and the tiles only it had are removed
 	if (body.op === 'prepare') {
 		const name = String(body.name ?? '');
+		// tiles this save has drawn already (they may not be recorded yet): never removed
+		const drawn = new Set(Array.isArray(body.keep) ? (body.keep as unknown[]).map(String) : []);
 		const { data } = await sb.from('base_layer_sheets').select('name, tiles').eq('layer_id', layer);
 		const others = new Set<string>();
 		let old: string[] = [];
@@ -84,9 +87,50 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			if (s.name === name) old = s.tiles ?? [];
 			else for (const t of s.tiles ?? []) others.add(t);
 		}
-		const stale = old.filter((t) => !others.has(t));
-		if (stale.length) await removeFiles(sb, stale.map((t) => `${layer}/${t}.webp`)).catch(() => {});
-		return json({ existing: [...others], replaced: old.length > 0 });
+		// the tiles only its last save had: the browser removes them (op remove-tiles), less any it has
+		// drawn in this save already (they may be on their way up)
+		const stale = old.filter((t) => !others.has(t) && !drawn.has(t));
+		return json({ existing: [...others], stale, replaced: old.length > 0 });
+	}
+
+	if (body.op === 'remove-tiles') {
+		const tiles = (Array.isArray(body.tiles) ? (body.tiles as unknown[]) : []).map(String).filter((t) => /^\d{1,2}\/\d+\/\d+$/.test(t));
+		await removeFiles(sb, tiles.map((t) => `${layer}/${t}.webp`));
+		return json({ ok: true });
+	}
+
+	// a batch of tiles, uploaded as one zip: written out here, beside the storage, many at a time
+	if (body.op === 'unpack') {
+		const path = String(body.path ?? '');
+		if (!path.startsWith(`${layer}/_incoming/`) || !/^[\w-]+\/_incoming\/[\w-]+\.zip$/.test(path)) error(400, 'Not a batch of tiles.');
+		const bucket = sb.storage.from('layers');
+		const { data: zip, error: dlErr } = await bucket.download(path);
+		if (dlErr || !zip) error(400, `The batch couldn't be read: ${dlErr?.message ?? 'missing'}`);
+		let files: Record<string, Uint8Array>;
+		try {
+			files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+		} catch {
+			await bucket.remove([path]);
+			error(400, 'The batch is damaged: save the sheet again.');
+		}
+		const tiles = Object.entries(files).filter(([name]) => /^\d{1,2}\/\d+\/\d+\.webp$/.test(name));
+		let next = 0;
+		const failed: string[] = [];
+		await Promise.all(
+			Array.from({ length: 16 }, async () => {
+				while (next < tiles.length) {
+					const [name, data] = tiles[next++];
+					// WebP where the browser can make it, else PNG
+					const type = data[8] === 0x57 && data[9] === 0x45 && data[10] === 0x42 && data[11] === 0x50 ? 'image/webp' : 'image/png';
+					let up = await bucket.upload(`${layer}/${name}`, data, { upsert: true, contentType: type, cacheControl: '86400' });
+					if (up.error) up = await bucket.upload(`${layer}/${name}`, data, { upsert: true, contentType: type, cacheControl: '86400' });
+					if (up.error) failed.push(`${name}: ${up.error.message}`);
+				}
+			})
+		);
+		await bucket.remove([path]);
+		if (failed.length) error(500, `${failed.length} tile${failed.length === 1 ? '' : 's'} couldn't be saved (${failed[0]}).`);
+		return json({ ok: true, tiles: tiles.length });
 	}
 
 	if (body.op === 'sheet') {

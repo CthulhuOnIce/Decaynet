@@ -2,7 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { env } from '$env/dynamic/public';
 	import { browserClient } from '$lib/supabaseBrowser';
-	import { sheetPlan, tileSheet, type SheetToSave } from '$lib/layers/tiler';
+	import { TileShipper, keepScan, sheetPlan, tileSheet, worldBox, type SheetToSave } from '$lib/layers/tiler';
 
 	/**
 	 * Save aligned sheets as a base layer kept on this server: each cut into map tiles in this
@@ -23,6 +23,23 @@
 	let stop: AbortController | null = null;
 	let msg = $state('');
 	let frac = $state(0);
+	/** tiles drawn, and on the server, in this save */
+	let drawnCount = $state(0);
+	let uploaded = $state(0);
+	let started = 0;
+	let now = $state(0);
+	$effect(() => {
+		if (!busy) return;
+		const t = setInterval(() => (now = Date.now()), 2000);
+		return () => clearInterval(t);
+	});
+	/** how long is left, from how fast tiles have gone up so far */
+	const left = $derived.by(() => {
+		const secs = (now - started) / 1000;
+		if (!busy || secs < 20 || uploaded < 50) return '';
+		const rest = Math.max(0, plan.tiles - uploaded) / (uploaded / secs);
+		return rest < 90 ? ' · under 2 minutes left' : ` · about ${Math.round(rest / 60)} minutes left`;
+	});
 	let error = $state<string | null>(null);
 	let done = $state<{ id: string; sheets: number; bytes: number } | null>(null);
 	const base = env.PUBLIC_SUPABASE_URL ?? '';
@@ -60,8 +77,12 @@
 		done = null;
 		busy = true;
 		stop = new AbortController();
+		drawnCount = 0;
+		uploaded = 0;
+		started = now = Date.now();
 		let bytes = 0;
 		let saved = 0;
+		let ship: TileShipper | null = null;
 		try {
 			let layer = target;
 			if (!layer) {
@@ -70,29 +91,54 @@
 				layers = [...layers, { id: layer, title: newTitle.trim(), from_year: Number(newYear) || null }];
 				target = layer;
 			}
+			// Drawing runs here, one sheet after another; the tiles go up in batches in the
+			// background (TileShipper), so the next sheet is drawn while the last one uploads.
+			const sh = (ship = new TileShipper(layer, () => (uploaded = sh.shipped)));
+			const memory = new Map<string, Blob>();
+			const drawn = new Set<string>();
+			const boxes = sheets.map((s) => worldBox(s.alignment));
 			for (const [i, s] of sheets.entries()) {
 				msg = `Sheet ${i + 1} of ${sheets.length}: ${s.name}`;
 				const prep = await api({ op: 'prepare', layer, name: s.name });
-				const existing = new Set<string>(prep.existing as string[]);
+				// the tiles only this sheet's last save had: gone (unless this save drew them already)
+				const stale = (prep.stale as string[]).filter((t) => !drawn.has(t));
+				if (stale.length) await api({ op: 'remove-tiles', layer, tiles: stale });
 				const out = await tileSheet({
 					base,
 					layer,
 					sheet: s,
-					existing,
+					remote: new Set<string>(prep.existing as string[]),
+					memory,
+					later: boxes.slice(i + 1),
+					ship: sh,
 					cap,
-					keepOriginal: keepScans,
 					signal: stop.signal,
 					progress: (m, d, of) => {
 						msg = `Sheet ${i + 1} of ${sheets.length} · ${m}`;
 						frac = (i + (of ? d / of : 0)) / sheets.length;
 					}
 				});
-				await api({ op: 'sheet', layer, sheet: out, enable: switchOn });
-				bytes += out.tile_bytes + (out.original_bytes ?? 0);
-				saved++;
+				for (const t of out.tiles) drawn.add(t);
+				drawnCount = drawn.size;
+				// once its tiles are up: its scan (if kept), and its record
+				sh.then(async () => {
+					const orig = keepScans ? await keepScan(layer, s) : { original_path: null, original_bytes: null };
+					await api({ op: 'sheet', layer, sheet: { ...out, ...orig }, enable: switchOn });
+					bytes += out.tile_bytes + (orig.original_bytes ?? 0);
+					saved++;
+				});
 			}
+			msg = `Finishing the upload…`;
+			frac = 1;
+			await sh.done();
 			done = { id: layer, sheets: saved, bytes };
 		} catch (e) {
+			// stopped (or a sheet failed to draw): the sheets already drawn still go up, with their records
+			if (ship) {
+				ship.drop();
+				msg = 'Finishing the sheets already drawn…';
+				await ship.done().catch(() => {});
+			}
 			error = (e as Error).name === 'AbortError' ? `Stopped after ${saved} sheet${saved === 1 ? '' : 's'}: those are saved.` : (e as Error).message;
 		} finally {
 			busy = false;
@@ -149,7 +195,7 @@
 		</p>
 		{#if busy}
 			<progress max="1" value={frac}></progress>
-			<p class="hint" role="status">{msg}</p>
+			<p class="hint" role="status">{msg}{#if drawnCount}{` · ${uploaded.toLocaleString()}`} of {drawnCount.toLocaleString()} drawn tiles uploaded{/if}{left}</p>
 			<button class="ghost" onclick={() => stop?.abort()}>Stop</button>
 		{:else}
 			<button class="primary" onclick={save}>Save as base layer</button>

@@ -1,15 +1,16 @@
 /**
  * Saving an aligned sheet as map tiles, in the browser: the scan is decoded at full size, its cut-out
  * parts and trimmed margins made see-through, and drawn onto 256-pixel Web Mercator tiles exactly
- * where it was placed (see tilemath.ts), from its own resolution down to zoom 13. Each tile goes to
- * the "layers" bucket as layers/<layer>/<z>/<x>/<y>.webp; where a tile already holds a sheet next to
- * this one, it's fetched and this sheet drawn over it, so sheets that overlap both show.
+ * where it was placed (see tilemath.ts), from its own resolution down to zoom 13. Each tile ends up in
+ * the "layers" bucket as layers/<layer>/<z>/<x>/<y>.webp, sent in batches (TileShipper); where a tile
+ * already holds a sheet next to this one, this sheet is drawn over it, so sheets that overlap both show.
  */
 import { browserClient } from '$lib/supabaseBrowser';
 import { decodeTiff, isTiff } from '$lib/georaster';
 import { decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
 import type { Alignment, Outline } from '$lib/workbench/alignment';
 import { blankOut, keepOnly } from '$lib/workbench/canvas';
+import type { EncodeReply, EncodeRequest } from './encode.worker';
 import { MIN_ZOOM, TILE, nativeZoom, outlineOf, tilesFor, triangles, worldPx, type Quad, type XY } from './tilemath';
 
 export type SheetToSave = { name: string; file: Blob; alignment: Alignment };
@@ -87,6 +88,51 @@ const isEmpty = (g: CanvasRenderingContext2D) => {
 	return true;
 };
 
+/** Encoders in workers, one a core (less one for this page), each handed the next tile when it's free. */
+class Encoders {
+	private workers: { w: Worker; busy: number }[] = [];
+	private seq = 0;
+	private waiting = new Map<number, (r: EncodeReply) => void>();
+	constructor(n: number) {
+		for (let i = 0; i < n; i++) {
+			const w = new Worker(new URL('./encode.worker.ts', import.meta.url), { type: 'module' });
+			const slot = { w, busy: 0 };
+			w.onmessage = (e: MessageEvent<EncodeReply>) => {
+				slot.busy--;
+				this.waiting.get(e.data.id)?.(e.data);
+				this.waiting.delete(e.data.id);
+			};
+			this.workers.push(slot);
+		}
+	}
+	async encode(c: HTMLCanvasElement): Promise<Blob | null> {
+		const bitmap = await createImageBitmap(c);
+		const slot = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a));
+		slot.busy++;
+		const id = ++this.seq;
+		const r = await new Promise<EncodeReply>((res) => {
+			this.waiting.set(id, res);
+			slot.w.postMessage({ id, bitmap } satisfies EncodeRequest, [bitmap]);
+		});
+		if (r.error) throw new Error(`A tile couldn't be encoded: ${r.error}`);
+		return r.blob;
+	}
+}
+let encoders: Encoders | null | undefined;
+
+/** a drawn tile as WebP (PNG where the browser can't make WebP), or null if nothing's on it */
+async function encodeTile(c: HTMLCanvasElement, g: CanvasRenderingContext2D): Promise<Blob | null> {
+	if (encoders === undefined) {
+		const ok = typeof OffscreenCanvas !== 'undefined' && typeof Worker !== 'undefined' && 'convertToBlob' in OffscreenCanvas.prototype;
+		encoders = ok ? new Encoders(Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1))) : null;
+	}
+	if (encoders) return encoders.encode(c);
+	if (isEmpty(g)) return null;
+	const blob = await encode(c);
+	if (!blob) throw new Error('A tile could not be drawn.');
+	return blob;
+}
+
 export const tileUrl = (base: string, layer: string, key: string) => `${base.replace(/\/$/, '')}/storage/v1/object/public/layers/${layer}/${key}.webp`;
 
 /** how many tiles a sheet makes, and the zoom it goes to (to show before saving) */
@@ -112,24 +158,123 @@ async function pool<T>(items: T[], n: number, fn: (t: T, i: number) => Promise<v
 	await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
 }
 
+/** a sheet's box in world units (0-1), to know which tiles a later sheet will draw over */
+export function worldBox(a: Alignment): [number, number, number, number] {
+	const pts = (a.corners as Quad).map((c) => worldPx(c, 0).map((v) => v / 256));
+	return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+}
+const tileMeets = (key: string, boxes: [number, number, number, number][]) => {
+	const [z, x, y] = key.split('/').map(Number);
+	const n = 2 ** z;
+	return boxes.some(([x0, y0, x1, y1]) => x / n <= x1 && (x + 1) / n >= x0 && y / n <= y1 && (y + 1) / n >= y0);
+};
+
 /**
- * Tile one sheet into a layer. `existing`: the tiles the layer's other sheets have drawn on (they're
- * drawn over, not replaced); it gains this sheet's. `cap`: zooms to leave off the top (smaller, blurrier).
+ * Gets tiles to the server: a few hundred at a time packed into one zip (stored, not compressed:
+ * WebP already is), uploaded to the bucket in one request, and unpacked there by the site's server
+ * (/api/layers, op "unpack"), which is next to the storage and writes them many at a time. One
+ * upload a batch instead of one a tile: over the internet, a request a tile was most of the time.
+ * Batches go one after another, in order, in the background while the next tiles are drawn; so do
+ * the jobs queued after them (a sheet's record, its kept scan).
+ */
+export class TileShipper {
+	private chain: Promise<void> = Promise.resolve();
+	private batch: [string, Blob][] = [];
+	private pending = 0;
+	private failed: Error | null = null;
+	/** tiles on the server so far */
+	shipped = 0;
+	constructor(
+		private layer: string,
+		private onShipped: () => void = () => {},
+		private batchSize = 800
+	) {}
+
+	/** queue a tile; waits while too many batches are already waiting (so memory doesn't run away) */
+	async add(key: string, blob: Blob) {
+		if (this.failed) throw this.failed;
+		this.batch.push([key, blob]);
+		if (this.batch.length >= this.batchSize) {
+			this.flush();
+			while (this.pending > 2 && !this.failed) await this.chain.catch(() => {});
+		}
+	}
+
+	/** forget what's queued and not sent (a sheet stopped half drawn) */
+	drop() {
+		this.batch = [];
+	}
+
+	/** send what's queued */
+	flush() {
+		if (!this.batch.length) return;
+		const tiles = this.batch;
+		this.batch = [];
+		this.then(() => this.ship(tiles));
+	}
+
+	/** run a job after everything queued so far is on the server */
+	then(job: () => Promise<void>) {
+		this.pending++;
+		this.chain = this.chain
+			.then(async () => {
+				if (this.failed) return;
+				try {
+					await job();
+				} catch (e) {
+					this.failed = e as Error;
+				}
+			})
+			.finally(() => this.pending--);
+	}
+
+	/** everything sent (throws what went wrong, if anything did) */
+	async done() {
+		this.flush();
+		await this.chain;
+		if (this.failed) throw this.failed;
+	}
+
+	private async ship(tiles: [string, Blob][]) {
+		const { zipSync } = await import('fflate');
+		const files: Record<string, [Uint8Array, { level: 0 }]> = {};
+		for (const [key, blob] of tiles) files[`${key}.webp`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+		const zip = zipSync(files);
+		const path = `${this.layer}/_incoming/${crypto.randomUUID()}.zip`;
+		const storage = browserClient().storage.from('layers');
+		let up = await storage.upload(path, new Blob([zip as BlobPart], { type: 'application/zip' }), { upsert: true, contentType: 'application/zip' });
+		// one more go for a dropped connection
+		if (up.error) up = await storage.upload(path, new Blob([zip as BlobPart], { type: 'application/zip' }), { upsert: true, contentType: 'application/zip' });
+		if (up.error) throw new Error(`Couldn't upload the tiles: ${up.error.message}`);
+		const r = await fetch('/api/layers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'unpack', layer: this.layer, path }) });
+		if (!r.ok) throw new Error((await r.json().catch(() => null))?.message ?? `The server couldn't unpack the tiles (${r.status}).`);
+		this.shipped += tiles.length;
+		this.onShipped();
+	}
+}
+
+/**
+ * Draw one sheet's tiles. Each goes to `ship` (which uploads them in the background). Where a tile
+ * already holds another sheet, this one is drawn over it: from `memory` if it was drawn in this run
+ * (it may not be on the server yet), else fetched (`remote`: the tiles other sheets saved before have).
+ * `later`: the boxes of the sheets still to come in this run; the tiles they'll draw over are kept in
+ * `memory` for them. `cap`: zooms to leave off the top (smaller, blurrier).
  */
 export async function tileSheet(o: {
 	base: string;
 	layer: string;
 	sheet: SheetToSave;
-	existing: Set<string>;
+	remote: Set<string>;
+	memory: Map<string, Blob>;
+	later: [number, number, number, number][];
+	ship: TileShipper;
 	cap?: number;
-	keepOriginal?: boolean;
 	progress?: Progress;
 	signal?: AbortSignal;
-}): Promise<SavedSheet> {
-	const { base, layer, sheet, existing } = o;
+}): Promise<Omit<SavedSheet, 'original_path' | 'original_bytes'>> {
+	const { base, layer, sheet, remote, memory } = o;
 	const a = sheet.alignment;
 	const say = o.progress ?? (() => {});
-	const storage = browserClient().storage.from('layers');
 	say(`Reading ${sheet.name}…`, 0, 1);
 	const bmp = await decodeScan(sheet.file);
 	const src = prepared(bmp, a);
@@ -155,13 +300,16 @@ export async function tileSheet(o: {
 	let done = 0;
 	const stamp = Date.now();
 
-	await pool(jobs, 6, async ({ z, x, y }) => {
+	// drawing is quick and runs here; encoding runs in workers, one a core (encodeTile)
+	await pool(jobs, 16, async ({ z, x, y }) => {
 		if (o.signal?.aborted) throw new DOMException('Stopped', 'AbortError');
 		const key = `${z}/${x}/${y}`;
 		const c = canvas(TILE, TILE);
 		const g = c.getContext('2d')!;
 		// a tile another sheet drew on: start from it
-		if (existing.has(key)) {
+		const under = memory.get(key);
+		if (under) g.drawImage(await createImageBitmap(under), 0, 0, TILE, TILE);
+		else if (remote.has(key)) {
 			try {
 				const r = await fetch(`${tileUrl(base, layer, key)}?t=${stamp}`, { cache: 'no-store' });
 				if (r.ok) g.drawImage(await createImageBitmap(await r.blob()), 0, 0, TILE, TILE);
@@ -208,29 +356,19 @@ export async function tileSheet(o: {
 			if (rx1 > rx0 && ry1 > ry0) g.drawImage(lv, rx0, ry0, rx1 - rx0, ry1 - ry0, rx0, ry0, rx1 - rx0, ry1 - ry0);
 			g.restore();
 		}
-		if (!isEmpty(g)) {
-			const blob = await encode(c);
-			if (!blob) throw new Error('A tile could not be drawn.');
-			const up = await storage.upload(`${layer}/${key}.webp`, blob, { upsert: true, contentType: blob.type, cacheControl: '86400' });
-			if (up.error) throw new Error(`Couldn't save a tile: ${up.error.message}`);
+		const blob = await encodeTile(c, g);
+		if (blob) {
+			// a sheet still to come draws over it: keep it for that one
+			if (tileMeets(key, o.later)) memory.set(key, blob);
+			else memory.delete(key);
 			written.push(key);
-			existing.add(key);
 			bytes += blob.size;
+			await o.ship.add(key, blob);
 		}
 		done++;
-		if (done % 8 === 0 || done === jobs.length) say(`${sheet.name}: ${done.toLocaleString()} of ${jobs.length.toLocaleString()} tiles`, done, jobs.length);
+		if (done % 8 === 0 || done === jobs.length) say(`${sheet.name}: drawn ${done.toLocaleString()} of ${jobs.length.toLocaleString()} tiles`, done, jobs.length);
 	});
-
-	let original_path: string | null = null;
-	let original_bytes: number | null = null;
-	if (o.keepOriginal) {
-		say(`Keeping the scan of ${sheet.name}…`, jobs.length, jobs.length);
-		const path = `${layer}/originals/${sheet.name.replace(/[^\w.\- ]+/g, '_')}`;
-		const up = await storage.upload(path, sheet.file, { upsert: true, contentType: sheet.file.type || 'application/octet-stream' });
-		if (up.error) throw new Error(`The tiles are saved, but the scan couldn't be kept: ${up.error.message}`);
-		original_path = path;
-		original_bytes = sheet.file.size;
-	}
+	o.ship.flush();
 	return {
 		name: sheet.name,
 		outline: outlineOf(q, a.width, a.height, a.keep?.map(([x, y]) => [x, y] as XY) ?? null),
@@ -239,10 +377,16 @@ export async function tileSheet(o: {
 		depicts: a.depicts,
 		max_zoom: top,
 		tiles: written,
-		tile_bytes: bytes,
-		original_path,
-		original_bytes
+		tile_bytes: bytes
 	};
+}
+
+/** Keep a sheet's scan as it came, beside its tiles (to open it in the workbench again). */
+export async function keepScan(layer: string, sheet: SheetToSave) {
+	const path = `${layer}/originals/${sheet.name.replace(/[^\w.\- ]+/g, '_')}`;
+	const up = await browserClient().storage.from('layers').upload(path, sheet.file, { upsert: true, contentType: sheet.file.type || 'application/octet-stream' });
+	if (up.error) throw new Error(`The tiles are saved, but the scan of ${sheet.name} couldn't be kept: ${up.error.message}`);
+	return { original_path: path, original_bytes: sheet.file.size };
 }
 
 function invert([a, b, c, d, e, f]: [number, number, number, number, number, number]): [number, number, number, number, number, number] {
