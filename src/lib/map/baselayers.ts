@@ -194,3 +194,12 @@ export function setAerial(map: MLMap, a: Aerial | null, opacity = 1) {
 	const before = i >= 0 ? layers[i + 1]?.id : layers[1]?.id;
 	map.addLayer({ id: 'aerial', type: 'raster', source: 'aerial', paint: { 'raster-opacity': opacity, 'raster-fade-duration': 150 } }, before);
 }
+
+/** The layers with a picture of a place (`at`, lon/lat), oldest first: each whose area covers it, and
+ *  each saved book with a sheet over its shapes (`sheetLayers`, from sheets_over). */
+export function layersCovering(list: Aerial[], at: [number, number] | null, sheetLayers: string[]): Aerial[] {
+	if (!at) return [];
+	return list
+		.filter((a) => (a.stored ? sheetLayers.includes(a.id) : covers(a, at)))
+		.sort((a, b) => a.from - b.from || a.to - b.to || a.label.localeCompare(b.label));
+}

@@ -419,6 +419,8 @@ export interface SiteSettings {
 	unstated_color?: string | null;
 	/** how page timelines are drawn (migration 0034) */
 	timeline_style?: 'table' | 'bubbles';
+	/** each page's pictures from above as a gallery (every base layer side by side), besides the menu under its footprint map */
+	from_above_gallery?: boolean;
 	/** visitor analytics (migration 0068): Matomo's address (https://…/) and site id, GA4's measurement id */
 	analytics_matomo_url?: string | null;
 	analytics_matomo_site_id?: string | null;

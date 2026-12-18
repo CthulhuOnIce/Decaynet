@@ -122,6 +122,13 @@
 			Aerial photos, fire-insurance maps and other base layers are on their own page: <a href="/admin/layers">Base layers</a>.
 		</p>
 		<div class="field">
+			<label class="check"><input type="checkbox" name="from_above_gallery" checked={!!s.from_above_gallery} /> Show a <em>From above</em> gallery on each page</label>
+			<p class="hint">
+				Every page with a shape has a menu under its footprint map to lay any base layer that covers it under the shape. This also shows them all side by
+				side, oldest first, in a section of their own.
+			</p>
+		</div>
+		<div class="field">
 			<label class="check">
 				<input type="checkbox" name="unstated_on" checked={s.unstated_color !== null} />
 				Highlight buildings with no condition yet in

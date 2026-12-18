@@ -11,7 +11,8 @@
 	import MiniMap from '$lib/components/MiniMap.svelte';
 	import FloorPlan from '$lib/components/FloorPlan.svelte';
 	import FromAbove from '$lib/components/FromAbove.svelte';
-	import { aerialsFor } from '$lib/map/baselayers';
+	import { aerialsFor, layersCovering } from '$lib/map/baselayers';
+	import { boundsOf } from '$lib/map/style';
 	import { env } from '$env/dynamic/public';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import ConfidenceMark from '$lib/components/ConfidenceMark.svelte';
@@ -170,6 +171,14 @@
 	// every base layer with a picture of it (its shapes in all their years)
 	const floorPlanAll = $derived(data.geomFeatures.filter((f) => f.properties?.role !== 'viewpoint' && /Polygon$/.test(f.geometry?.type ?? '')));
 	const aboveLayers = $derived(isMedia ? [] : aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
+	/** the base layers with a picture of it, for the menu under its footprint map */
+	const footLayers = $derived.by(() => {
+		const shapes = data.geomFeatures.filter((f) => f.properties?.role !== 'viewpoint');
+		const b = shapes.length ? boundsOf({ type: 'FeatureCollection', features: shapes }) : null;
+		return b ? layersCovering(aboveLayers, [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2], data.sheetLayers) : [];
+	});
+	/** the year the footprint map's solid outline is from (a picture's, when one is under it) */
+	let shapesYear = $state<number | null>(null);
 </script>
 
 <svelte:head><title>{e.name} · {data.settings.site_name}</title></svelte:head>
@@ -391,7 +400,7 @@
 				{/if}
 			{/if}
 
-			{#if aboveLayers.length && floorPlanAll.length}
+			{#if data.settings.from_above_gallery && aboveLayers.length && floorPlanAll.length}
 				<h2 id="from-above">From above</h2>
 				<FromAbove features={floorPlanAll} layers={aboveLayers} sheetLayers={data.sheetLayers} name={e.name} />
 			{/if}
@@ -538,8 +547,8 @@
 			{#if data.geomFeatures.length}
 				<div class="card">
 					<div class="eyebrow">{isMedia ? 'Where the camera stood' : 'Footprint over time'}</div>
-					<MiniMap features={data.geomFeatures} />
-					{#if !isMedia}<p class="hint">Solid: the shape valid in {data.year}. Dashed: other recorded shapes.</p>{/if}
+					<MiniMap features={data.geomFeatures} layers={footLayers} bind:shapesYear />
+					{#if !isMedia}<p class="hint">Solid: the shape valid in {shapesYear ?? data.year}. Dashed: other recorded shapes.</p>{/if}
 				</div>
 			{:else if kind?.geometry_hint && !isMedia}
 				<div class="notice small">
