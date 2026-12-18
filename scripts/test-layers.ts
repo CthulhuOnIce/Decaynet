@@ -1,7 +1,7 @@
 // Tests for base layers: looking a service up, and cutting a placed sheet into tiles. npm run test:layers
 import assert from 'node:assert/strict';
 import { inspectLayer, kindOf, safeUrl } from '../src/lib/server/layerInspect.ts';
-import { affineFrom, apply, lonLat, nativeZoom, outlineOf, sheetToWorld, tilesFor, worldPx, type Quad } from '../src/lib/layers/tilemath.ts';
+import { affineFrom, apply, inRing, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
 
 let n = 0;
 const t = async (name: string, fn: () => void | Promise<void>) => {
@@ -227,6 +227,33 @@ await t('a trimmed sheet makes fewer tiles', () => {
 	assert.equal(ring.length, 5);
 	assert.deepEqual(ring[0], ring[4]);
 	for (const [x, y] of ring) assert.ok(x > -87.3400 && x < -87.3359 && y > 41.5993 && y < 41.6034);
+});
+
+await t('a sheet turned keeps its size and middle', () => {
+	const a0 = sheetAngle(Q);
+	const r = turned(Q, 12.5);
+	near(sheetAngle(r), a0 + 12.5, 1e-6);
+	const side = (q: Quad) => Math.hypot(...([0, 1].map((i) => worldPx(q[1], 20)[i] - worldPx(q[0], 20)[i]) as [number, number]));
+	near(side(r), side(Q), 1e-6);
+	const mid = (q: Quad) => [0, 1].map((i) => q.reduce((s, c) => s + worldPx(c, 20)[i], 0) / 4);
+	near(mid(r)[0], mid(Q)[0], 1e-6);
+	near(mid(r)[1], mid(Q)[1], 1e-6);
+	// right round and back
+	const back = turned(turned(Q, 90), -90);
+	for (let i = 0; i < 4; i++) near(back[i][0], Q[i][0], 1e-9);
+	// a north-up sheet has no turn
+	near(sheetAngle([[0, 1], [1, 1], [1, 0], [0, 0]]), 0, 1e-9);
+});
+await t('a spot on the map, on the sheet', () => {
+	for (const p of [[100, 200], [5900, 300], [3000, 3750], [50, 7400], [5999, 7499]] as [number, number][]) {
+		const ll = lonLat(sheetToWorld(p, Q, 6000, 7500, 20), 20);
+		const back = worldToSheet(ll, Q, 6000, 7500)!;
+		near(back[0], p[0], 1e-3);
+		near(back[1], p[1], 1e-3);
+	}
+	assert.equal(worldToSheet([-87.35, 41.6], Q, 6000, 7500), null);
+	assert.ok(inRing([5, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]));
+	assert.ok(!inRing([15, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]));
 });
 
 console.log(process.exitCode ? 'layers: failed' : `layers: ${n} passed`);

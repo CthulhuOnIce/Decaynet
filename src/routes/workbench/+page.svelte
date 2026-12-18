@@ -70,6 +70,7 @@
 	import { blankOut, keepOnly, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
 	import { packBook } from '$lib/workbench/bookExport';
 	import SaveToLayer from '$lib/components/layers/SaveToLayer.svelte';
+	import { outlineOf, sheetAngle, turned, worldToSheet, type Quad } from '$lib/layers/tilemath';
 	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
 	import { addToolLayers, hitAt, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
@@ -302,6 +303,7 @@
 				next[i] = [ll.lng, ll.lat];
 				setCorners(next);
 				markers[4]?.setLngLat(centroid(next));
+				markers[5]?.setLngLat(turnHandleAt(next));
 			});
 			markers.push(m);
 		});
@@ -318,13 +320,112 @@
 			const next = scan!.corners.map(([x, y]) => [x + dx, y + dy]) as Corners;
 			setCorners(next);
 			next.forEach((c, i) => markers[i].setLngLat(c));
+			markers[5]?.setLngLat(turnHandleAt(next));
 		});
 		markers.push(centre);
+		// ⟳ above the top edge: drag it round to turn the sheet about its middle (Shift: 15° steps)
+		const turn = new maplibre.Marker({ element: mk('turn', 'Drag to turn the sheet (Shift: in 15° steps)'), draggable: true })
+			.setLngLat(turnHandleAt(scan.corners))
+			.addTo(map);
+		turn.getElement().textContent = '⟳';
+		let from: Corners = scan.corners;
+		let a0 = 0;
+		let angle0 = 0;
+		const bearingTo = (ll: { lng: number; lat: number }, q: Corners) => {
+			const c = toMerc(centroid(q));
+			const p = toMerc([ll.lng, ll.lat]);
+			return (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180) / Math.PI;
+		};
+		turn.on('dragstart', () => {
+			from = $state.snapshot(scan!.corners) as Corners;
+			a0 = bearingTo(turn.getLngLat(), from);
+			angle0 = sheetAngle(from);
+		});
+		turn.on('drag', () => {
+			let d = bearingTo(turn.getLngLat(), from) - a0;
+			if (shiftHeld) d = Math.round((angle0 + d) / 15) * 15 - angle0;
+			const next = turned(from, d) as Corners;
+			setCorners(next);
+			next.forEach((c, i) => markers[i].setLngLat(c));
+			markers[4]?.setLngLat(centroid(next));
+		});
+		turn.on('dragend', () => turn.setLngLat(turnHandleAt(scan!.corners)));
+		markers.push(turn);
+	}
+
+	// ---------------------------------------------------------------- picking a sheet on the map
+	// Ctrl-click (⌘-click on a Mac) a placed sheet to open it; while the key is held the sheet under
+	// the pointer is outlined and named. On a phone, a long press offers it.
+	/** the placed sheet showing at a spot: the top one in the layer order, seen through trimmed margins and cut-out holes */
+	function sheetAt(ll: [number, number]): Sheet | null {
+		for (const r of layerRows) {
+			if ((r.kind !== 'sheet' && r.kind !== 'open') || !layerShown(r)) continue;
+			const s = book.find((x) => x.id === r.id);
+			if (!s) continue;
+			const a = s.id === current ? alignmentNow() : s.alignment;
+			if (!a || (s.id !== current && !bookOnMap.has(s.id))) continue;
+			const p = worldToSheet(ll, a.corners as Quad, a.width, a.height);
+			if (!p) continue;
+			if (a.keep && !inRing(p, a.keep)) continue;
+			if (a.masks?.some((m) => inRing(p, m))) continue;
+			return s;
+		}
+		return null;
+	}
+	/** the sheet a held Ctrl / ⌘ would open, and where the pointer is (for its label) */
+	let hoverSheet = $state<{ id: number; name: string; x: number; y: number } | null>(null);
+	/** a long press on a phone: the sheet it offers */
+	let pressSheet = $state<{ id: number; name: string; x: number; y: number } | null>(null);
+	let lastPointer: { x: number; y: number } | null = null;
+	const canPick = () => (tool === 'overlay' || tool === 'trace') && book.length > 1;
+	function hoverAt(pt: { x: number; y: number } | null, held: boolean) {
+		const s = held && pt && map && canPick() ? sheetAt(map.unproject([pt.x, pt.y]).toArray() as [number, number]) : null;
+		hoverSheet = s && s.id !== current ? { id: s.id, name: s.name, x: pt!.x, y: pt!.y } : null;
+		const src = map?.getSource('sheet-hover') as GeoJSONSource | undefined;
+		if (!src) return;
+		const a = hoverSheet ? book.find((b) => b.id === hoverSheet!.id)?.alignment : null;
+		src.setData(
+			a
+				? { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [outlineOf(a.corners as Quad, a.width, a.height, a.keep ?? null)] } }
+				: { type: 'FeatureCollection', features: [] }
+		);
+	}
+	function pickSheet(id: number) {
+		hoverAt(null, false);
+		pressSheet = null;
+		openSheet(id);
+	}
+
+	/** Shift held down (a marker's drag doesn't say) */
+	let shiftHeld = false;
+
+	/** where the turn handle sits: above the middle of the sheet's top edge */
+	function turnHandleAt(q: Corners): [number, number] {
+		const [tl, tr, , bl] = q.map((c) => toMerc(c));
+		const mid = [(tl[0] + tr[0]) / 2, (tl[1] + tr[1]) / 2];
+		// "up" the sheet: from the bottom-left corner towards the top-left, a sixth of its height on
+		const up = [tl[0] - bl[0], tl[1] - bl[1]];
+		return fromMerc([mid[0] + up[0] / 6, mid[1] + up[1] / 6]);
+	}
+
+	/** turn the open sheet by `deg` degrees clockwise, about its middle */
+	function turnSheet(deg: number) {
+		if (!scan) return;
+		setCorners(turned($state.snapshot(scan.corners) as Corners, deg) as Corners);
+		placeMarkers();
+	}
+	/** the open sheet's turn (clockwise, -180 to 180), and typing one in */
+	const sheetTurn = $derived(scan ? sheetAngle(scan.corners as Corners) : 0);
+	function setTurn(v: string) {
+		const want = Number(v.replace(',', '.'));
+		if (!Number.isFinite(want) || !scan) return;
+		turnSheet(want - sheetTurn);
 	}
 
 	/** Rotate / scale the sheet about its centre (fine adjustments). */
 	function transform(rotateDeg: number, scale: number) {
 		if (!scan || !map) return;
+		if (rotateDeg) return turnSheet(rotateDeg);
 		const c = map.project(centroid(scan.corners));
 		const a = (rotateDeg * Math.PI) / 180;
 		const next = scan.corners.map((ll) => {
@@ -501,10 +602,11 @@
 			// a picture laid under the tracing goes straight to being put in place; in Base map, a
 			// sheet opens to be aligned (or trimmed, going through a book trimming)
 			if (tool === 'trace') {
-				placing = true;
+				// a new picture is put in place; a sheet already placed is simply traced over
+				placing = !sheet.alignment?.aligned && !sheet.world;
 				alignMode = 'corners';
 			} else if (bmStep !== 'trim') bmStep = 'align';
-			aligning = tool === 'trace' || bmStep === 'align';
+			aligning = tool === 'trace' ? placing : bmStep === 'align';
 			panelOpen = false;
 			resetAlignment();
 			current = id;
@@ -600,7 +702,7 @@
 	let bookOnMap = new Map<number, string>();
 	function drawBook() {
 		if (!map || !ready) return;
-		const want = showBook && tool === 'overlay' ? book.filter((s) => s.thumb && s.alignment && s.aligned && s.id !== current) : [];
+		const want = showBook && (tool === 'overlay' || tool === 'trace') ? book.filter((s) => s.thumb && s.alignment && s.aligned && s.id !== current) : [];
 		for (const [id] of bookOnMap) {
 			if (want.some((s) => s.id === id)) continue;
 			if (map.getLayer(`book-${id}`)) map.removeLayer(`book-${id}`);
@@ -1945,6 +2047,30 @@
 			window.addEventListener('pointercancel', endBox);
 		};
 		mapEl.addEventListener('pointerdown', box0, true);
+		// a long press on a placed sheet (on a touch screen) offers to open it
+		let press: { t: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+		const unpress = () => {
+			if (press) clearTimeout(press.t);
+			press = null;
+		};
+		mapEl.addEventListener('pointerdown', (e) => {
+			unpress();
+			if (e.pointerType !== 'touch' || !canPick()) return;
+			const r = mapEl.getBoundingClientRect();
+			const pt = { x: e.clientX - r.left, y: e.clientY - r.top };
+			press = {
+				x: e.clientX,
+				y: e.clientY,
+				t: setTimeout(() => {
+					press = null;
+					const s = map ? sheetAt(map.unproject([pt.x, pt.y]).toArray() as [number, number]) : null;
+					pressSheet = s && s.id !== current ? { id: s.id, name: s.name, ...pt } : null;
+				}, 550)
+			};
+		});
+		mapEl.addEventListener('pointermove', (e) => press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10 && unpress());
+		mapEl.addEventListener('pointerup', unpress);
+		mapEl.addEventListener('pointercancel', unpress);
 		mm.on('load', () => {
 			const m = map!;
 			m.setPaintProperty('basemap', 'raster-opacity', 0.45);
@@ -1952,7 +2078,21 @@
 			for (const l of snapshotLayers('snapshot')) m.addLayer(l);
 			addToolLayers(m);
 
+			m.addSource('sheet-hover', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+			m.addLayer({ id: 'sheet-hover', type: 'line', source: 'sheet-hover', paint: { 'line-color': '#5fd0c4', 'line-width': 3, 'line-dasharray': [2, 1] } });
+			m.on('mousemove', (e) => {
+				lastPointer = e.point;
+				hoverAt(e.point, e.originalEvent.ctrlKey || e.originalEvent.metaKey);
+			});
+			m.on('mouseout', () => hoverAt(null, false));
 			m.on('click', (e) => {
+				pressSheet = null;
+				// Ctrl-click (⌘-click) a placed sheet: open it
+				if ((e.originalEvent.ctrlKey || e.originalEvent.metaKey) && canPick()) {
+					const s = sheetAt([e.lngLat.lng, e.lngLat.lat]);
+					if (s && s.id !== current) pickSheet(s.id);
+					if (s) return;
+				}
 				// Shift-click (or a tap in Select mode) picks buildings for bulk edits
 				if (e.originalEvent.shiftKey || selecting) {
 					if ((e.originalEvent.target as HTMLElement | null)?.closest('.maplibregl-marker')) return;
@@ -2140,12 +2280,14 @@
 		untrack(() => highlight(ids));
 	});
 	$effect(() => {
-		if (map) map.getCanvas().style.cursor = drawing || pinning || boxMode || lassoMode ? 'crosshair' : selecting ? 'pointer' : '';
+		if (map) map.getCanvas().style.cursor = hoverSheet ? 'pointer' : drawing || pinning || boxMode || lassoMode ? 'crosshair' : selecting ? 'pointer' : '';
 	});
 
 	function onkey(e: KeyboardEvent) {
+		shiftHeld = e.shiftKey;
 		// Vitro has its own keys (moving the camera)
 		if (tool === 'vitro') return;
+		if ((e.key === 'Control' || e.key === 'Meta') && !e.repeat) hoverAt(lastPointer, true);
 		const t = e.target as HTMLElement;
 		if (t.closest('input, textarea, select')) return;
 		if (e.key === 'f' && !e.repeat) overlayHidden = true;
@@ -2168,6 +2310,11 @@
 			if (e.key === '[' || e.key === ']') return turn((e.key === '[' ? 1 : -1) * (e.shiftKey ? 1 : 0.2));
 			if (e.key === 'Escape') return void (moving = null);
 		}
+		// [ and ]: turn the open sheet (Shift: 1° at a time) while it's placed by its corners
+		if (!moving && tool === 'overlay' && scan && aligning && bmStep === 'align' && (alignMode === 'corners' || !pairs.length) && (e.key === '[' || e.key === ']') && !e.metaKey && !e.ctrlKey) {
+			e.preventDefault();
+			return turnSheet((e.key === '[' ? -1 : 1) * (e.shiftKey ? 1 : 0.2));
+		}
 		if (drawing && e.key === 'Escape') pts = [];
 		else if (e.key === 'Escape' && (selected.length || selecting) && !(e.target as HTMLElement).closest('input, select, textarea')) {
 			selected = [];
@@ -2179,6 +2326,8 @@
 		}
 	}
 	function onkeyup(e: KeyboardEvent) {
+		shiftHeld = e.shiftKey;
+		if (e.key === 'Control' || e.key === 'Meta') hoverAt(null, false);
 		if (tool === 'vitro') return;
 		if (e.key === 'f') overlayHidden = false;
 	}
@@ -2348,16 +2497,17 @@
 								<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
 							</div>
 							{#if alignMode === 'corners'}
-								<p class="hint">Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet. Lower the opacity to see streets beneath.</p>
+								<p class="hint">
+									Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet, and
+									<span class="sw turn">⟳</span> to turn it (Shift: 15° at a time). Lower the opacity to see streets beneath.
+								</p>
+								{@render turnRow()}
 								<div class="row nudges">
-									<button title="Rotate left" aria-label="Rotate left 1°" onclick={() => transform(-1, 1)}>⟲ 1°</button>
-									<button title="Rotate right" aria-label="Rotate right 1°" onclick={() => transform(1, 1)}>⟳ 1°</button>
-									<button title="Rotate left a little" aria-label="Rotate left 0.2°" onclick={() => transform(-0.2, 1)}>⟲ .2°</button>
-									<button title="Rotate right a little" aria-label="Rotate right 0.2°" onclick={() => transform(0.2, 1)}>⟳ .2°</button>
 									<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
 									<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
 								</div>
 							{:else}
+								{#if !pairs.length}{@render turnRow()}{/if}
 								<PinAlign
 									{pins}
 									{pinSeq}
@@ -2509,6 +2659,12 @@
 		{/if}
 		<div class="mapwrap" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
 			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
+			{#if hoverSheet}
+				<div class="sheet-tip" style:left="{hoverSheet.x + 14}px" style:top="{hoverSheet.y + 14}px" aria-hidden="true">Click to open <strong>{hoverSheet.name}</strong></div>
+			{/if}
+			{#if pressSheet}
+				<button class="sheet-press" style:left="{pressSheet.x}px" style:top="{pressSheet.y}px" onclick={() => pickSheet(pressSheet!.id)}>Open {pressSheet.name}</button>
+			{/if}
 			{#if tool === 'vitro'}
 				<!-- above the year slider, so none of the photo is under it -->
 				<div class="vitro-stage" style:bottom="{dockH}px">
@@ -2672,6 +2828,27 @@
 		onuse={useCrossing}
 		onsuggest={trySuggestion}
 	/>
+{/snippet}
+
+{#snippet turnRow()}
+	<div class="turn-rows" role="group" aria-label="Turn the sheet">
+		<div class="turn-row">
+			<label class="turn-box" title="The sheet's turn, in degrees clockwise: type one in">
+				Turned
+				<input type="text" inputmode="decimal" value={sheetTurn.toFixed(1)} onchange={(e) => setTurn(e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && setTurn(e.currentTarget.value)} />°
+			</label>
+			<button title="Square it up: no turn (north up)" disabled={Math.abs(sheetTurn) < 0.05} onclick={() => setTurn('0')}>0°</button>
+			<button title="Turn it right round (180°)" onclick={() => turnSheet(180)}>Flip</button>
+		</div>
+		<div class="turn-row">
+			<button title="A quarter turn anticlockwise" aria-label="Turn 90° anticlockwise" onclick={() => turnSheet(-90)}>⟲ 90°</button>
+			<button title="Turn anticlockwise 1° (Shift+[)" aria-label="Turn 1° anticlockwise" onclick={() => turnSheet(-1)}>⟲ 1°</button>
+			<button title="Turn anticlockwise a little ([)" aria-label="Turn 0.2° anticlockwise" onclick={() => turnSheet(-0.2)}>⟲ .2°</button>
+			<button title="Turn clockwise a little (])" aria-label="Turn 0.2° clockwise" onclick={() => turnSheet(0.2)}>⟳ .2°</button>
+			<button title="Turn clockwise 1° (Shift+])" aria-label="Turn 1° clockwise" onclick={() => turnSheet(1)}>⟳ 1°</button>
+			<button title="A quarter turn clockwise" aria-label="Turn 90° clockwise" onclick={() => turnSheet(90)}>⟳ 90°</button>
+		</div>
+	</div>
 {/snippet}
 
 {#snippet underlayUI()}
@@ -2905,6 +3082,58 @@
 	}
 	.map-tl > :global(*) {
 		pointer-events: auto;
+	}
+	.sheet-tip,
+	.sheet-press {
+		position: absolute;
+		z-index: 5;
+		max-width: 260px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.8rem;
+		border-radius: 6px;
+		box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+	}
+	.sheet-tip {
+		pointer-events: none;
+		padding: 4px 8px;
+		background: #17130f;
+		color: #f4ecd8;
+		border: 1px solid #5fd0c4;
+	}
+	.sheet-press {
+		transform: translate(-50%, calc(-100% - 14px));
+		padding: 8px 12px;
+		background: #5fd0c4;
+		color: #17130f;
+		font-weight: 600;
+		border: 0;
+	}
+	.turn-rows {
+		margin: 6px 0;
+	}
+	.turn-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		align-items: center;
+		margin: 0 0 4px;
+	}
+	.turn-row button {
+		padding: 4px 7px;
+		font-size: 0.82rem;
+	}
+	.turn-box {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		font-size: 0.85rem;
+	}
+	.turn-box input {
+		width: 4.2em;
+		text-align: right;
+		padding: 3px 5px;
 	}
 	.steps {
 		display: grid;

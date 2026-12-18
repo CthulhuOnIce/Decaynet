@@ -163,3 +163,52 @@ export function outlineOf(q: Quad, w: number, h: number, keep?: XY[] | null): LL
 	const pts: LL[] = keep?.length ? hull(keep.map((p) => sheetToWorld(p, q, w, h, z))).map((p) => lonLat(p, z)) : [...q];
 	return [...pts, pts[0]];
 }
+
+// ---------------------------------------------------------------- turning a sheet, and finding a spot on it
+
+/** a sheet's turn, in degrees clockwise (as the map shows it, north up): the slope of its top edge */
+export function sheetAngle(q: Quad): number {
+	const [a, b] = [worldPx(q[0], 0), worldPx(q[1], 0)];
+	return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
+}
+
+/** the sheet turned about its middle by `deg` degrees clockwise, keeping its size */
+export function turned(q: Quad, deg: number): Quad {
+	const p = q.map((c) => worldPx(c, 0));
+	const cx = p.reduce((s, v) => s + v[0], 0) / 4;
+	const cy = p.reduce((s, v) => s + v[1], 0) / 4;
+	const t = (deg * Math.PI) / 180;
+	const [cos, sin] = [Math.cos(t), Math.sin(t)];
+	return p.map(([x, y]) => lonLat([cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos], 0)) as Quad;
+}
+
+/** is the point inside the ring (any polygon, by crossings) */
+export function inRing([x, y]: XY, ring: XY[]): boolean {
+	let inside = false;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const [xi, yi] = ring[i];
+		const [xj, yj] = ring[j];
+		if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+	}
+	return inside;
+}
+
+/** where a spot on the map is on a sheet w × h placed at q (its pixels), or null when it's off the sheet */
+export function worldToSheet(ll: LL, q: Quad, w: number, h: number): XY | null {
+	const p = worldPx(ll, 0);
+	for (const t of triangles(q, w, h, 0)) {
+		if (!t.m) continue;
+		// barycentric: is p in this triangle on the map?
+		const [a, b, c] = t.world;
+		const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+		const l1 = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / d;
+		const l2 = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / d;
+		const l3 = 1 - l1 - l2;
+		const e = -1e-9;
+		if (l1 >= e && l2 >= e && l3 >= e) {
+			const [A, B, C] = t.img;
+			return [l1 * A[0] + l2 * B[0] + l3 * C[0], l1 * A[1] + l2 * B[1] + l3 * C[1]];
+		}
+	}
+	return null;
+}
