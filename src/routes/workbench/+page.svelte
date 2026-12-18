@@ -67,7 +67,7 @@
 		type ScanSize,
 		type Sheet
 	} from '$lib/workbench/alignment';
-	import { blankOut, keepOnly, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
+	import { blankOut, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
 	import { packBook } from '$lib/workbench/bookExport';
 	import SaveToLayer from '$lib/components/layers/SaveToLayer.svelte';
 	import { outlineOf, sheetAngle, turned, worldToSheet, type Quad } from '$lib/layers/tilemath';
@@ -208,13 +208,13 @@
 	// Two ways to align a scan: drag its four corners, or match pins (control
 	// points) on the scan to the same spots on the map and fit the sheet to them.
 	let alignMode = $state<'corners' | 'pins'>('corners');
-	// Base map: open a scan, align it, trim it (and cut out insets), save it
+	// Base map: open a scan, align it, cut out its insets, save it
 	type BmStep = 'open' | 'align' | 'trim' | 'save';
 	let bmStep = $state<BmStep>('open');
 	const BM_STEPS: { id: BmStep; label: string; tip: string }[] = [
 		{ id: 'open', label: 'Open', tip: 'The sheets of the book, and the year they show' },
 		{ id: 'align', label: 'Align', tip: 'Line the sheet up with the map: corners or pins' },
-		{ id: 'trim', label: 'Trim', tip: 'Trim the margins off, cut out insets' },
+		{ id: 'trim', label: 'Cut out', tip: 'Cut out insets (a block from somewhere else) as sheets of their own' },
 		{ id: 'save', label: 'Save', tip: 'Save it as a base layer, or export the book' }
 	];
 	/** a local picture laid under the tracing, being put in place (Trace › Trace over) */
@@ -356,7 +356,7 @@
 	// ---------------------------------------------------------------- picking a sheet on the map
 	// Ctrl-click (⌘-click on a Mac) a placed sheet to open it; while the key is held the sheet under
 	// the pointer is outlined and named. On a phone, a long press offers it.
-	/** the placed sheet showing at a spot: the top one in the layer order, seen through trimmed margins and cut-out holes */
+	/** the placed sheet showing at a spot: the top one in the layer order, seen through cut-out holes */
 	function sheetAt(ll: [number, number]): Sheet | null {
 		for (const r of layerRows) {
 			if ((r.kind !== 'sheet' && r.kind !== 'open') || !layerShown(r)) continue;
@@ -366,7 +366,6 @@
 			if (!a || (s.id !== current && !bookOnMap.has(s.id))) continue;
 			const p = worldToSheet(ll, a.corners as Quad, a.width, a.height);
 			if (!p) continue;
-			if (a.keep && !inRing(p, a.keep)) continue;
 			if (a.masks?.some((m) => inRing(p, m))) continue;
 			return s;
 		}
@@ -386,7 +385,7 @@
 		const a = hoverSheet ? book.find((b) => b.id === hoverSheet!.id)?.alignment : null;
 		src.setData(
 			a
-				? { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [outlineOf(a.corners as Quad, a.width, a.height, a.keep ?? null)] } }
+				? { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [outlineOf(a.corners as Quad, a.width, a.height)] } }
 				: { type: 'FeatureCollection', features: [] }
 		);
 	}
@@ -600,7 +599,7 @@
 			}
 			tileUrl = '';
 			// a picture laid under the tracing goes straight to being put in place; in Base map, a
-			// sheet opens to be aligned (or trimmed, going through a book trimming)
+			// sheet opens to be aligned (or to cut out its insets, going through a book doing that)
 			if (tool === 'trace') {
 				// a new picture is put in place; a sheet already placed is simply traced over
 				placing = !sheet.alignment?.aligned && !sheet.world;
@@ -651,7 +650,7 @@
 		for (const s of sheets) {
 			if (!s.alignment?.aligned || s.thumb || !/\.(png|jpe?g|webp|gif)$/i.test(s.name)) continue;
 			try {
-				const t = await thumbnail(s.file, s.alignment.masks ?? [], s.alignment.width, s.alignment.keep ?? null);
+				const t = await thumbnail(s.file, s.alignment.masks ?? [], s.alignment.width);
 				const live = book.find((x) => x.id === s.id);
 				if (live && !live.thumb && live.id !== current) live.thumb = t;
 				else URL.revokeObjectURL(t);
@@ -744,8 +743,7 @@
 			north_arrow: north.length === 2 ? ($state.snapshot(north) as [XY, XY]) : null,
 			aligned: scanAligned,
 			...cropFields(book.find((s) => s.id === current), book),
-			...(masks.length ? { masks: $state.snapshot(masks) as Outline[] } : {}),
-			...(keep ? { keep: $state.snapshot(keep) as Outline } : {})
+			...(masks.length ? { masks: $state.snapshot(masks) as Outline[] } : {})
 		};
 	}
 
@@ -768,8 +766,7 @@
 		if (a.scale_bar) scaleBar = { pts: a.scale_bar.image.map(px), length: a.scale_bar.length, unit: a.scale_bar.unit };
 		if (a.north_arrow) north = a.north_arrow.map(px);
 		if (a.masks?.length) masks = a.masks.map((o) => o.map(px));
-		if (a.keep) keep = a.keep.map(px);
-		if (a.masks?.length || a.keep) renderMasks();
+		if (a.masks?.length) renderMasks();
 		scanAligned = a.aligned;
 		placeMarkers();
 		if (fly) {
@@ -812,8 +809,6 @@
 	// turn. Cut it out (a box on the scan) and it becomes a sheet of its own in the book, aligned on
 	// its own; on the sheet it came from it's blanked out, so it doesn't cover the wrong place.
 	let masks = $state<Outline[]>([]);
-	/** the open sheet trimmed to its map: outside this outline is see-through (margins, title, index) */
-	let keep = $state<Outline | null>(null);
 	let cropDraft = $state<Outline | null>(null);
 	/** cut out with a box, or a lasso (an inset that isn't a rectangle: a box and a triangle, say) */
 	let cutShape = $state<'box' | 'lasso'>('box');
@@ -825,13 +820,13 @@
 	let maskSeq = 0;
 
 
-	/** Show the open sheet with its cut-out parts blanked, and its margins if it's trimmed (see-through). */
+	/** Show the open sheet with its cut-out parts blanked. */
 	async function renderMasks() {
 		const s = scan;
 		if (!s) return;
 		const base = s.baseUrl;
 		const my = ++maskSeq;
-		if (!masks.length && !keep) {
+		if (!masks.length) {
 			if (s.url !== base) {
 				URL.revokeObjectURL(s.url);
 				s.url = base;
@@ -845,7 +840,6 @@
 		const g = c.getContext('2d')!;
 		g.drawImage(img, 0, 0, s.width, s.height);
 		blankOut(g, masks);
-		keepOnly(g, keep);
 		const blob = await pngOf(c);
 		// another sheet opened, or the masks changed again, meanwhile
 		if (my !== maskSeq || scan?.baseUrl !== base) return;
@@ -858,27 +852,8 @@
 		lastSub = null;
 		scanTarget = scanTarget === 'crop' ? 'pin' : 'crop';
 	}
-	// ---------------------------------------------------------------- trimming
-	// A Sanborn sheet's map sits inside wide margins (and a title, a key, an index). Placed next to
-	// each other the sheets overlap, and each one's margins would cover its neighbour: trim the sheet
-	// to its map (a box or lasso round the neat line) and the rest goes see-through.
-	function startTrim() {
-		cropDraft = null;
-		scanTarget = scanTarget === 'trim' ? 'pin' : 'trim';
-	}
-	function trimDrawn(o: Outline) {
-		if (scanTarget !== 'trim' || !scan) return;
-		keep = o.map(([x, y]) => [Math.min(scan!.width, Math.max(0, x)), Math.min(scan!.height, Math.max(0, y))] as XY);
-		scanTarget = 'pin';
-		panelOpen = true;
-		renderMasks();
-	}
-	function untrim() {
-		keep = null;
-		renderMasks();
-	}
-	/** a box or lasso drawn on the scan: a trim, or a sub-map */
-	const scanDrawn = (o: Outline) => (scanTarget === 'trim' ? trimDrawn(o) : cutDrawn(o));
+	/** a box or lasso drawn on the scan: a sub-map */
+	const scanDrawn = (o: Outline) => cutDrawn(o);
 
 	function cutDrawn(o: Outline) {
 		if (scanTarget !== 'crop' || !scan) return;
@@ -1112,7 +1087,7 @@
 
 	// ---------------------------------------------------------------- pin alignment
 	const pinning = $derived(tool === 'overlay' && !!scan && aligning && alignMode === 'pins' && bmStep === 'align');
-	/** the scan beside the map: pinning, or trimming and cutting out (step 3) */
+	/** the scan beside the map: pinning, or cutting out (step 3) */
 	const splitView = $derived(pinning || (tool === 'overlay' && !!scan && bmStep === 'trim'));
 	const pairs = $derived(pins.filter((p) => p.img && p.map));
 
@@ -1121,7 +1096,7 @@
 	let scaleBar = $state<ScaleBar>({ pts: [], length: null, unit: 'ft' });
 	let north = $state<XY[]>([]);
 	/** what a click on the scan does */
-	let scanTarget = $state<'pin' | 'scale' | 'north' | 'crop' | 'trim'>('pin');
+	let scanTarget = $state<'pin' | 'scale' | 'north' | 'crop'>('pin');
 	let scaleInput = $state<HTMLInputElement | null>(null);
 	/** One pin: the sheet turns (radians, clockwise) and, without a scale bar, scales about it. */
 	let turnTh = $state(0);
@@ -1209,14 +1184,9 @@
 					? cutShape === 'lasso'
 						? 'Click its corners, or drag round it; click the first corner to close'
 						: 'Drag a box round the part to cut out'
-					: scanTarget === 'trim'
-						? cutShape === 'lasso'
-							? "Click round the map's edge (its neat line); click the first corner to close"
-							: 'Drag a box round the map, inside the margins'
-						: null
+					: null
 	);
 	const scanBoxes = $derived([
-		...(keep ? [{ pts: keep, kind: 'keep' }] : []),
 		...masks.map((pts) => ({ pts, kind: 'mask' })),
 		...(cropDraft ? [{ pts: cropDraft, kind: 'draft' }] : [])
 	]);
@@ -1323,7 +1293,6 @@
 		fitChoice = 'auto';
 		crossProblem = null;
 		masks = [];
-		keep = null;
 		cropDraft = null;
 	}
 
@@ -2154,7 +2123,7 @@
 			applyOverlay();
 			applyView();
 			refresh();
-			// a saved base layer's sheets, to align, trim or add to again
+			// a saved base layer's sheets, to align again or add to
 			const layer = page.url.searchParams.get('layer');
 			if (layer) {
 				tool = 'overlay';
@@ -2252,13 +2221,13 @@
 		if (tool === 'trace' && !placing) aligning = false;
 		if (tool !== 'trace') untrack(() => (placing = false));
 	});
-	// Base map's steps: the handles while aligning; the scan beside the map while trimming
+	// Base map's steps: the handles while aligning; the scan beside the map while cutting out
 	$effect(() => {
 		const st = bmStep;
 		untrack(() => {
 			if (tool !== 'overlay' || !scan) return;
 			aligning = st === 'align';
-			if (st !== 'trim' && (scanTarget === 'trim' || scanTarget === 'crop')) scanTarget = 'pin';
+			if (st !== 'trim' && scanTarget === 'crop') scanTarget = 'pin';
 		});
 	});
 	/** the book's placed sheets, to save as a base layer */
@@ -2441,11 +2410,11 @@
 			{/if}
 		</div>
 
-		<!-- ======================= BASE MAP (scans: open, align, trim, save) ======================= -->
+		<!-- ======================= BASE MAP (scans: open, align, cut out, save) ======================= -->
 		{#if tool === 'overlay'}
 			{#if !scan && !tileUrl}
 				<p class="hint">
-					Make a base map from a Sanborn sheet, plat, aerial or any scanned map: open it, line it up, trim its margins, then trace from it or save it as a
+					Make a base map from a Sanborn sheet, plat, aerial or any scanned map: open it, line it up, cut out its insets, then trace from it or save it as a
 					base layer for everyone. <strong>Scans stay in your browser</strong> until you save one as a layer.
 				</p>
 			{/if}
@@ -2515,7 +2484,7 @@
 						<p class="hint">{scanAligned ? 'Placed.' : 'Not placed yet.'} Show the handles to adjust it.</p>
 						<div class="row">
 							<button onclick={() => ((aligning = true), (panelOpen = false))}>Adjust alignment</button>
-							<button class="primary" onclick={() => (bmStep = 'trim')}>Trim it →</button>
+							<button class="primary" onclick={() => (bmStep = 'trim')}>Next →</button>
 						</div>
 					{:else}
 						<section class="aligning" aria-labelledby="aligning-h">
@@ -2574,17 +2543,17 @@
 							{#if narrow}
 								<button class="primary" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>
 							{:else}
-								<button class="primary" onclick={() => (bmStep = 'trim')}>Done: trim it →</button>
+								<button class="primary" onclick={() => (bmStep = 'trim')}>Done: next →</button>
 							{/if}
 						</section>
 					{/if}
 				{/if}
 
 				{#if scan && bmStep === 'trim'}
-					<section class="aligning" aria-label="Trim and cut out">
+					<section class="aligning" aria-label="Cut out">
 						<p class="hint">
-							On the scan beside the map: trim the margins, title and index off so neighbouring sheets overlap cleanly, and cut out insets (a block
-							shown somewhere else) as sheets of their own.
+							On the scan beside the map: cut out insets (a block shown somewhere else, at its own scale) as sheets of their own. Nothing to cut
+							out? Go straight on. Where saved sheets overlap, the one with more map on it shows (margins give way to their neighbour's map).
 						</p>
 						{@render subMapUI()}
 						<button class="primary" onclick={() => (bmStep = 'save')}>Done: save it →</button>
@@ -2679,8 +2648,8 @@
 					waiting={waitingImg != null && !(waitingMap != null && pins.find((p) => p.id === waitingMap)?.img) ? waitingImg : null}
 					lines={scanLines}
 					tip={scanTip}
-					boxing={(scanTarget === 'crop' || scanTarget === 'trim') && cutShape === 'box'}
-					lassoing={(scanTarget === 'crop' || scanTarget === 'trim') && cutShape === 'lasso'}
+					boxing={scanTarget === 'crop' && cutShape === 'box'}
+					lassoing={scanTarget === 'crop' && cutShape === 'lasso'}
 					boxes={scanBoxes}
 					onbox={(b) => scanDrawn(rectOutline(b))}
 					onlasso={scanDrawn}
@@ -2918,10 +2887,6 @@
 {#snippet subMapUI()}
 	<SubMaps
 		cutting={scanTarget === 'crop'}
-		trimming={scanTarget === 'trim'}
-		{keep}
-		ontrim={startTrim}
-		onuntrim={untrim}
 		bind:draft={cropDraft}
 		bind:shape={cutShape}
 		bind:name={cropName}

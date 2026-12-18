@@ -1,7 +1,7 @@
 // Tests for base layers: looking a service up, and cutting a placed sheet into tiles. npm run test:layers
 import assert from 'node:assert/strict';
 import { inspectLayer, kindOf, safeUrl } from '../src/lib/server/layerInspect.ts';
-import { affineFrom, apply, inRing, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
+import { affineFrom, apply, depthIn, detailScore, inRing, mergeByDetail, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
 
 let n = 0;
 const t = async (name: string, fn: () => void | Promise<void>) => {
@@ -254,6 +254,61 @@ await t('a spot on the map, on the sheet', () => {
 	assert.equal(worldToSheet([-87.35, 41.6], Q, 6000, 7500), null);
 	assert.ok(inRing([5, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]));
 	assert.ok(!inRing([15, 5], [[0, 0], [10, 0], [10, 10], [0, 10]]));
+});
+
+// overlapping sheets: a blank margin gives way to a neighbour's map, block by block
+const tile = (fill: (x: number, y: number) => [number, number, number, number]) => {
+	const px = new Uint8ClampedArray(256 * 256 * 4);
+	for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) px.set(fill(x, y), (y * 256 + x) * 4);
+	return px;
+};
+const paper = (x: number, y: number): [number, number, number, number] => [240 + ((x * 7 + y * 3) % 6), 232, 210, 255];
+const mapLike = (x: number, y: number): [number, number, number, number] =>
+	x % 16 < 2 || y % 20 < 2 ? [30, 30, 30, 255] : (Math.floor(x / 16) + Math.floor(y / 20)) % 3 === 0 ? [235, 150, 160, 255] : [245, 215, 120, 255];
+const clear = (): [number, number, number, number] => [0, 0, 0, 0];
+const at = (px: Uint8ClampedArray, x: number, y: number) => [...px.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 4)];
+await t('detail: a map scores higher than blank paper', () => {
+	assert.ok(detailScore(tile(mapLike), 256, 0, 0, 32) > 5 * detailScore(tile(paper), 256, 0, 0, 32));
+	assert.equal(detailScore(tile(clear), 256, 0, 0, 32), 0);
+});
+await t('a margin over a neighbour\'s map: the map shows', () => {
+	// the new sheet's margin (paper) over the left half, the old sheet's map everywhere
+	const fresh = tile((x, y) => (x < 128 ? paper(x, y) : mapLike(x, y)));
+	const old = tile(mapLike);
+	const out = mergeByDetail(fresh, old);
+	assert.deepEqual(at(out, 10, 10), at(old, 10, 10));
+	assert.deepEqual(at(out, 200, 100), at(old, 200, 100));
+	// and the other way round: the new sheet's map over the old one's margin
+	const out2 = mergeByDetail(tile(mapLike), tile(paper));
+	assert.deepEqual(at(out2, 50, 50), mapLike(50, 50));
+});
+await t('past a sheet\'s edge, the other shows through', () => {
+	// the new sheet covers only the top half, and has more in it: the bottom half is the old one
+	const fresh = tile((x, y) => (y < 128 ? mapLike(x, y) : clear()));
+	const old = tile(paper);
+	const out = mergeByDetail(fresh, old);
+	assert.deepEqual(at(out, 40, 40), mapLike(40, 40));
+	assert.deepEqual(at(out, 40, 200), paper(40, 200));
+	// a block where neither has anything stays see-through
+	assert.equal(at(mergeByDetail(tile(clear), tile(clear)), 5, 5)[3], 0);
+});
+await t('plain map against plain margin: the sheet a spot is deeper inside wins', () => {
+	const plainMap = tile(() => [250, 243, 224, 255]);
+	const plainMargin = tile(() => [244, 194, 208, 255]);
+	// the new sheet is deeper inside itself here: its (plain) map shows
+	assert.deepEqual(at(mergeByDetail(plainMap, plainMargin, () => 0.2), 9, 9), [250, 243, 224, 255]);
+	// the old one is: its stays
+	assert.deepEqual(at(mergeByDetail(plainMargin, plainMap, () => -0.2), 9, 9), [250, 243, 224, 255]);
+	// how deep: 0 at the edge, about 0.5 in the middle, -1 off the sheet
+	const mid = lonLat(sheetToWorld([3000, 3750], Q, 6000, 7500, 20), 20);
+	near(depthIn(mid, Q, 6000, 7500), 0.5, 1e-3);
+	near(depthIn(lonLat(sheetToWorld([600, 3750], Q, 6000, 7500, 20), 20), Q, 6000, 7500), 0.1, 1e-3);
+	assert.equal(depthIn([-87.35, 41.6], Q, 6000, 7500), -1);
+});
+await t('two sheets both showing the map: the one there first stays', () => {
+	const a = tile(mapLike);
+	const b = tile((x, y) => { const m = mapLike(x, y); return [m[0] - 1, m[1], m[2], 255]; });
+	assert.deepEqual(at(mergeByDetail(b, a), 77, 77), at(a, 77, 77));
 });
 
 console.log(process.exitCode ? 'layers: failed' : `layers: ${n} passed`);

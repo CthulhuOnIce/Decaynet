@@ -27,7 +27,7 @@
 		opacity: number;
 		/** where the next tap goes */
 		step: { where: 'scan' | 'map'; id: number };
-		scanTarget: 'pin' | 'scale' | 'north' | 'crop' | 'trim';
+		scanTarget: 'pin' | 'scale' | 'north' | 'crop';
 		scanTip: string | null;
 		showCrossing: boolean;
 		crossing: Snippet;

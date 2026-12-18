@@ -6,7 +6,7 @@
 	import type { Pin, ScaleBar } from '$lib/workbench/alignment';
 
 	type PinFitKind = FitKind | 'rigid' | 'one';
-	type Target = 'pin' | 'scale' | 'north' | 'crop' | 'trim';
+	type Target = 'pin' | 'scale' | 'north' | 'crop';
 	let {
 		pins,
 		pinSeq,
@@ -88,8 +88,6 @@
 		<span class="sw north"></span> North arrow: click its {north.length === 1 ? 'head' : 'tail'} on the <strong>scan</strong>.
 	{:else if scanTarget === 'crop'}
 		<span class="sw cut"></span> Sub-map: drag a box round it on the <strong>scan</strong>.
-	{:else if scanTarget === 'trim'}
-		<span class="sw cut"></span> Trim: draw round the map on the <strong>scan</strong>, inside its margins.
 	{:else if waitingHasImg}
 		<span class="sw pin"></span> Pin {waitingMap}: now click the same spot on the <strong>map</strong>, or type the corner below.
 	{:else if waitingImg != null}

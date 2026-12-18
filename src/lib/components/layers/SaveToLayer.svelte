@@ -3,6 +3,7 @@
 	import { env } from '$env/dynamic/public';
 	import { browserClient } from '$lib/supabaseBrowser';
 	import { TileShipper, keepScan, sheetPlan, tileSheet, worldBox, type SheetToSave } from '$lib/layers/tiler';
+	import type { Quad } from '$lib/layers/tilemath';
 
 	/**
 	 * Save aligned sheets as a base layer kept on this server: each cut into map tiles in this
@@ -110,6 +111,10 @@
 					remote: new Set<string>(prep.existing as string[]),
 					memory,
 					later: boxes.slice(i + 1),
+					others: [
+						...((prep.neighbours ?? []) as { corners: Quad; width: number; height: number }[]),
+						...sheets.slice(0, i).map((x) => ({ corners: x.alignment.corners as Quad, width: x.alignment.width, height: x.alignment.height }))
+					],
 					ship: sh,
 					cap,
 					signal: stop.signal,
@@ -187,11 +192,11 @@
 				<option value={2}>Two steps less: about 1/16</option>
 			</select>
 		</div>
-		<label class="check"><input type="checkbox" bind:checked={keepScans} disabled={busy} /> Keep the scans too (to open, re-align or re-trim them later)</label>
+		<label class="check"><input type="checkbox" bind:checked={keepScans} disabled={busy} /> Keep the scans too (to open or re-align them later)</label>
 		<label class="check"><input type="checkbox" bind:checked={switchOn} disabled={busy} /> Offer it on the maps when it's saved</label>
 		<p class="hint">
 			{sheets.length} sheet{sheets.length === 1 ? '' : 's'} → about {plan.tiles.toLocaleString()} tiles, zoom 13 to {plan.top}; roughly {mb(plan.bytes)} on the server.
-			Trimmed margins and cut-out insets are left see-through, so sheets overlap cleanly. Keep this tab open while it saves.
+			Where sheets overlap, whichever has more map there shows: blank margins give way to the neighbouring sheet. Cut-out insets are left see-through. Keep this tab open while it saves.
 		</p>
 		{#if busy}
 			<progress max="1" value={frac}></progress>

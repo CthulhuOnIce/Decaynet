@@ -80,17 +80,22 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const name = String(body.name ?? '');
 		// tiles this save has drawn already (they may not be recorded yet): never removed
 		const drawn = new Set(Array.isArray(body.keep) ? (body.keep as unknown[]).map(String) : []);
-		const { data } = await sb.from('base_layer_sheets').select('name, tiles').eq('layer_id', layer);
+		const { data } = await sb.from('base_layer_sheets').select('name, tiles, corners, alignment').eq('layer_id', layer);
 		const others = new Set<string>();
+		const neighbours: { corners: unknown; width: number; height: number }[] = [];
 		let old: string[] = [];
-		for (const s of (data ?? []) as { name: string; tiles: string[] }[]) {
+		for (const s of (data ?? []) as { name: string; tiles: string[]; corners: unknown; alignment: { width?: number; height?: number } | null }[]) {
 			if (s.name === name) old = s.tiles ?? [];
-			else for (const t of s.tiles ?? []) others.add(t);
+			else {
+				for (const t of s.tiles ?? []) others.add(t);
+				// where it is, so the browser can tell which sheet a spot is deeper inside
+				if (s.alignment?.width && s.alignment?.height) neighbours.push({ corners: s.corners, width: s.alignment.width, height: s.alignment.height });
+			}
 		}
 		// the tiles only its last save had: the browser removes them (op remove-tiles), less any it has
 		// drawn in this save already (they may be on their way up)
 		const stale = old.filter((t) => !others.has(t) && !drawn.has(t));
-		return json({ existing: [...others], stale, replaced: old.length > 0 });
+		return json({ existing: [...others], stale, neighbours, replaced: old.length > 0 });
 	}
 
 	if (body.op === 'remove-tiles') {

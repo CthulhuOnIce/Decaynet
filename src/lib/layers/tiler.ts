@@ -1,17 +1,18 @@
 /**
  * Saving an aligned sheet as map tiles, in the browser: the scan is decoded at full size, its cut-out
- * parts and trimmed margins made see-through, and drawn onto 256-pixel Web Mercator tiles exactly
+ * parts made see-through, and drawn onto 256-pixel Web Mercator tiles exactly
  * where it was placed (see tilemath.ts), from its own resolution down to zoom 13. Each tile ends up in
  * the "layers" bucket as layers/<layer>/<z>/<x>/<y>.webp, sent in batches (TileShipper); where a tile
- * already holds a sheet next to this one, this sheet is drawn over it, so sheets that overlap both show.
+ * already holds a sheet next to this one, the two are merged block by block, whichever has more in
+ * it showing (mergeByDetail): a sheet's blank margin gives way to the map on its neighbour.
  */
 import { browserClient } from '$lib/supabaseBrowser';
 import { decodeTiff, isTiff } from '$lib/georaster';
 import { decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
-import type { Alignment, Outline } from '$lib/workbench/alignment';
-import { blankOut, keepOnly } from '$lib/workbench/canvas';
+import type { Alignment } from '$lib/workbench/alignment';
+import { blankOut } from '$lib/workbench/canvas';
 import type { EncodeReply, EncodeRequest } from './encode.worker';
-import { MIN_ZOOM, TILE, nativeZoom, outlineOf, tilesFor, triangles, worldPx, type Quad, type XY } from './tilemath';
+import { MIN_ZOOM, TILE, depthIn, lonLat, mergeByDetail, nativeZoom, outlineOf, tilesFor, triangles, worldPx, type Quad, type XY } from './tilemath';
 
 export type SheetToSave = { name: string; file: Blob; alignment: Alignment };
 export type SavedSheet = {
@@ -43,14 +44,13 @@ const canvas = (w: number, h: number) => {
 	return c;
 };
 
-/** the scan with its cut-out parts and trimmed margins see-through (masks are in pixels of an image a.width wide) */
+/** the scan with its cut-out parts see-through (masks are in pixels of an image a.width wide) */
 function prepared(bmp: ImageBitmap, a: Alignment): HTMLCanvasElement {
 	const c = canvas(bmp.width, bmp.height);
 	const g = c.getContext('2d')!;
 	g.drawImage(bmp, 0, 0);
 	const k = a.width > 0 ? bmp.width / a.width : 1;
 	blankOut(g, a.masks ?? [], k);
-	keepOnly(g, a.keep, k);
 	return c;
 }
 
@@ -140,9 +140,8 @@ export function sheetPlan(a: Alignment, fullWidth: number, cap = 0) {
 	const q = a.corners as Quad;
 	const top = nativeZoom(q, fullWidth);
 	const max = Math.max(MIN_ZOOM, top - cap);
-	const keep = a.keep?.map(([x, y]) => [x, y] as XY) ?? null;
 	let n = 0;
-	for (let z = MIN_ZOOM; z <= max; z++) n += tilesFor(q, a.width, a.height, z, keep).length;
+	for (let z = MIN_ZOOM; z <= max; z++) n += tilesFor(q, a.width, a.height, z).length;
 	return { maxZoom: max, nativeZoom: top, tiles: n };
 }
 
@@ -255,7 +254,7 @@ export class TileShipper {
 
 /**
  * Draw one sheet's tiles. Each goes to `ship` (which uploads them in the background). Where a tile
- * already holds another sheet, this one is drawn over it: from `memory` if it was drawn in this run
+ * already holds another sheet, the two are merged (whichever has more in it shows): from `memory` if it was drawn in this run
  * (it may not be on the server yet), else fetched (`remote`: the tiles other sheets saved before have).
  * `later`: the boxes of the sheets still to come in this run; the tiles they'll draw over are kept in
  * `memory` for them. `cap`: zooms to leave off the top (smaller, blurrier).
@@ -267,6 +266,9 @@ export async function tileSheet(o: {
 	remote: Set<string>;
 	memory: Map<string, Blob>;
 	later: [number, number, number, number][];
+	/** where the layer's other sheets are (saved before, or earlier in this save): where two overlap and
+	 *  neither has clearly more in it, the one a spot is deeper inside wins */
+	others: { corners: Quad; width: number; height: number }[];
 	ship: TileShipper;
 	cap?: number;
 	progress?: Progress;
@@ -280,9 +282,6 @@ export async function tileSheet(o: {
 	const src = prepared(bmp, a);
 	bmp.close();
 	const q = a.corners as Quad;
-	// in the decoded scan's pixels (the alignment's may be of a smaller copy)
-	const k = a.width > 0 ? src.width / a.width : 1;
-	const keep: Outline | null = a.keep?.map(([x, y]) => [x * k, y * k] as XY) ?? null;
 	const W = src.width;
 	const H = src.height;
 	const top = Math.max(MIN_ZOOM, nativeZoom(q, W) - (o.cap ?? 0));
@@ -294,7 +293,7 @@ export async function tileSheet(o: {
 	const levels = pyramid(src, Math.max(0, Math.floor(native - MIN_ZOOM)));
 
 	const jobs: { z: number; x: number; y: number }[] = [];
-	for (let z = top; z >= MIN_ZOOM; z--) for (const [x, y] of tilesFor(q, W, H, z, keep)) jobs.push({ z, x, y });
+	for (let z = top; z >= MIN_ZOOM; z--) for (const [x, y] of tilesFor(q, W, H, z)) jobs.push({ z, x, y });
 	const written: string[] = [];
 	let bytes = 0;
 	let done = 0;
@@ -306,13 +305,12 @@ export async function tileSheet(o: {
 		const key = `${z}/${x}/${y}`;
 		const c = canvas(TILE, TILE);
 		const g = c.getContext('2d')!;
-		// a tile another sheet drew on: start from it
-		const under = memory.get(key);
-		if (under) g.drawImage(await createImageBitmap(under), 0, 0, TILE, TILE);
-		else if (remote.has(key)) {
+		// a tile another sheet drew on (this save, or an earlier one): what's there already
+		let under: Blob | null = memory.get(key) ?? null;
+		if (!under && remote.has(key)) {
 			try {
 				const r = await fetch(`${tileUrl(base, layer, key)}?t=${stamp}`, { cache: 'no-store' });
-				if (r.ok) g.drawImage(await createImageBitmap(await r.blob()), 0, 0, TILE, TILE);
+				if (r.ok) under = await r.blob();
 			} catch {
 				/* drawn fresh */
 			}
@@ -356,6 +354,26 @@ export async function tileSheet(o: {
 			if (rx1 > rx0 && ry1 > ry0) g.drawImage(lv, rx0, ry0, rx1 - rx0, ry1 - ry0, rx0, ry0, rx1 - rx0, ry1 - ry0);
 			g.restore();
 		}
+		// where sheets overlap, block by block, whichever shows more (a blank margin gives way to
+		// the map on its neighbour); past this sheet's edge, the other shows through
+		if (under) {
+			try {
+				const u = canvas(TILE, TILE);
+				const ug = u.getContext('2d')!;
+				ug.drawImage(await createImageBitmap(under), 0, 0, TILE, TILE);
+				const mine = g.getImageData(0, 0, TILE, TILE);
+				const deeper = (bx: number, by: number) => {
+					const ll = lonLat([x * TILE + bx, y * TILE + by], z);
+					const mine = depthIn(ll, q, W, H);
+					const theirs = Math.max(-1, ...o.others.map((s) => depthIn(ll, s.corners, s.width, s.height)));
+					return mine - theirs;
+				};
+				const merged = mergeByDetail(mine.data, ug.getImageData(0, 0, TILE, TILE).data, deeper);
+				g.putImageData(new ImageData(merged, TILE, TILE), 0, 0);
+			} catch {
+				/* the other couldn't be read: this sheet alone */
+			}
+		}
 		const blob = await encodeTile(c, g);
 		if (blob) {
 			// a sheet still to come draws over it: keep it for that one
@@ -371,7 +389,7 @@ export async function tileSheet(o: {
 	o.ship.flush();
 	return {
 		name: sheet.name,
-		outline: outlineOf(q, a.width, a.height, a.keep?.map(([x, y]) => [x, y] as XY) ?? null),
+		outline: outlineOf(q, a.width, a.height),
 		corners: a.corners,
 		alignment: { ...a, file: sheet.name },
 		depicts: a.depicts,

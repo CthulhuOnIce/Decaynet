@@ -212,3 +212,81 @@ export function worldToSheet(ll: LL, q: Quad, w: number, h: number): XY | null {
 	}
 	return null;
 }
+
+// ---------------------------------------------------------------- where sheets overlap
+
+/**
+ * How much there is in a square of RGBA pixels: edges (a pixel whose brightness differs sharply
+ * from the next one, right or below) and colours (distinct, at 16 levels a channel, so paper grain
+ * doesn't count), among the pixels that aren't see-through. A sheet's blank margin scores low; the
+ * map on its neighbour, with its lines, lettering and coloured buildings, high.
+ */
+export function detailScore(px: Uint8ClampedArray, size: number, x0: number, y0: number, n: number): number {
+	const lum = (i: number) => px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+	const colours = new Set<number>();
+	let edges = 0;
+	for (let y = y0; y < y0 + n; y++)
+		for (let x = x0; x < x0 + n; x++) {
+			const i = (y * size + x) * 4;
+			if (px[i + 3] < 200) continue;
+			colours.add(((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4));
+			const l = lum(i);
+			if (x + 1 < x0 + n && px[i + 7] >= 200 && Math.abs(lum(i + 4) - l) > 28) edges++;
+			else if (y + 1 < y0 + n && px[i + size * 4 + 3] >= 200 && Math.abs(lum(i + size * 4) - l) > 28) edges++;
+		}
+	return edges + 2 * colours.size;
+}
+
+/** How far inside a sheet a spot is: 0 at its edge, 0.5 in its middle (a share of its shorter side); -1 off it. */
+export function depthIn(ll: LL, q: Quad, w: number, h: number): number {
+	const p = worldToSheet(ll, q, w, h);
+	if (!p) return -1;
+	return Math.min(p[0], w - p[0], p[1], h - p[1]) / Math.min(w, h);
+}
+
+/**
+ * A tile where a new sheet meets what's already there (other sheets'). Block by block (`block`
+ * pixels square), one with clearly more in it (detailScore: twice as much) shows, in the parts of
+ * the block where it has something (`cell` pixels square); everywhere else `deeper(x, y)` decides: above 0, the new sheet is
+ * further inside its own sheet there than the others are inside theirs. Margins are at a sheet's
+ * edges, so a blank margin gives way to the map on its neighbour, and where both show the map the
+ * seam runs down the middle of the overlap. Where the one shown is see-through (past its edge),
+ * the other shows through.
+ */
+export function mergeByDetail(
+	fresh: Uint8ClampedArray,
+	old: Uint8ClampedArray,
+	deeper: (x: number, y: number) => number = () => 0,
+	size = TILE,
+	block = 32,
+	cell = 8
+): Uint8ClampedArray<ArrayBuffer> {
+	const out = new Uint8ClampedArray(new ArrayBuffer(fresh.length));
+	const paint = (x0: number, y0: number, n: number, freshWins: boolean) => {
+		const [top, under] = freshWins ? [fresh, old] : [old, fresh];
+		for (let y = y0; y < y0 + n; y++)
+			for (let x = x0; x < x0 + n; x++) {
+				const i = (y * size + x) * 4;
+				// the one shown over the other ("source over"), so soft edges blend
+				const ta = top[i + 3] / 255;
+				const ua = (under[i + 3] / 255) * (1 - ta);
+				const a = ta + ua;
+				out[i + 3] = Math.round(a * 255);
+				if (a > 0) for (let c = 0; c < 3; c++) out[i + c] = Math.round((top[i + c] * ta + under[i + c] * ua) / a);
+			}
+	};
+	for (let by = 0; by < size; by += block)
+		for (let bx = 0; bx < size; bx += block) {
+			const f = detailScore(fresh, size, bx, by, block);
+			const o = detailScore(old, size, bx, by, block);
+			// one clearly has more: it shows, except where its part of the block is plain (a corner of
+			// its margin, say), which goes by depth like the rest
+			const winner = f > 2 * o + 16 ? fresh : o > 2 * f + 16 ? old : null;
+			for (let cy = by; cy < by + block; cy += cell)
+				for (let cx = bx; cx < bx + block; cx += cell) {
+					if (winner && detailScore(winner, size, cx, cy, cell) >= 10) paint(cx, cy, cell, winner === fresh);
+					else paint(cx, cy, cell, deeper(cx + cell / 2, cy + cell / 2) > 0);
+				}
+		}
+	return out;
+}
