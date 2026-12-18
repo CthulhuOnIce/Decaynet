@@ -1943,11 +1943,33 @@
 	// ---------------------------------------------------------------- map lifecycle
 	let fetchTimer: ReturnType<typeof setTimeout> | undefined;
 	let resizeObs: ResizeObserver | undefined;
+	// What's around the view (a screen's width and height more on every side), so a whole city
+	// isn't fetched for every year; Vitro, whose camera sees far past the map's view, gets it all.
+	let fetchedBox: number[] | null = null;
+	let snapAsk: AbortController | null = null;
+	function aroundView(): number[] {
+		const b = map!.getBounds();
+		const [w, s, e, n] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+		const r = (v: number) => Math.round(v * 1000) / 1000;
+		return [r(Math.max(-180, w - (e - w))), r(Math.max(-85, s - (n - s))), r(Math.min(180, e + (e - w))), r(Math.min(85, n + (n - s)))];
+	}
+	const viewCovered = () => {
+		if (tool === 'vitro') return fetchedBox === null;
+		if (!map || !fetchedBox) return false;
+		const b = map.getBounds();
+		return b.getWest() >= fetchedBox[0] && b.getSouth() >= fetchedBox[1] && b.getEast() <= fetchedBox[2] && b.getNorth() <= fetchedBox[3];
+	};
 	async function refresh() {
 		if (!map || !ready) return;
-		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1&_=${refreshKey}`);
-		if (!res.ok) return;
-		lastSnap = await res.json();
+		snapAsk?.abort();
+		const ask = (snapAsk = new AbortController());
+		const box = tool === 'vitro' ? null : aroundView();
+		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1${box ? `&bbox=${box.join(',')}` : ''}&_=${refreshKey}`, { signal: ask.signal }).catch(() => null);
+		if (!res?.ok || ask.signal.aborted) return;
+		const fc = await res.json().catch(() => null);
+		if (!fc || ask.signal.aborted) return;
+		fetchedBox = box;
+		lastSnap = fc;
 		vitroFc = colorFeatures(shownSnap(), colorBy);
 		(map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), colorBy)));
 		highlight(highlightIds);
@@ -2120,9 +2142,15 @@
 			m.on('moveend', () => {
 				mapCenter = [m.getCenter().lng, m.getCenter().lat];
 				saveView({ center: mapCenter, zoom: m.getZoom() });
+				// moved out of what's been fetched: fetch around the new view
+				if (!viewCovered()) {
+					clearTimeout(fetchTimer);
+					fetchTimer = setTimeout(refresh, 150);
+				}
 			});
 			m.on('move', () => top?.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }));
 			ready = true;
+			lastAsked = `${year}|${refreshKey}|${tool === 'vitro'}`;
 			applyOverlay();
 			applyView();
 			refresh();
@@ -2148,10 +2176,14 @@
 		map?.remove();
 	});
 
+	// a new year, a save, or into / out of Vitro: fetch again (not when the map has just become
+	// ready: it fetched then already)
+	let lastAsked = '';
 	$effect(() => {
 		saveYear(year);
-		void [year, refreshKey];
-		if (!ready) return;
+		const now = `${year}|${refreshKey}|${tool === 'vitro'}`;
+		if (!ready || now === lastAsked) return;
+		lastAsked = now;
 		clearTimeout(fetchTimer);
 		fetchTimer = setTimeout(refresh, 100);
 	});

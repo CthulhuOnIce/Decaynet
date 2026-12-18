@@ -8,6 +8,17 @@ import { ensureBootstrapped } from '$lib/server/bootstrap';
 import { startArchiveSweep } from '$lib/server/archive';
 import { mustChangePassword, passwordFree } from '$lib/server/passwords';
 
+/**
+ * A session the auth server has just vouched for, by its access token: asking it again costs
+ * ~35 ms on every signed-in request, so the answer is kept for half a minute. (A session ended
+ * elsewhere stays good here for at most that long; signing out here clears the cookie at once.)
+ */
+const checkedUsers = new Map<string, { user: import('@supabase/supabase-js').User; until: number }>();
+function remember(token: string, user: import('@supabase/supabase-js').User) {
+	if (checkedUsers.size > 1000) for (const [k, v] of checkedUsers) if (v.until <= Date.now() || checkedUsers.size > 1000) checkedUsers.delete(k);
+	checkedUsers.set(token, { user, until: Date.now() + 30_000 });
+}
+
 /** Run once per request, however many loads ask. */
 const once = <T>(f: () => Promise<T>) => {
 	let p: Promise<T> | undefined;
@@ -62,7 +73,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 			if (error || !user) return { session: null, user: null };
 			return { session: { access_token: bearer, token_type: 'bearer', user } as unknown as import('@supabase/supabase-js').Session, user };
 		});
-		return (await blockedUntilNewPassword(event)) ?? resolve(event);
+		return (await blockedUntilNewPassword(event)) ?? compressed(event.request, await resolve(event));
 	}
 
 	event.locals.supabase = createServerClient(url, key, {
@@ -91,19 +102,52 @@ export const handle: Handle = async ({ event, resolve }) => {
 			data: { session }
 		} = await event.locals.supabase.auth.getSession();
 		if (!session) return { session: null, user: null };
+		const known = checkedUsers.get(session.access_token);
+		if (known && known.until > Date.now()) return { session, user: known.user };
 		const {
 			data: { user },
 			error
 		} = await event.locals.supabase.auth.getUser();
-		if (error) return { session: null, user: null };
+		if (error || !user) return { session: null, user: null };
+		remember(session.access_token, user);
 		return { session, user };
 	});
 
 	const blocked = await blockedUntilNewPassword(event);
 	if (blocked) return blocked;
 
-	return resolve(event, {
+	const res = await resolve(event, {
 		filterSerializedResponseHeaders: (name) =>
 			name === 'content-range' || name === 'x-supabase-api-version'
 	});
+	// something changed (a new password, a profile saved…): the next request asks the auth server afresh
+	if (event.request.method !== 'GET' && event.request.method !== 'HEAD') {
+		const {
+			data: { session }
+		} = await event.locals.supabase.auth.getSession();
+		if (session) checkedUsers.delete(session.access_token);
+	}
+	return compressed(event.request, res);
 };
+
+/**
+ * Pages, their data and the API's JSON, gzipped for browsers that take it. The map's GeoJSON
+ * shrinks about seven times (800 KB to 120 KB). A proxy in front that compresses too leaves an
+ * already-compressed answer alone; the app's own scripts and styles come precompressed from the
+ * build (and don't come through here).
+ */
+const COMPRESSIBLE = /^(text\/|application\/(json|geo\+json|javascript|xml|ld\+json)|image\/svg)/;
+function compressed(request: Request, res: Response): Response {
+	if (!res.body || request.method === 'HEAD' || res.status === 204 || res.status === 304 || res.headers.has('content-encoding')) return res;
+	if (!/\bgzip\b/.test(request.headers.get('accept-encoding') ?? '')) return res;
+	if (!COMPRESSIBLE.test(res.headers.get('content-type') ?? '')) return res;
+	const length = res.headers.get('content-length');
+	if (length != null && Number(length) < 1024) return res;
+	// a page's data still streaming in (a load's promises): left as it is, so each part arrives as it's ready
+	if (length == null && /sveltekit-data/.test(res.headers.get('content-type') ?? '')) return res;
+	const headers = new Headers(res.headers);
+	headers.set('content-encoding', 'gzip');
+	headers.delete('content-length');
+	headers.append('vary', 'accept-encoding');
+	return new Response(res.body.pipeThrough(new CompressionStream('gzip')), { status: res.status, statusText: res.statusText, headers });
+}

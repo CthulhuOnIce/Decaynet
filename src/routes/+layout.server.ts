@@ -6,9 +6,14 @@ import { mustChangePassword, passwordFree } from '$lib/server/passwords';
 import type { Permission, Profile } from '$lib/types';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ locals, url }) => {
+export const load: LayoutServerLoad = async ({ locals, url, untrack }) => {
+	// Read without making the layout depend on the address: it isn't loaded again on every click
+	// from page to page (settings, vocabulary, permissions…; ~30 KB each time). Signing in or out
+	// and saving forms reload it as before.
+	const path = untrack(() => url.pathname);
+	const search = untrack(() => url.search);
 	// Until a first admin exists, every page leads to the setup wizard
-	if (!url.pathname.startsWith('/setup') && !url.pathname.startsWith('/auth/')) {
+	if (!path.startsWith('/setup') && !path.startsWith('/auth/')) {
 		if (!(await siteHasAdmin(locals.supabase))) {
 			await ensureBootstrapped();
 			if (!(await siteHasAdmin(locals.supabase))) redirect(303, '/setup');
@@ -16,24 +21,20 @@ export const load: LayoutServerLoad = async ({ locals, url }) => {
 	}
 	const { user } = await locals.safeGetSession();
 	// an admin set this account's password: the person chooses their own before anything else
-	if (mustChangePassword(user) && !passwordFree(url.pathname)) redirect(303, `/account/password?next=${encodeURIComponent(url.pathname + url.search)}`);
+	if (mustChangePassword(user) && !passwordFree(path)) redirect(303, `/account/password?next=${encodeURIComponent(path + search)}`);
 	let profile: (Profile & { suspended: boolean }) | null = null;
 	let perms: Permission[] = [];
 	let openTips = 0;
 	if (user) {
-		const [p, pm] = await Promise.all([
+		// at once: the tips waiting are only shown to those who review them
+		const [p, pm, tips] = await Promise.all([
 			locals.supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
-			locals.supabase.rpc('my_permissions')
+			locals.supabase.rpc('my_permissions'),
+			locals.supabase.from('tips').select('id', { count: 'exact', head: true }).in('status', ['new', 'reviewing'])
 		]);
 		profile = p.data;
 		perms = (pm.data ?? []) as Permission[];
-		if (perms.includes('review_tips')) {
-			const { count } = await locals.supabase
-				.from('tips')
-				.select('id', { count: 'exact', head: true })
-				.in('status', ['new', 'reviewing']);
-			openTips = count ?? 0;
-		}
+		if (perms.includes('review_tips')) openTips = tips.count ?? 0;
 	}
 	const [vocab, settings, baseLayers] = await Promise.all([loadVocabulary(locals.supabase), loadSettings(locals.supabase), loadBaseLayers(locals.supabase)]);
 	// Admins hear about a database that is behind this version of the app (the migrate step wasn't run)

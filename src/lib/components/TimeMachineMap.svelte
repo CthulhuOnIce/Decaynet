@@ -363,6 +363,7 @@
 			});
 
 			ready = true;
+			lastAsked = untrack(asked);
 			applyEra();
 			refresh();
 			onready?.();
@@ -375,10 +376,15 @@
 		map?.remove();
 	});
 
-	// Refetch when the year or filters change (debounced so slider drags stay smooth)
+	// Refetch when the year or filters change (debounced so slider drags stay smooth); not when the
+	// map has just become ready (it fetched then already: this used to fetch it all a second time)
+	const asked = () => JSON.stringify([year, ghosts, moments, tag, basemap, kinds.join(',')]);
+	let lastAsked = '';
 	$effect(() => {
-		void [year, ghosts, moments, tag, basemap, kinds.join(',')];
+		const now = asked();
 		if (!ready) return;
+		if (now === lastAsked) return;
+		lastAsked = now;
 		applyEra();
 		clearTimeout(debounce);
 		debounce = setTimeout(refresh, 90);
