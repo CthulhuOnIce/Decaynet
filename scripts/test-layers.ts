@@ -1,6 +1,7 @@
 // Tests for base layers: looking a service up, and cutting a placed sheet into tiles. npm run test:layers
 import assert from 'node:assert/strict';
 import { inspectLayer, kindOf, safeUrl } from '../src/lib/server/layerInspect.ts';
+import { inheritedMarks, type Alignment } from '../src/lib/workbench/alignment.ts';
 import { affineFrom, apply, depthIn, detailScore, inRing, mergeByDetail, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
 
 let n = 0;
@@ -309,6 +310,40 @@ await t('two sheets both showing the map: the one there first stays', () => {
 	const a = tile(mapLike);
 	const b = tile((x, y) => { const m = mapLike(x, y); return [m[0] - 1, m[1], m[2], 255]; });
 	assert.deepEqual(at(mergeByDetail(b, a), 77, 77), at(a, 77, 77));
+});
+
+// an inset takes its sheet's scale bar and north arrow
+await t('an inset inherits the scale bar and north arrow', () => {
+	// a sheet aligned at half size (3000 of 6000 px): its bar is 400 px (of the half-size copy) for 100 ft
+	const par = {
+		width: 3000,
+		height: 3750,
+		full_width: 6000,
+		full_height: 7500,
+		scale_bar: { image: [[100, 3600], [500, 3600]], length: 100, unit: 'ft' },
+		north_arrow: [[2800, 300], [2800, 100]]
+	} as unknown as Alignment;
+	// cut at full size from (2000, 2000), 2000 × 1600; the inset image is 1000 × 800 (half size again)
+	const m = inheritedMarks(par, [2000, 2000, 2000, 1600], 1000, 800);
+	const bar = m.scale_bar!;
+	// the same scale: 400 px of the sheet's copy = 800 full-size px = 400 of the inset's
+	near(Math.hypot(bar.image[1][0] - bar.image[0][0], bar.image[1][1] - bar.image[0][1]) / bar.length, 4, 1e-9);
+	for (const p of bar.image) assert.ok(p[0] >= 0 && p[0] <= 1000 && p[1] >= 0 && p[1] <= 800);
+	assert.equal(bar.unit, 'ft');
+	// north is still straight up the image, and inside it
+	const [tail, head] = m.north_arrow!;
+	near(head[0] - tail[0], 0, 1e-9);
+	assert.ok(head[1] < tail[1]);
+	for (const p of [tail, head]) assert.ok(p[0] >= 0 && p[0] <= 1000 && p[1] >= 0 && p[1] <= 800);
+	// a bar longer than the inset is shortened, its length with it: the scale holds
+	const small = inheritedMarks(par, [2000, 2000, 400, 400], 200, 200).scale_bar!;
+	const px = Math.hypot(small.image[1][0] - small.image[0][0], small.image[1][1] - small.image[0][1]);
+	assert.ok(px <= 160 + 1e-9 && small.length < 100);
+	near(px / small.length, 4, 0.01);
+	// a sheet without them gives none
+	const none = inheritedMarks({ ...par, scale_bar: null, north_arrow: null }, [0, 0, 100, 100], 50, 50);
+	assert.equal(none.scale_bar, null);
+	assert.equal(none.north_arrow, null);
 });
 
 console.log(process.exitCode ? 'layers: failed' : `layers: ${n} passed`);

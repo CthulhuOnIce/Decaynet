@@ -54,6 +54,7 @@
 		centroid,
 		cropFields,
 		isOutline,
+		inheritedMarks,
 		readAlignment,
 		rectOutline,
 		stemOf,
@@ -620,13 +621,15 @@
 				corners
 			};
 			scanAligned = false;
-			scanNote = notes.join(' ') || null;
 			if (sheet.alignment) {
 				// where it was left (or its alignment file); its georeferencing choices come back too
 				applyAlignment(sheet.alignment);
 				if (sheet.geo) scanGeo = sheet.geo;
 				if (sheet.alignment.pins.length) alignMode = 'pins';
 			} else if (geo) placeGeo(geo, { width: img.width, height: img.height, fullWidth: scan.fullWidth, fullHeight: scan.fullHeight });
+			// an inset opened for the first time: its sheet's scale bar and north arrow come with it
+			if (!sheet.alignment && copyParentMarks(true)) notes.push(parentMarksNote());
+			scanNote = notes.join(' ') || null;
 			if (!depictsYear || !sheet.alignment?.depicts) {
 				const y = file.name.match(/(1[89]\d\d|20\d\d)/);
 				if (y && !sheet.alignment?.depicts) {
@@ -924,6 +927,41 @@
 			cropBusy = false;
 		}
 	}
+	/**
+	 * An inset's scale bar and north arrow, copied from the sheet it was cut out of (an inset seldom
+	 * has its own; without them it can't be sized or turned). `quiet`: on first opening it (a
+	 * note says so); otherwise from the button, replacing any it has.
+	 */
+	function copyParentMarks(quiet = false): boolean {
+		const sheet = book.find((s) => s.id === current);
+		const par = sheet?.parent != null ? book.find((b) => b.id === sheet.parent)?.alignment : null;
+		if (!scan || !sheet?.crop || !par) return false;
+		const m = inheritedMarks(par, sheet.crop, scan.width, scan.height);
+		if (!m.scale_bar && !m.north_arrow) {
+			if (!quiet) scanNote = 'The sheet this was cut from has no scale bar or north arrow marked yet.';
+			return false;
+		}
+		if (m.scale_bar) scaleBar = { pts: m.scale_bar.image.map((p) => [...p] as XY), length: m.scale_bar.length, unit: m.scale_bar.unit };
+		if (m.north_arrow) north = m.north_arrow.map((p) => [...p] as XY);
+		// a sheet that's placed already gave the inset its scale and turn; otherwise these do
+		if (!par.aligned && !pairs.length) {
+			applyScale();
+			applyNorth();
+		}
+		if (!quiet) scanNote = parentMarksNote();
+		return true;
+	}
+	const parentMarksNote = () => {
+		const of = book.find((b) => b.id === book.find((s) => s.id === current)?.parent)?.name ?? 'its sheet';
+		return `Scale bar and north arrow copied from ${of} (under Match pins). If this inset has its own scale, mark it again.`;
+	};
+	/** the open sheet is an inset whose sheet has a scale bar or north arrow to copy */
+	const canCopyMarks = $derived.by(() => {
+		const sheet = book.find((s) => s.id === current);
+		const par = sheet?.parent != null ? book.find((b) => b.id === sheet.parent)?.alignment : null;
+		return !!(sheet?.crop && par && (par.scale_bar || par.north_arrow));
+	});
+
 	/** Show a blanked part of the sheet again (its sub-map stays in the book). */
 	function unmask(i: number) {
 		masks = masks.filter((_, k) => k !== i);
@@ -2509,6 +2547,11 @@
 								</div>
 							{:else}
 								{#if !pairs.length}{@render turnRow()}{/if}
+								{#if canCopyMarks}
+									<button class="ghost small-btn copy-marks" onclick={() => copyParentMarks()} title="This inset's scale bar and north arrow, from the sheet it was cut out of">
+										Copy the scale bar and north arrow from the main sheet
+									</button>
+								{/if}
 								<PinAlign
 									{pins}
 									{pinSeq}
@@ -2898,7 +2941,7 @@
 		scanSize={scan}
 		onstart={startCrop}
 		onmake={makeSubMap}
-		onopen={openSheet}
+		onopen={(id) => ((bmStep = 'align'), openSheet(id))}
 		onunmask={unmask}
 	/>
 {/snippet}
@@ -3106,6 +3149,13 @@
 		color: #17130f;
 		font-weight: 600;
 		border: 0;
+	}
+	.copy-marks {
+		margin: 2px 0 8px;
+		text-align: left;
+		white-space: normal;
+		max-width: 100%;
+		height: auto;
 	}
 	.turn-rows {
 		margin: 6px 0;

@@ -132,6 +132,59 @@ export function cropFields(s: Sheet | undefined, book: Sheet[]): Pick<Alignment,
 	return { crop_of: of, crop: [...s.crop] as Rect, ...(s.cropOutline ? { crop_outline: s.cropOutline.map((q) => [...q] as XY) } : {}) };
 }
 
+/**
+ * An inset's scale bar and north arrow, from the sheet it was cut out of (an inset seldom has its
+ * own): the same scale and direction, in the inset's pixels (`w` × `h`; `crop` is where it was cut,
+ * in the sheet's full-size pixels), moved inside it: the bar along the bottom, the arrow at the top
+ * right. A bar longer than the inset is shortened, and its length with it, so the scale holds.
+ */
+export function inheritedMarks(par: Alignment, crop: Rect, w: number, h: number): Pick<Alignment, 'scale_bar' | 'north_arrow'> {
+	// sheet pixels (as its alignment counts them) to the inset's
+	const k = (w / crop[2]) * (par.full_width / par.width);
+	const out: Pick<Alignment, 'scale_bar' | 'north_arrow'> = { scale_bar: null, north_arrow: null };
+	const sb = par.scale_bar;
+	if (sb && sb.length && sb.length > 0) {
+		let vx = (sb.image[1][0] - sb.image[0][0]) * k;
+		let vy = (sb.image[1][1] - sb.image[0][1]) * k;
+		let length = sb.length;
+		const d = Math.hypot(vx, vy);
+		if (d > 0) {
+			const fit = Math.min(1, (0.8 * Math.min(w, h)) / d);
+			if (fit < 1) {
+				vx *= fit;
+				vy *= fit;
+				length = Math.round(length * fit * 100) / 100;
+			}
+			const [cx, cy] = [w / 2, h * 0.9];
+			out.scale_bar = {
+				image: [
+					[cx - vx / 2, cy - vy / 2],
+					[cx + vx / 2, cy + vy / 2]
+				],
+				length,
+				unit: sb.unit
+			};
+		}
+	}
+	const na = par.north_arrow;
+	if (na) {
+		const vx = na[1][0] - na[0][0];
+		const vy = na[1][1] - na[0][1];
+		const d = Math.hypot(vx, vy);
+		if (d > 0) {
+			// only its direction counts: a short arrow, wherever there's room
+			const len = 0.15 * Math.min(w, h);
+			const [cx, cy] = [w * 0.85, h * 0.2];
+			const [ux, uy] = [(vx / d) * len, (vy / d) * len];
+			out.north_arrow = [
+				[cx - ux / 2, cy - uy / 2],
+				[cx + ux / 2, cy + uy / 2]
+			];
+		}
+	}
+	return out;
+}
+
 /** a world file's extension for each kind of image */
 export const WORLD_EXT: Record<string, string> = { jp2: 'j2w', j2k: 'j2w', jpg: 'jgw', jpeg: 'jgw', png: 'pgw', tif: 'tfw', tiff: 'tfw', gif: 'gfw' };
 export const stemOf = (name: string) => name.replace(/\.[^.]+$/, '');
