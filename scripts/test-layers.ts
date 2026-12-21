@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { inspectLayer, kindOf, safeUrl } from '../src/lib/server/layerInspect.ts';
 import { inheritedMarks, type Alignment } from '../src/lib/workbench/alignment.ts';
+import { aerialsFor, covers, layersCovering, type BaseLayerRow } from '../src/lib/map/baselayers.ts';
 import { affineFrom, apply, depthIn, detailScore, inRing, mergeByDetail, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
 
 let n = 0;
@@ -344,6 +345,36 @@ await t('an inset inherits the scale bar and north arrow', () => {
 	const none = inheritedMarks({ ...par, scale_bar: null, north_arrow: null }, [0, 0, 100, 100], 50, 50);
 	assert.equal(none.scale_bar, null);
 	assert.equal(none.north_arrow, null);
+});
+
+// a set of layers: one entry, each member drawn where it has pictures
+const row = (o: Partial<BaseLayerRow>): BaseLayerRow =>
+	({ title: o.id, group_label: null, category: 'map', source_type: 'xyz', source_url: null, sublayer: null, tiles: [`https://t.example.org/${o.id}/{z}/{x}/{y}.png`], tile_size: 256, min_zoom: 0, max_zoom: 19, bounds: null, areas: null, from_year: null, to_year: null, attribution: '', note: null, enabled: true, sort: 10, version: 1, members: null, ...o }) as BaseLayerRow;
+await t('a set: its members\' years, area and zooms; offered once', () => {
+	const rows = [
+		row({ id: 'vol1', from_year: 1926, bounds: [-87.35, 41.59, -87.33, 41.61], enabled: false, max_zoom: 20, attribution: 'LoC' }),
+		row({ id: 'vol2', from_year: 1927, bounds: [-87.33, 41.59, -87.31, 41.61], enabled: false, attribution: 'LoC' }),
+		row({ id: 'all', source_type: 'set', tiles: [], members: ['vol1', 'vol2', 'gone'], sort: 20 })
+	];
+	const list = aerialsFor({ map_center_lon: -87.33, map_center_lat: 41.6 }, rows);
+	// the volumes are switched off: only the set is offered, and it still has them
+	assert.deepEqual(list.map((a) => a.id), ['all']);
+	const set = list[0];
+	assert.deepEqual(set.parts!.map((p) => p.id), ['vol1', 'vol2']);
+	assert.equal(set.from, 1926);
+	assert.equal(set.to, 1927);
+	assert.equal(set.maxzoom, 20);
+	assert.deepEqual(set.bounds, [-87.35, 41.59, -87.31, 41.61]);
+	assert.equal(set.attribution, 'LoC');
+	// it covers where either volume does, and not between them and elsewhere
+	assert.ok(covers(set, [-87.34, 41.6]) && covers(set, [-87.32, 41.6]));
+	assert.ok(!covers(set, [-87.30, 41.6]));
+	assert.deepEqual(layersCovering(list, [-87.32, 41.6], []).map((a) => a.id), ['all']);
+	assert.deepEqual(layersCovering(list, [-87.2, 41.6], []), []);
+	// a set's own years win; one whose members are all gone isn't offered
+	const own = aerialsFor(null, [...rows, row({ id: 'own', source_type: 'set', tiles: [], members: ['vol1'], from_year: 1925, to_year: 1925 }), row({ id: 'empty', source_type: 'set', tiles: [], members: ['gone'] })]);
+	assert.equal(own.find((a) => a.id === 'own')!.from, 1925);
+	assert.ok(!own.some((a) => a.id === 'empty'));
 });
 
 console.log(process.exitCode ? 'layers: failed' : `layers: ${n} passed`);

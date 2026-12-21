@@ -18,12 +18,17 @@ const int = (fd: FormData, k: string, lo: number, hi: number, label: string): nu
 	return n;
 };
 
-/** The fields of the layer form, checked; `stored` layers keep their own tiles. */
-export function layerFromForm(fd: FormData, stored: boolean): Partial<BaseLayerRow> {
+/**
+ * The fields of the layer form, checked. A saved book keeps its own tiles; a set takes its members
+ * (`layers`: the site's, to check them against; a set isn't a member of another).
+ */
+export function layerFromForm(fd: FormData, kind: 'service' | 'stored' | 'set', layers: { id: string; source_type: string }[] = []): Partial<BaseLayerRow> {
+	const stored = kind === 'stored';
 	const title = str(fd, 'title');
 	if (!title) throw new FormError('Give the layer a name.');
 	const category = (str(fd, 'category') ?? 'aerial') as BaseLayerRow['category'];
 	if (!CATEGORIES.includes(category)) throw new FormError('Pick what kind of layer it is.');
+	// a set's years, zooms and area are its members' unless given
 	const from = int(fd, 'from_year', 1500, 2200, 'The year');
 	const to = int(fd, 'to_year', 1500, 2200, 'The last year') ?? from;
 	if (from != null && to != null && to < from) throw new FormError('The last year is before the first.');
@@ -49,6 +54,11 @@ export function layerFromForm(fd: FormData, stored: boolean): Partial<BaseLayerR
 		attribution: str(fd, 'attribution') ?? '',
 		note: str(fd, 'note')
 	};
+	if (kind === 'set') {
+		const members = [...new Set(fd.getAll('members').map(String))].filter((id) => layers.some((l) => l.id === id && l.source_type !== 'set'));
+		if (!members.length) throw new FormError('Pick the layers the set is made of.');
+		return { ...out, source_type: 'set', members, tiles: [], ...(str(fd, 'min_zoom') ? {} : { min_zoom: 0 }), ...(str(fd, 'max_zoom') ? {} : { max_zoom: 22 }) };
+	}
 	if (stored) return out;
 	const tiles = (str(fd, 'tiles') ?? '')
 		.split(/\s*\n\s*/)
@@ -60,7 +70,7 @@ export function layerFromForm(fd: FormData, stored: boolean): Partial<BaseLayerR
 		if (!/\{z\}|\{bbox-epsg-3857\}|\{quadkey\}/.test(t)) throw new FormError(`A tile address needs {z}, {x} and {y}, or {bbox-epsg-3857} (${t.slice(0, 60)}).`);
 	}
 	const type = (str(fd, 'source_type') ?? 'xyz') as BaseLayerRow['source_type'];
-	if (!SOURCE_TYPES.includes(type) || type === 'stored') throw new FormError('Unknown kind of service.');
+	if (!(SOURCE_TYPES as readonly string[]).includes(type) || type === 'stored') throw new FormError('Unknown kind of service.');
 	const size = Number(str(fd, 'tile_size') ?? 256);
 	return { ...out, tiles, tile_size: size === 512 ? 512 : 256, source_type: type, source_url: str(fd, 'source_url'), sublayer: str(fd, 'sublayer') };
 }

@@ -38,7 +38,7 @@
 	import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
 	import { baseStyle, snapshotLayers } from '$lib/map/style';
 	import { loadImageOrArchived } from '$lib/media';
-	import { setAerial, type Aerial } from '$lib/map/baselayers';
+	import { aerialLayerIds, setAerial, type Aerial } from '$lib/map/baselayers';
 	import { cameraAxes, localFrame, project, rayThrough, type Frame, type V3, type VitroCamera } from '$lib/vitro/camera';
 	import { applyCamera, freeTheCamera } from '$lib/vitro/mapCamera';
 	import { caster, heightSigma, hitOf, vitroSnaps, type Caster, type Hit, type VitroSnaps } from '$lib/vitro/snaps';
@@ -164,7 +164,7 @@
 	/** how the map looks: in full, or over the photo (no base map: buildings tinted, streets and names on top) */
 	function look(over: boolean) {
 		if (!map || !ready) return;
-		for (const id of ['background', 'basemap', 'aerial']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', over ? 'none' : 'visible');
+		for (const id of ['background', 'basemap', ...aerialLayerIds(map)]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', over ? 'none' : 'visible');
 		map.setPaintProperty(EXTRUDE, 'fill-extrusion-opacity', over ? 0.45 : 0.88);
 	}
 	$effect(() => {

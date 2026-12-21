@@ -34,6 +34,8 @@ export interface Aerial {
 	category?: 'aerial' | 'map' | 'other';
 	/** a workbench book saved to the site */
 	stored?: boolean;
+	/** a set ("Sanborn 1926, all volumes"): the layers it's made of, each drawn where it has pictures */
+	parts?: Aerial[];
 }
 
 export type Box = [number, number, number, number];
@@ -44,7 +46,7 @@ export interface BaseLayerRow {
 	title: string;
 	group_label: string | null;
 	category: 'aerial' | 'map' | 'other';
-	source_type: 'xyz' | 'wms' | 'wmts' | 'arcgis' | 'tilejson' | 'allmaps' | 'mapwarper' | 'stored';
+	source_type: 'xyz' | 'wms' | 'wmts' | 'arcgis' | 'tilejson' | 'allmaps' | 'mapwarper' | 'stored' | 'set';
 	source_url: string | null;
 	sublayer: string | null;
 	tiles: string[];
@@ -61,6 +63,8 @@ export interface BaseLayerRow {
 	sort: number;
 	version: number;
 	source_id?: string | null;
+	/** a set's layers (ids), drawn first to last */
+	members?: string[] | null;
 }
 
 /** Where a saved book's tiles are: the public "layers" bucket. */
@@ -120,13 +124,48 @@ export function siteArea(s: SiteLike): Box | null {
 }
 const meets = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
+/**
+ * A set as the maps use it: its members (switched on or not; not sets themselves), and, where the
+ * set doesn't say, their years (the earliest to the latest), their area (all their boxes) and
+ * zooms. Null when none of its members is left.
+ */
+export function setFromRow(r: BaseLayerRow, all: BaseLayerRow[], storageBase: string): Aerial | null {
+	const parts = (r.members ?? [])
+		.map((id) => all.find((m) => m.id === id))
+		.filter((m): m is BaseLayerRow => !!m && m.source_type !== 'set')
+		.map((m) => layerFromRow(m, storageBase));
+	if (!parts.length) return null;
+	const own = layerFromRow({ ...r, tiles: [] }, storageBase);
+	const years = parts.flatMap((p) => [p.from, p.to]).filter((y) => y > 0);
+	// its area: each member's boxes (a member with no box is anywhere, and so is the set)
+	const boxes = parts.flatMap((p) => p.areas ?? (p.bounds ? [p.bounds] : []));
+	const anywhere = parts.some((p) => !p.areas && !p.bounds);
+	return {
+		...own,
+		from: r.from_year ?? (years.length ? Math.min(...years) : 0),
+		to: r.to_year ?? (years.length ? Math.max(...years) : 0),
+		tiles: [],
+		maxzoom: Math.max(...parts.map((p) => p.maxzoom)),
+		minzoom: Math.min(...parts.map((p) => p.minzoom ?? 0)) || undefined,
+		bounds: anywhere || !boxes.length ? undefined : [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))],
+		areas: anywhere || !boxes.length ? undefined : boxes,
+		attribution: [...new Set(parts.map((p) => p.attribution).filter(Boolean))].join(' · '),
+		stored: parts.some((p) => p.stored) || undefined,
+		parts
+	};
+}
+
 /** The layers worth offering for this site: the ones switched on that have pictures of its area,
  *  newest first, in the order the Base layers page gives where they tie (the USGS one last). */
 export function aerialsFor(s: SiteLike, rows: BaseLayerRow[] | null | undefined, storageBase = ''): Aerial[] {
 	const area = siteArea(s);
-	return (rows ?? [])
+	const all = rows ?? [];
+	return all
 		.filter((r) => r.enabled)
-		.map((r) => ({ r, a: layerFromRow(r, storageBase) }))
+		.flatMap((r) => {
+			const a = r.source_type === 'set' ? setFromRow(r, all, storageBase) : layerFromRow(r, storageBase);
+			return a ? [{ r, a }] : [];
+		})
 		.filter(({ a }) => !area || ((!a.bounds || meets(a.bounds, area)) && (!a.areas || a.areas.some((b) => meets(b, area)))))
 		.sort((x, y) => (x.r.sort >= 100000 ? 1 : 0) - (y.r.sort >= 100000 ? 1 : 0) || y.a.from - x.a.from || x.r.sort - y.r.sort)
 		.map(({ a }) => a);
@@ -135,6 +174,7 @@ export function aerialsFor(s: SiteLike, rows: BaseLayerRow[] | null | undefined,
 /** Has it got pictures of this point (lon, lat)? Unknown coverage counts as yes. */
 export function covers(a: Aerial, at: [number, number] | null | undefined): boolean {
 	if (!at) return true;
+	if (a.parts) return a.parts.some((p) => covers(p, at));
 	const inBox = (b: Box) => at[0] >= b[0] && at[0] <= b[2] && at[1] >= b[1] && at[1] <= b[3];
 	if (a.areas) return a.areas.some(inBox);
 	return a.bounds ? inBox(a.bounds) : true;
@@ -173,33 +213,44 @@ export function saveBase(map: string, c: BaseChoice) {
 	}
 }
 
+/** The map layers an aerial is drawn as: `aerial`, and for a set's further members `aerial~1`, `aerial~2`… */
+export const aerialLayerIds = (map: MLMap) => map.getStyle().layers.filter((l) => l.id === 'aerial' || l.id.startsWith('aerial~')).map((l) => l.id);
+
 /**
  * Put this aerial on the map, just over the streets (under everything else), or take it off. The
- * layer is `aerial`; switching to another replaces it.
+ * layer is `aerial`; switching to another replaces it. A set is one layer a member (`aerial`,
+ * `aerial~1`…, the first member lowest), each only requested where that member has pictures.
  */
 export function setAerial(map: MLMap, a: Aerial | null, opacity = 1) {
 	const shown = map.getSource('aerial') as unknown as { _aerialId?: string } | undefined;
+	const ids = aerialLayerIds(map);
 	if (a && shown && shown._aerialId === a.id) {
-		map.setPaintProperty('aerial', 'raster-opacity', opacity);
+		for (const id of ids) map.setPaintProperty(id, 'raster-opacity', opacity);
 		return;
 	}
-	if (map.getLayer('aerial')) map.removeLayer('aerial');
-	if (map.getSource('aerial')) map.removeSource('aerial');
+	for (const id of ids) {
+		map.removeLayer(id);
+		if (map.getSource(id)) map.removeSource(id);
+	}
 	if (!a) return;
-	map.addSource('aerial', { type: 'raster', tiles: a.tiles, tileSize: a.tileSize, maxzoom: a.maxzoom, ...(a.minzoom ? { minzoom: a.minzoom } : {}), bounds: a.bounds, attribution: a.attribution });
-	(map.getSource('aerial') as unknown as { _aerialId?: string })._aerialId = a.id;
 	// just above the streets: the first layer after them
 	const layers = map.getStyle().layers;
 	const i = layers.findIndex((l) => l.id === 'basemap');
 	const before = i >= 0 ? layers[i + 1]?.id : layers[1]?.id;
-	map.addLayer({ id: 'aerial', type: 'raster', source: 'aerial', paint: { 'raster-opacity': opacity, 'raster-fade-duration': 150 } }, before);
+	for (const [k, p] of (a.parts ?? [a]).entries()) {
+		const id = k ? `aerial~${k}` : 'aerial';
+		map.addSource(id, { type: 'raster', tiles: p.tiles, tileSize: p.tileSize, maxzoom: p.maxzoom, ...(p.minzoom ? { minzoom: p.minzoom } : {}), bounds: p.bounds, attribution: p.attribution });
+		map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 150 } }, before);
+	}
+	(map.getSource('aerial') as unknown as { _aerialId?: string })._aerialId = a.id;
 }
 
 /** The layers with a picture of a place (`at`, lon/lat), oldest first: each whose area covers it, and
  *  each saved book with a sheet over its shapes (`sheetLayers`, from sheets_over). */
 export function layersCovering(list: Aerial[], at: [number, number] | null, sheetLayers: string[]): Aerial[] {
 	if (!at) return [];
+	const has = (a: Aerial): boolean => (a.parts ? a.parts.some(has) : a.stored ? sheetLayers.includes(a.id) : covers(a, at));
 	return list
-		.filter((a) => (a.stored ? sheetLayers.includes(a.id) : covers(a, at)))
+		.filter(has)
 		.sort((a, b) => a.from - b.from || a.to - b.to || a.label.localeCompare(b.label));
 }

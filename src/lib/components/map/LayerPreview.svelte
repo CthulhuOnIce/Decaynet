@@ -31,7 +31,8 @@
 		const o = opacity;
 		if (!map || !ready) return;
 		failed = 0;
-		setAerial(map, a ? { ...a, id: `${a.id}:${a.tiles.join('|')}:${a.tileSize}` } : null, o);
+		// keyed by what it draws, so an edit (or a set's members changing) redraws it
+		setAerial(map, a ? { ...a, id: `${a.id}:${(a.parts ?? [a]).map((p) => `${p.tiles.join('|')}:${p.tileSize}`).join(';')}` } : null, o);
 		const key = a ? `${a.id}:${a.tiles[0]}` : '';
 		if (a && key !== lastId) frame(map, a);
 		lastId = key;
@@ -46,7 +47,7 @@
 			map = new maplibregl.Map({ container: el, style: baseStyle(s), center: [s.map_center_lon, s.map_center_lat], zoom: s.map_zoom, attributionControl: { compact: true } });
 			map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 			map.on('error', (e) => {
-				if ((e as { sourceId?: string }).sourceId === 'aerial') failed++;
+				if (/^aerial(~\d+)?$/.test((e as { sourceId?: string }).sourceId ?? '')) failed++;
 			});
 			map.on('load', () => (ready = true));
 		})();

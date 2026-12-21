@@ -34,8 +34,10 @@
 		tilejson: 'TileJSON',
 		allmaps: 'Allmaps',
 		mapwarper: 'Map Warper',
-		stored: 'Saved book'
+		stored: 'Saved book',
+		set: 'Set'
 	};
+	const titleOf = (lid: string) => data.layers.find((x) => x.id === lid)?.title ?? lid;
 
 	/** the list in its order, in groups (a group keeps the place of its first layer) */
 	const groups = $derived.by(() => {
@@ -100,6 +102,7 @@
 		<input type="hidden" name="sublayer" value={sublayer} />
 		<button class="primary" disabled={looking || !url.trim()} onclick={() => (sublayer = '')}>{looking ? 'Looking…' : 'Look it up'}</button>
 		<button type="button" class="ghost" onclick={() => (editing = 'typed')}>Type it in</button>
+		<button type="button" class="ghost" onclick={() => (editing = 'set')} title="One layer made of others: several Sanborn volumes of a year, say">Make a set</button>
 	</form>
 	{#if form && 'inspectError' in form && form.error}<p class="notice error small" role="alert">{form.error}</p>{/if}
 	{#if editing === 'new' && inspected}
@@ -108,6 +111,12 @@
 		{/key}
 	{:else if editing === 'typed'}
 		<LayerForm start={{ source_type: 'xyz', category: 'aerial' }} oncancel={() => (editing = null)} />
+	{:else if editing === 'set'}
+		<p class="muted small">
+			A set is one entry in the maps' list made of layers you already have: the Sanborn volumes of one year, say, each covering its own part of town. Nothing
+			is copied; each is drawn where it has pictures.
+		</p>
+		<LayerForm start={{ source_type: 'set', category: 'map', members: [] }} layers={data.layers} storageBase={base} oncancel={() => (editing = null)} />
 	{/if}
 </section>
 
@@ -128,9 +137,10 @@
 					<div class="what">
 						<strong>{l.title}</strong>
 						<span class="muted small">
-							{years(l)}{years(l) ? ' · ' : ''}{l.category === 'map' ? 'map' : l.category === 'aerial' ? 'aerial photo' : 'other'} · {TYPE[l.source_type]} · zoom {l.min_zoom}–{l.max_zoom}
+							{years(l)}{years(l) ? ' · ' : ''}{l.category === 'map' ? 'map' : l.category === 'aerial' ? 'aerial photo' : 'other'} · {TYPE[l.source_type]}{l.source_type === 'set' ? '' : ` · zoom ${l.min_zoom}–${l.max_zoom}`}
 							{#if sheets.length}· {plural(sheets.length, 'sheet')}, {mb(sheets.reduce((n, s) => n + s.bytes, 0))}{/if}
 						</span>
+						{#if l.source_type === 'set'}<span class="muted small note">Made of {(l.members ?? []).map(titleOf).join(', ')}</span>{/if}
 						{#if l.note}<span class="muted small note">{l.note}</span>{/if}
 					</div>
 					<div class="acts">
@@ -169,7 +179,14 @@
 					</form>
 				{/if}
 				{#if editing === l.id}
-					<LayerForm start={l} id={l.id} storedTiles={l.source_type === 'stored' ? storedTiles(base, l.id, l.version) : null} oncancel={() => (editing = null)} />
+					<LayerForm
+						start={l}
+						id={l.id}
+						storedTiles={l.source_type === 'stored' ? storedTiles(base, l.id, l.version) : null}
+						layers={data.layers}
+						storageBase={base}
+						oncancel={() => (editing = null)}
+					/>
 					{#if sheets.length}
 						<details class="sheets">
 							<summary>{plural(sheets.length, 'sheet')}</summary>

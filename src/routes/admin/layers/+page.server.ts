@@ -67,7 +67,9 @@ export const actions: Actions = {
 			const sb = locals.supabase;
 			const was = id ? ((await sb.from('base_layers').select('source_type').eq('id', id).maybeSingle()).data as { source_type: string } | null) : null;
 			if (id && !was) throw new FormError('That layer is gone.');
-			const row = layerFromForm(fd, was?.source_type === 'stored');
+			const type = was?.source_type ?? str(fd, 'source_type');
+			const all = type === 'set' ? (((await sb.from('base_layers').select('id, source_type')).data ?? []) as { id: string; source_type: string }[]) : [];
+			const row = layerFromForm(fd, type === 'stored' ? 'stored' : type === 'set' ? 'set' : 'service', all);
 			if (id) {
 				const { error: err } = await sb.from('base_layers').update(row).eq('id', id);
 				if (err) throw new FormError(dbMessage(err));

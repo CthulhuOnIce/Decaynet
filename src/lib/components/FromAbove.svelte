@@ -6,7 +6,7 @@
 	 * The pictures come straight from each layer's tile server: a few tiles, or one image for a
 	 * service that draws on request (WMS, ArcGIS).
 	 */
-	import { covers, type Aerial } from '$lib/map/baselayers';
+	import { layersCovering, type Aerial } from '$lib/map/baselayers';
 	import { lonLat, worldPx } from '$lib/layers/tilemath';
 
 	let {
@@ -50,13 +50,15 @@
 	});
 
 	/** which layers have a picture of it */
-	const shown = $derived(
-		!box
-			? []
-			: layers
-					.filter((a) => (a.stored ? sheetLayers.includes(a.id) : covers(a, box.centre)))
-					.sort((a, b) => a.from - b.from || a.to - b.to || a.label.localeCompare(b.label))
-	);
+	const shown = $derived(!box ? [] : layersCovering(layers, box.centre, sheetLayers));
+	/** what's drawn for a layer: itself, or a set's members that have pictures in the square */
+	const partsIn = (a: Aerial): Aerial[] => {
+		if (!a.parts || !box) return [a];
+		const [w, n] = lonLat([box.x0 * 256, box.y0 * 256], 0);
+		const [e, s] = lonLat([(box.x0 + box.side) * 256, (box.y0 + box.side) * 256], 0);
+		const meets = (b: [number, number, number, number]) => b[0] < e && b[2] > w && b[1] < n && b[3] > s;
+		return a.parts.filter((p) => (p.areas ? p.areas.some(meets) : p.bounds ? meets(p.bounds) : true));
+	};
 
 	const R = 40075016.686;
 	/** a tile address, filled in */
@@ -143,24 +145,27 @@
 </script>
 
 {#snippet view(a: Aerial, across: number)}
-	{@const pic = picture(a, across)}
 	<div class="pic">
-		{#if pic && 'single' in pic}
-			<img class="single" src={pic.single} alt="{name} in {a.label}" loading="lazy" />
-		{:else if pic}
-			{#each pic.tiles as t (t.src)}
-				<img
-					src={t.src}
-					alt=""
-					loading="lazy"
-					style:left="{t.left}%"
-					style:top="{t.top}%"
-					style:width="{t.size}%"
-					style:height="{t.size}%"
-					onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-				/>
-			{/each}
-		{/if}
+		<!-- a set: each of its layers with pictures here, the first lowest -->
+		{#each partsIn(a) as part (part.id)}
+			{@const pic = picture(part, across)}
+			{#if pic && 'single' in pic}
+				<img class="single" src={pic.single} alt="{name} in {a.label}" loading="lazy" />
+			{:else if pic}
+				{#each pic.tiles as t (t.src)}
+					<img
+						src={t.src}
+						alt=""
+						loading="lazy"
+						style:left="{t.left}%"
+						style:top="{t.top}%"
+						style:width="{t.size}%"
+						style:height="{t.size}%"
+						onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+					/>
+				{/each}
+			{/if}
+		{/each}
 		{#if shapesOn}
 			<svg viewBox="0 0 1000 1000" aria-hidden="true">
 				{#each shapesFor(a) as s, i (i)}<path d={s.d} class:other={!s.then} />{/each}

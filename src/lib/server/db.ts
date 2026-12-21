@@ -42,7 +42,8 @@ export function loadBaseLayers(supabase: SupabaseClient): Promise<BaseLayerRow[]
 		layersCache,
 		(s) => (layersCache = s),
 		async () => {
-			const { data, error: err } = await supabase.from('base_layers').select('*').eq('enabled', true).order('sort');
+			// all of them: a set draws its members even when they're switched off (aerialsFor offers only those on)
+			const { data, error: err } = await supabase.from('base_layers').select('*').order('sort');
 			// a database from before base layers (0085): none
 			if (err) return [];
 			return (data ?? []) as BaseLayerRow[];
