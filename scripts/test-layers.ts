@@ -369,8 +369,16 @@ await t('a set: its members\' years, area and zooms; offered once', () => {
 	// it covers where either volume does, and not between them and elsewhere
 	assert.ok(covers(set, [-87.34, 41.6]) && covers(set, [-87.32, 41.6]));
 	assert.ok(!covers(set, [-87.30, 41.6]));
-	assert.deepEqual(layersCovering(list, [-87.32, 41.6], []).map((a) => a.id), ['all']);
+	// for one place, the set is whichever of its volumes has a picture there
+	assert.deepEqual(layersCovering(list, [-87.32, 41.6], []).map((a) => a.id), ['vol2']);
+	assert.deepEqual(layersCovering(list, [-87.34, 41.6], []).map((a) => a.id), ['vol1']);
 	assert.deepEqual(layersCovering(list, [-87.2, 41.6], []), []);
+	// a volume offered on its own as well as in the set: listed once
+	const both = aerialsFor(null, rows.map((r) => (r.id === 'vol1' ? { ...r, enabled: true } : r)));
+	assert.deepEqual(layersCovering(both, [-87.34, 41.6], []).map((a) => a.id), ['vol1']);
+	// a volume with no year of its own takes the set's
+	const noYear = aerialsFor(null, [row({ id: 'v', bounds: [-87.35, 41.59, -87.33, 41.61], enabled: false }), row({ id: 's', source_type: 'set', tiles: [], members: ['v'], from_year: 1926, to_year: 1926 })]);
+	assert.equal(layersCovering(noYear, [-87.34, 41.6], [])[0].from, 1926);
 	// a set's own years win; one whose members are all gone isn't offered
 	const own = aerialsFor(null, [...rows, row({ id: 'own', source_type: 'set', tiles: [], members: ['vol1'], from_year: 1925, to_year: 1925 }), row({ id: 'empty', source_type: 'set', tiles: [], members: ['gone'] })]);
 	assert.equal(own.find((a) => a.id === 'own')!.from, 1925);

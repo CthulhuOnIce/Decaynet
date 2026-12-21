@@ -245,12 +245,19 @@ export function setAerial(map: MLMap, a: Aerial | null, opacity = 1) {
 	(map.getSource('aerial') as unknown as { _aerialId?: string })._aerialId = a.id;
 }
 
-/** The layers with a picture of a place (`at`, lon/lat), oldest first: each whose area covers it, and
- *  each saved book with a sheet over its shapes (`sheetLayers`, from sheets_over). */
+/**
+ * The layers with a picture of a place (`at`, lon/lat), oldest first: each whose area covers it, and
+ * each saved book with a sheet over its shapes (`sheetLayers`, from sheets_over). A set is a union for
+ * the map; for one place it's whichever of its members has a picture there, so those are listed (by
+ * their own names, with the set's years if they have none), each once.
+ */
 export function layersCovering(list: Aerial[], at: [number, number] | null, sheetLayers: string[]): Aerial[] {
 	if (!at) return [];
-	const has = (a: Aerial): boolean => (a.parts ? a.parts.some(has) : a.stored ? sheetLayers.includes(a.id) : covers(a, at));
-	return list
-		.filter(has)
+	const has = (a: Aerial): boolean => (a.stored ? sheetLayers.includes(a.id) : covers(a, at));
+	const found = new Map<string, Aerial>();
+	for (const a of list)
+		for (const p of a.parts ?? [a])
+			if (!found.has(p.id) && has(p)) found.set(p.id, a.parts && !p.from ? { ...p, from: a.from, to: a.to } : p);
+	return [...found.values()]
 		.sort((a, b) => a.from - b.from || a.to - b.to || a.label.localeCompare(b.label));
 }
