@@ -4,8 +4,7 @@
 	// Import: a GeoJSON FeatureCollection, previewed on the map, then each feature made a page.
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import ImportTabs from '$lib/components/ImportTabs.svelte';
-	import type { PageData } from './$types';
+	import type { BenchData } from './types';
 
 	let {
 		data,
@@ -13,7 +12,7 @@
 		afterImport,
 		onpreview
 	}: {
-		data: PageData;
+		data: BenchData;
 		spatialKinds: { id: string; label: string }[];
 		afterImport: SubmitFunction;
 		/** show the features on the map (null: clear them) */
@@ -52,11 +51,10 @@
 	$effect(() => () => onpreview(null));
 </script>
 
-<ImportTabs current="gis" />
 <p class="hint">
 	Footprints, parcels, digitized street grids: a GeoJSON FeatureCollection in lon/lat (EPSG:4326), or a KML or KMZ file (Google Earth, My Maps,
 	QGIS). Each feature becomes a page with a dated shape, previewed on the map first. A KML placemark's name, description and extended data
-	become properties.
+	become properties. Other kinds of data (OpenHistoricalMap, a spreadsheet, whole pages) are under <a href="/import">Import</a>.
 </p>
 <label class="sr-only" for="import-file">GeoJSON, KML or KMZ file</label>
 <input id="import-file" type="file" accept=".geojson,.json,.kml,.kmz,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" onchange={readImport} />

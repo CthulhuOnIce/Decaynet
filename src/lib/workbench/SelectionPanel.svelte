@@ -9,7 +9,7 @@
 	import type { BulkForm } from '$lib/workbench/bulk.svelte';
 	import type { Picked } from '$lib/workbench/mapTools';
 	import { moveSummary, type Move } from '$lib/workbench/shapes';
-	import type { ActionData, PageData } from './$types';
+	import type { BenchData, BenchForm } from './types';
 
 	let {
 		data,
@@ -20,8 +20,6 @@
 		narrow,
 		selecting,
 		selected = $bindable(),
-		boxMode = $bindable(),
-		lassoMode = $bindable(),
 		moving = $bindable(),
 		moveSpaces = $bindable(),
 		moveBusy,
@@ -33,8 +31,8 @@
 		onturn,
 		onstop
 	}: {
-		data: PageData;
-		form: ActionData;
+		data: BenchData;
+		form: BenchForm;
 		bulk: BulkForm;
 		/** the year the bulk form is for (what's typed, else the scan's year, else the slider's) */
 		bulkYear: string;
@@ -42,8 +40,6 @@
 		narrow: boolean;
 		selecting: boolean;
 		selected: Picked[];
-		boxMode: boolean;
-		lassoMode: boolean;
 		moving: Move | null;
 		moveSpaces: boolean;
 		moveBusy: boolean;
@@ -86,20 +82,6 @@
 <div class="bar-row">
 	<strong class="sel-count" aria-live="polite">{selected.length} selected</strong>
 	<span class="spacer"></span>
-	<button
-		class="ghost small-btn"
-		class:on={boxMode}
-		aria-pressed={boxMode}
-		onclick={() => ((boxMode = !boxMode), (lassoMode = false))}
-		title="Drag a box to select everything in it">Box</button
-	>
-	<button
-		class="ghost small-btn"
-		class:on={lassoMode}
-		aria-pressed={lassoMode}
-		onclick={() => ((lassoMode = !lassoMode), (boxMode = false))}
-		title="Draw around an area (a highway corridor, a cleared block) to select everything in it">Lasso</button
-	>
 	{#if selected.length && can('manage_records')}
 		<a
 			class="btn ghost small-btn"
@@ -140,13 +122,9 @@
 {/if}
 {#if !selected.length}
 	<p class="hint">
-		{narrow || selecting ? 'Tap' : 'Shift-click'} buildings to select them{boxMode
-			? ', or drag a box'
-			: lassoMode
-				? ', or draw around an area'
-				: narrow
-					? '; Box or Lasso selects a whole area'
-					: ', Shift-drag a box, or Shift+Alt-drag a lasso around any area'}. Then mark them gone by a year (missing from an aerial), or still standing.
+		{selecting ? `${narrow ? 'Tap' : 'Click'} buildings with the Select tool, or take a whole area with Box or Lasso` : 'Pick the Select, Box or Lasso tool, at the bottom left'}.
+		{#if !narrow}With any tool, Shift-click adds one, Shift-drag a box, Shift+Alt-drag a lasso.{/if} Then mark them gone by a year (missing from an aerial), still standing, or
+		in some condition, or name, move or redraw them.
 	</p>
 {:else}
 	<details class="sel-list">

@@ -11,7 +11,7 @@
 	import { page } from '$app/state';
 	import type { SiteSettings } from '$lib/types';
 
-	let { settings, signedIn }: { settings: SiteSettings; signedIn: boolean } = $props();
+	let { settings, signedIn, quiet = false }: { settings: SiteSettings; signedIn: boolean; /** in one of the map's windows: the map itself asks */ quiet?: boolean } = $props();
 
 	type W = Window & { _paq?: unknown[][]; dataLayer?: unknown[]; gtag?: (...a: unknown[]) => void };
 	const CHOICE_KEY = 'decaynet-analytics';
@@ -55,7 +55,7 @@
 			!blockedByBrowser() &&
 			(!settings.analytics_ask_consent || choice === 'yes')
 	);
-	const askNow = $derived(mounted && configured && settings.analytics_ask_consent && choice === null && !(settings.analytics_skip_signed_in && signedIn) && !blockedByBrowser());
+	const askNow = $derived(!quiet && mounted && configured && settings.analytics_ask_consent && choice === null && !(settings.analytics_skip_signed_in && signedIn) && !blockedByBrowser());
 
 	let loaded = false;
 	function load() {

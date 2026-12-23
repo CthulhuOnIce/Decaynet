@@ -13,6 +13,10 @@ declare global {
 			supabase: SupabaseClient;
 			safeGetSession: () => Promise<{ session: Session | null; user: User | null }>;
 		}
+		interface PageState {
+			/** a phone's sheet is up over the map: Back closes it */
+			sheet?: boolean;
+		}
 		interface PageData {
 			user?: User | null;
 			profile?: Profile | null;

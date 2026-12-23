@@ -10,13 +10,11 @@
 		snap,
 		year,
 		loading = false,
-		onclose,
 		onpick
 	}: {
 		snap: EntitySnapshot | null;
 		year: number;
 		loading?: boolean;
-		onclose: () => void;
 		onpick: (id: string) => void;
 	} = $props();
 
@@ -43,9 +41,7 @@
 	};
 </script>
 
-<aside class="panel" aria-label="Selected place">
-	<button class="close icon-btn ghost" onclick={onclose} aria-label="Close">✕</button>
-
+<div class="panel">
 	{#if loading && !snap}
 		<p class="muted">Loading…</p>
 	{:else if snap}
@@ -140,7 +136,7 @@
 			<a class="btn" href="/e/{snap.slug}#timeline">Timeline</a>
 		</div>
 	{/if}
-</aside>
+</div>
 
 <style>
 	h2.occupant {
@@ -164,21 +160,10 @@
 		font-size: 0.9rem;
 	}
 	.panel {
-		position: relative;
-		height: 100%;
-		overflow-y: auto;
-		padding: 18px 18px 28px;
-		background: rgba(27, 23, 20, 0.97);
-		border-left: 1px solid var(--line);
-	}
-	.close {
-		position: absolute;
-		top: 10px;
-		right: 10px;
-		border: 0;
+		padding: 2px 4px 4px;
 	}
 	h2 {
-		margin: 4px 30px 4px 0;
+		margin: 4px 0;
 		font-size: 1.5rem;
 	}
 	h3 {

@@ -102,7 +102,8 @@ export function writeMapLink(m: MapLink, streets: StreetsMode, from: URLSearchPa
 	put('events', !m.moments && '0');
 	put('tag', m.tag);
 	put('sel', m.selected);
-	p.delete('pin');
+	// asked for once, on arriving: a dropped pin, a workbench window
+	for (const k of ['pin', 'tool', 'media', 'layer']) p.delete(k);
 	// commas are fine in a query, and easier to read than %2C
 	return `?${p.toString().replace(/%2C/g, ',')}`;
 }

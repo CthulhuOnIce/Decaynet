@@ -1,6 +1,9 @@
 import { loadSettings, loadTags } from '$lib/server/db';
 import type { ChronologyRow } from '$lib/types';
+import { workbenchActions } from '$lib/server/workbenchActions';
 import type { PageServerLoad } from './$types';
+
+export const actions = workbenchActions;
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const sb = locals.supabase;

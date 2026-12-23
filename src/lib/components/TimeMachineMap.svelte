@@ -6,6 +6,8 @@
 	import { setAerial, type Aerial } from '$lib/map/baselayers';
 	import { yearToDate } from '$lib/time';
 	import type { Picked } from '$lib/types';
+	import { desk } from '$lib/desktop/desk.svelte';
+	import type { MapHandle } from '$lib/desktop/session.svelte';
 	import { page } from '$app/state';
 
 	let {
@@ -20,7 +22,9 @@
 		aerial = null,
 		aerialOpacity = 1,
 		hiddenDistrictTypes = [],
-		threeD = $bindable(false),
+		threeD = false,
+		showShapes = true,
+		busy = false,
 		colorBy = 'condition',
 		selected = null,
 		center = undefined,
@@ -31,6 +35,8 @@
 		autoFit = false,
 		pin = null,
 		onselect,
+		claims,
+		on3d,
 		onmoments,
 		onview,
 		onready,
@@ -53,6 +59,10 @@
 		hiddenDistrictTypes?: string[];
 		/** buildings raised to their height, the camera tilted */
 		threeD?: boolean;
+		/** the shapes drawn at all */
+		showShapes?: boolean;
+		/** a tool has the pointer (drawing, selecting…): no pointing at places, no opening them */
+		busy?: boolean;
 		/** colour features by their condition or by their article's status */
 		colorBy?: ColorBy;
 		selected?: string | null;
@@ -65,10 +75,15 @@
 		autoFit?: boolean;
 		/** temporary marker, e.g. for an address that has no page */
 		pin?: [number, number] | null;
-		onselect?: (p: Picked | null) => void;
+		/** a place clicked (or none), and where on screen */
+		onselect?: (p: Picked | null, at: { x: number; y: number }) => void;
+		/** a click that's for something else (Shift-click selects, in the workbench) */
+		claims?: (e: MouseEvent) => boolean;
+		/** the 3D / 2D button */
+		on3d?: () => void;
 		onmoments?: (fc: { features: GeoJSON.Feature[]; unplaced: unknown[] }) => void;
 		onview?: (v: { center: [number, number]; zoom: number; pitch: number; bearing: number }) => void;
-		onready?: () => void;
+		onready?: (h: MapHandle) => void;
 		/** fetching the year's map (the slider's playback waits for it) */
 		loading?: boolean;
 	} = $props();
@@ -120,7 +135,24 @@
 			setThreeD(map!, 'snapshot', on, !firstThreeD);
 			firstThreeD = false;
 			threeDButton?.update(on);
+			applyShapes();
 		});
+	});
+	// every shape on or off (the raised ones only in 3D)
+	function applyShapes() {
+		if (!map || !ready) return;
+		for (const { id } of snapshotLayers('snapshot')) {
+			if (!map.getLayer(id)) continue;
+			const raised = /-(extrude|slab|slab-edge)$/.test(id);
+			map.setLayoutProperty(id, 'visibility', showShapes && (!raised || threeD) ? 'visible' : 'none');
+		}
+	}
+	$effect(() => {
+		void [showShapes, ready];
+		untrack(applyShapes);
+	});
+	$effect(() => {
+		if (busy) popup?.remove();
 	});
 	let threeDButton: { update: (on: boolean) => void } | undefined;
 	// the aerial photo
@@ -259,8 +291,14 @@
 		};
 	});
 
-	export function flyTo(lon: number, lat: number, z = 16) {
-		map?.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), z), speed: 1.4 });
+	/** `lift`: pixels of the map's foot that are covered (a phone's sheet), so it lands in what isn't */
+	export function flyTo(lon: number, lat: number, z = 16, lift = 0) {
+		map?.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), z), speed: 1.4, offset: [0, -lift / 2] });
+	}
+	/** Something was saved: fetch the shapes again. */
+	function reload() {
+		cache.clear();
+		void refresh();
 	}
 
 	onMount(async () => {
@@ -281,7 +319,7 @@
 				compact: true,
 				customAttribution: `<a href="${page.data.settings?.source_code_url}" target="_blank" rel="noopener">Source (AGPL)</a> · <a href="/about">About</a>`
 			},
-			maxZoom: 20
+			maxZoom: 21
 		});
 		map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 		// 3D / 2D, right on the map
@@ -291,7 +329,7 @@
 			const b = document.createElement('button');
 			b.type = 'button';
 			b.className = 'tm-3d';
-			b.addEventListener('click', () => (threeD = !threeD));
+			b.addEventListener('click', () => on3d?.());
 			box.append(b);
 			threeDButton = {
 				update(on) {
@@ -341,11 +379,14 @@
 				map!.queryRenderedFeatures(point, { layers: targets }).sort((a, b) => order(a) - order(b) || areaOf(a) - areaOf(b));
 
 			map.on('click', (e) => {
+				if (busy || claims?.(e.originalEvent)) return;
 				const hits = under(e.point);
-				onselect?.(hits[0] ? pick(hits[0]) : null);
+				onselect?.(hits[0] ? pick(hits[0]) : null, e.point);
 			});
 
 			map.on('mousemove', (e) => {
+				// the tool's own cursor and marks
+				if (busy) return;
 				const hits = under(e.point);
 				const f = hits[0];
 				map!.getCanvas().style.cursor = f ? 'pointer' : '';
@@ -384,7 +425,13 @@
 			lastAsked = untrack(asked);
 			applyEra();
 			refresh();
-			onready?.();
+			onready?.({
+				map,
+				maplibre: maplibregl as unknown as typeof import('maplibre-gl'),
+				shown: () => (lastFc ? visibleFeatures(lastFc, { districtTypes: hiddenDistrictTypes }) : { type: 'FeatureCollection', features: [] }),
+				reload,
+				flyTo: (lon, lat, z) => flyTo(lon, lat, z, desk.sheetH)
+			});
 		});
 	});
 

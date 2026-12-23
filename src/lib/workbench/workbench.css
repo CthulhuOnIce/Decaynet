@@ -1,12 +1,12 @@
 /*
- * What the workbench's panels share: segmented buttons, swatches, small buttons, the marks on a sheet,
- * the phone bars, and the handles drawn on the map. Everything is under .wb, so it only ever applies
- * on the workbench; each panel's own look stays in its component.
+ * What the workbench's windows share: segmented buttons, swatches, small buttons, the marks on a sheet,
+ * the phone bar; and the handles drawn on the map. Everything is under .wb (in its windows and over the
+ * map) or .handle (the map's markers, inside the map itself); each panel's own look stays in its component.
  */
-.wb {
+:root {
 	--wb-red: #e0574a;
 }
-.wb .panel h3 {
+.wb h3 {
 	margin: 8px 0 4px;
 	font-size: 1rem;
 }
@@ -20,8 +20,6 @@
 	justify-content: center;
 	padding: 6px 4px;
 	font-size: 0.8rem;
-	/* polygon / line / point */
-	text-transform: capitalize;
 }
 .wb .seg button.on {
 	background: var(--rust);
@@ -78,7 +76,7 @@
 	line-height: 1.3;
 }
 .wb .sw.pin {
-	background: var(--wb-red);
+	background: var(--wb-red, #e0574a);
 	border-radius: 50%;
 }
 .wb .sw.scale {
@@ -131,7 +129,7 @@
 	width: 18px;
 	height: 18px;
 	border-radius: 50%;
-	background: var(--wb-red);
+	background: var(--wb-red, #e0574a);
 	color: #fff;
 	font: 700 0.65rem/1 var(--mono);
 }
@@ -193,28 +191,6 @@
 	margin-bottom: 8px;
 }
 
-/* chips on the map */
-.wb .chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	padding: 5px 11px;
-	font-size: 0.8rem;
-	background: rgba(20, 17, 15, 0.9);
-	border: 1px solid var(--line-2);
-	border-radius: 999px;
-	color: var(--ink);
-	cursor: pointer;
-	list-style: none;
-}
-.wb .chip::-webkit-details-marker {
-	display: none;
-}
-.wb .chip.off {
-	color: var(--muted);
-	border-style: dashed;
-}
-
 /* the phones' bars under the map (aligning, selecting) */
 .wb .alignbar {
 	display: grid;
@@ -247,54 +223,54 @@
 }
 
 /* handles drawn on the map (MapLibre markers) */
-.wb .handle {
+.maplibregl-marker.handle {
 	cursor: grab;
 	box-shadow: 0 0 0 2px #17130f;
 }
-.wb .handle.corner {
+.maplibregl-marker.handle.corner {
 	width: 16px;
 	height: 16px;
 	background: #f2c14e;
 	border-radius: 3px;
 }
-.wb .handle.move {
+.maplibregl-marker.handle.move {
 	width: 22px;
 	height: 22px;
 	background: #8fb3c9;
 	border-radius: 50%;
 }
-.wb .handle.move.big {
+.maplibregl-marker.handle.move.big {
 	display: grid;
 	place-items: center;
 	width: 30px;
 	height: 30px;
 	background: #5fd0c4;
 }
-.wb .handle.move.big::after {
+.maplibregl-marker.handle.move.big::after {
 	content: '✥';
 	color: #17130f;
 	font-size: 17px;
 	line-height: 1;
 }
 /* corners of a shape being redrawn */
-.wb .handle.corner-pt {
+.maplibregl-marker.handle.corner-pt {
 	width: 12px;
 	height: 12px;
 	background: #f2c14e;
 	border-radius: 50%;
 }
-.wb .handle.corner-pt.picked {
-	background: var(--wb-red);
+.maplibregl-marker.handle.corner-pt.picked {
+	background: var(--wb-red, #e0574a);
 	box-shadow:
 		0 0 0 2px #17130f,
 		0 0 0 5px #e0574a88;
 }
-.wb .handle.pin {
+.maplibregl-marker.handle.pin {
 	width: 22px;
 	height: 22px;
 	display: grid;
 	place-items: center;
-	background: var(--wb-red);
+	background: var(--wb-red, #e0574a);
 	color: #fff;
 	border-radius: 50%;
 	font: 700 0.7rem/1 var(--mono, monospace);
@@ -302,11 +278,11 @@
 		0 0 0 2px #17130f,
 		0 0 0 4px rgba(255, 255, 255, 0.85);
 }
-.wb .handle.pin.half {
+.maplibregl-marker.handle.pin.half {
 	opacity: 0.75;
 }
 /* one pin: turn the sheet about it */
-.wb .handle.turn {
+.maplibregl-marker.handle.turn {
 	width: 26px;
 	height: 26px;
 	display: grid;
@@ -318,24 +294,24 @@
 }
 /* fingers need bigger handles */
 @media (pointer: coarse) {
-	.wb .handle.corner {
+	.maplibregl-marker.handle.corner {
 		width: 30px;
 		height: 30px;
 		border-radius: 5px;
 	}
-	.wb .handle.move {
+	.maplibregl-marker.handle.move {
 		width: 36px;
 		height: 36px;
 	}
-	.wb .handle.move.big {
+	.maplibregl-marker.handle.move.big {
 		width: 42px;
 		height: 42px;
 	}
-	.wb .handle.corner-pt {
+	.maplibregl-marker.handle.corner-pt {
 		width: 22px;
 		height: 22px;
 	}
-	.wb .handle.pin {
+	.maplibregl-marker.handle.pin {
 		width: 32px;
 		height: 32px;
 		font-size: 0.8rem;
@@ -345,4 +321,24 @@
 		min-height: 32px;
 		min-width: 32px;
 	}
+}
+
+/* saving: two fields to a row, and the button always in reach */
+.wb form.stack > .fields {
+	grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+	gap: 8px;
+}
+.wb form.stack > button.primary:last-child {
+	position: sticky;
+	bottom: -14px;
+	z-index: 2;
+	width: 100%;
+	justify-content: center;
+	padding-block: 10px;
+}
+.wb form.stack > button.primary:last-child:disabled {
+	opacity: 1;
+	color: var(--ink-2);
+	background: var(--panel-2);
+	border-color: var(--line-2);
 }

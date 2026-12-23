@@ -6,7 +6,7 @@ import { mustChangePassword, passwordFree } from '$lib/server/passwords';
 import type { Permission, Profile } from '$lib/types';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ locals, url, untrack }) => {
+export const load: LayoutServerLoad = async ({ locals, url, request, untrack }) => {
 	// Read without making the layout depend on the address: it isn't loaded again on every click
 	// from page to page (settings, vocabulary, permissions…; ~30 KB each time). Signing in or out
 	// and saving forms reload it as before.
@@ -43,5 +43,8 @@ export const load: LayoutServerLoad = async ({ locals, url, untrack }) => {
 		const s = await schemaStatus(locals.supabase);
 		if (!s.ok) schema = s;
 	}
-	return { user, profile, perms, openTips, vocab, settings, baseLayers, schema };
+	// Opened in one of the map's windows (a frame of this site's own): drawn without the menu bar from
+	// the start. The page checks for itself too (src/lib/desktop/frame.ts), for browsers that don't say.
+	const framed = path !== '/' && request.headers.get('sec-fetch-dest') === 'iframe' && request.headers.get('sec-fetch-site') === 'same-origin';
+	return { framed, user, profile, perms, openTips, vocab, settings, baseLayers, schema };
 };

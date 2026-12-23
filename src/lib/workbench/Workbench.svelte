@@ -1,11 +1,12 @@
 <script lang="ts">
+	// The workbench: scans lined up on the map and saved as base layers, shapes drawn and saved to
+	// pages, bulk edits to a selection, imports, photos placed in 3D. It works on the map page's own
+	// map; each step is a window of its own (docs/ui.md), and what a click does is the tool palette's
+	// (s.tool). Loaded when an editor first uses it.
 	import { env } from '$env/dynamic/public';
-	import 'maplibre-gl/dist/maplibre-gl.css';
 	import './workbench.css';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { page } from '$app/state';
 	import type { GeoJSONSource, ImageSource, LineLayerSpecification, Map as MLMap, Marker } from 'maplibre-gl';
-	import YearSlider from '$lib/components/YearSlider.svelte';
 	import { JPEG2000_ACCEPT, decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
 	import {
 		CRS_PRESETS,
@@ -41,9 +42,12 @@
 		type XY
 	} from '$lib/map/georef';
 	import type { CrossingHit, CrossingLookup } from '$lib/map/crossings';
-	import { baseStyle, colorFeatures, mapView, setThreeD, snapshotLayers, spaceSlabs, visibleFeatures, type ColorBy } from '$lib/map/style';
-	import { aerialForYear, aerialsFor, loadBase, saveBase, setAerial, type BaseChoice } from '$lib/map/baselayers';
-	import { loadView, saveView, loadYear, saveYear } from '$lib/mapMemory';
+	import { colorFeatures, momentLayers, snapshotLayers, visibleFeatures } from '$lib/map/style';
+	import type { Aerial } from '$lib/map/baselayers';
+	import Window from '$lib/desktop/Window.svelte';
+	import { desk } from '$lib/desktop/desk.svelte';
+	import type { MapSession } from '$lib/desktop/session.svelte';
+	import { groupOf } from '$lib/desktop/windows';
 	import { can } from '$lib/perms';
 	import { yearToDate } from '$lib/time';
 	import { saveBlob } from '$lib/files';
@@ -72,7 +76,6 @@
 	import { packBook } from '$lib/workbench/bookExport';
 	import SaveToLayer from '$lib/components/layers/SaveToLayer.svelte';
 	import { outlineOf, sheetAngle, turned, worldToSheet, type Quad } from '$lib/layers/tilemath';
-	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
 	import { addToolLayers, hitAt, hitsIn, hitsInLasso, type Picked } from '$lib/workbench/mapTools';
 	import { avg, featureVertices, holder, inRing, mapCoords, moveFn, nudged, outerRings, vertices, type LL, type Move } from '$lib/workbench/shapes';
@@ -82,31 +85,53 @@
 	import Eye from './Eye.svelte';
 	import GeoPlace from './GeoPlace.svelte';
 	import ImportPanel from './ImportPanel.svelte';
-	import type { LayerRow } from './LayerList.svelte';
+	import ExportShapes from './ExportShapes.svelte';
+	import LayerList, { type LayerRow } from './LayerList.svelte';
 	import PinAlign from './PinAlign.svelte';
 	import SelectionPanel from './SelectionPanel.svelte';
 	import SubMaps from './SubMaps.svelte';
-	import TracePanel from './TracePanel.svelte';
-	import ViewMenu from './ViewMenu.svelte';
+	import RedrawShape from './RedrawShape.svelte';
+	import SaveShape from './SaveShape.svelte';
+	import type { BenchData, BenchForm, DrawMode } from './types';
 	import VitroPanel from './VitroPanel.svelte';
 	import VitroMap from '$lib/components/vitro/VitroMap.svelte';
 	import { VitroSession } from '$lib/vitro/session.svelte';
 
-	let { data, form } = $props();
+	let { s, data: pageData, form, aerial }: { s: MapSession; data: Omit<BenchData, 'sources'>; form: BenchForm; /** the base layer on the map */ aerial: Aerial | null } = $props();
 
-	type Tool = 'overlay' | 'trace' | 'import' | 'vitro';
-
-	// ?tool=trace or ?tool=import opens on that tool (Import's "GIS file" links here)
-	let tool = $state<Tool>(untrack(() => (['trace', 'import', 'vitro'].includes(page.url.searchParams.get('tool') ?? '') ? (page.url.searchParams.get('tool') as Tool) : 'overlay')));
-	let year = $state(untrack(() => loadYear() ?? data.settings.default_year));
+	// the page's map, drawn already
+	const handle = untrack(() => s.handle!);
+	const map: MLMap | undefined = handle.map;
+	const maplibre: typeof import('maplibre-gl') | undefined = handle.maplibre;
+	const mapEl = handle.map.getContainer();
+	/** the shapes on the map, as shown */
+	const onMap = () => handle.shown().features;
+	const year = $derived(s.year);
+	const setYear = (y: number) => (s.year = s.clampYear(y));
 	let ready = $state(false);
-	let mapEl: HTMLDivElement;
 	let topEl: HTMLDivElement;
-	let map: MLMap | undefined;
 	let top: MLMap | undefined;
-	let maplibre: typeof import('maplibre-gl') | undefined;
-	let lastSnap: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-	let refreshKey = $state(0);
+
+	// the sources its windows can cite: fetched now, not with the map; again after a save, which can add one
+	let sources = $state.raw<BenchData['sources']>([]);
+	const data = $derived({ ...pageData, sources } as BenchData);
+	async function loadSources() {
+		const r = await fetch('/workbench/sources').catch(() => null);
+		if (r?.ok) sources = await r.json();
+	}
+	let saves = $state(0);
+	/** Something was saved: the map's shapes again. */
+	function saved() {
+		saves++;
+		handle.reload();
+		void loadSources();
+	}
+
+	// ---------------------------------------------------------------- what's being done
+	const drawing = $derived(groupOf(s.tool) === 'draw');
+	const selecting = $derived(groupOf(s.tool) === 'select');
+	const narrow = $derived(desk.phone);
+	const vitroOpen = $derived(desk.isOpen('wb-vitro'));
 
 	// ---------------------------------------------------------------- session overlay
 	// Scans and tile layers are drawing aids for THIS session only. A scan is
@@ -114,63 +139,48 @@
 	// stored. Alignments can be exported to a small JSON file and re-loaded.
 	let opacity = $state(0.7);
 	let overlayHidden = $state(false); // flicker (hold F)
-	// What the map shows (the View controls on the map, in every tool)
-	let showShapes = $state(true); // existing shapes: hide them to trace without the old footprint in the way (H)
-	let showBase = $state(true);
-	// kinds of shape and types of district switched off: left out of the map's data, so they can't be
-	// seen, selected (click, box or lasso) or snapped to
-	let hiddenKinds = $state<string[]>([]);
 	// ---------------------------------------------------------------- Vitro (a photo placed in the 3D model)
 	const vitro = new VitroSession();
 	let vitroView = $state<VitroMap>();
-	/** the year slider's height: the Vitro stage stops above it */
-	let dockH = $state(0);
-	/** the year's map, for Vitro's model (what's switched off in View stays off) */
+	/** the year's map, for Vitro's model (what's switched off stays off): all of it, as its camera sees far past the map's view */
 	let vitroFc = $state<GeoJSON.FeatureCollection | null>(null);
 	const vitroCenter = (): [number, number] => (map ? [map.getCenter().lng, map.getCenter().lat] : [data.settings.map_center_lon, data.settings.map_center_lat]);
 	const mapBearing = () => map?.getBearing() ?? 0;
-	// opening the tab without a photo: the model from the map's middle
+	// opened without a photo: the model from the map's middle
 	$effect(() => {
-		if (tool !== 'vitro' || !ready) return;
+		if (!vitroOpen || !ready) return;
 		untrack(() => {
 			if (!vitro.photo && vitro.origin[0] === 0) vitro.startAt(vitroCenter(), mapBearing());
-			vitroFc = colorFeatures(shownSnap(), colorBy);
 		});
 	});
-	// ?tool=vitro&media=<slug> opens that photo
+	let vitroAsk: AbortController | null = null;
 	$effect(() => {
-		const m = page.url.searchParams.get('media');
-		if (tool !== 'vitro' || !ready || !m) return;
+		const asked = `/api/snapshot?at=${yearToDate(year)}&ghosts=1&_=${saves}`;
+		const hidden = { kinds: s.hiddenKinds, districtTypes: s.hiddenDistrictTypes };
+		const by = s.colorBy;
+		if (!vitroOpen) return;
+		const t = setTimeout(async () => {
+			vitroAsk?.abort();
+			const ask = (vitroAsk = new AbortController());
+			const res = await fetch(asked, { signal: ask.signal }).catch(() => null);
+			const fc = res?.ok ? await res.json().catch(() => null) : null;
+			if (fc && !ask.signal.aborted) vitroFc = colorFeatures(visibleFeatures(fc, hidden), by);
+		}, 100);
+		return () => clearTimeout(t);
+	});
+	// what a link asked for: a photo to place (?tool=vitro&media=<slug>), a saved layer's sheets (?layer=<id>)
+	$effect(() => {
+		const { media, layer } = s.asked;
+		if (!ready || !(media || layer)) return;
 		untrack(async () => {
-			if (vitro.media?.slug === m) return;
-			const y = await vitro.openMedia(m, vitroCenter(), mapBearing());
-			if (y) year = y;
+			s.asked = { media: null, layer: null };
+			if (layer) return void openSavedLayer(layer);
+			if (!media || vitro.media?.slug === media) return;
+			const y = await vitro.openMedia(media, vitroCenter(), mapBearing());
+			if (y) setYear(y);
 		});
 	});
-	/** buildings raised to their height (View → 3D buildings) */
-	let threeD = $state(false);
-	$effect(() => {
-		const on = threeD;
-		if (!map || !ready) return;
-		untrack(() => setThreeD(map!, 'snapshot', on && showShapes));
-	});
-	let hiddenDistrictTypes = $state<string[]>([]);
-	/** the snapshot as shown: without what's switched off */
-	const shownSnap = () => visibleFeatures(lastSnap, { kinds: hiddenKinds, districtTypes: hiddenDistrictTypes });
-	/** what goes on the map: and each space raised to its floor, for 3D */
-	const withSlabs = (fc: GeoJSON.FeatureCollection): GeoJSON.FeatureCollection => ({
-		...fc,
-		features: [...fc.features, ...spaceSlabs(fc.features, (data.settings.storey_height_ft ?? 12) * 0.3048)]
-	});
-	// an aerial photo over the streets (kept in this browser)
-	const aerials = $derived(aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
-	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
-	let baseLoaded = false;
-	/** the middle of the map: which aerials have pictures of it */
-	let mapCenter = $state<[number, number] | null>(null);
 	let scanOff = $state(false);
-	// condition (with "no condition yet" in the site's colour) or article status: shows the work left
-	let colorBy = $state<ColorBy>('condition');
 	let compare = $state<'blend' | 'swipe'>('blend');
 	let swipe = $state(0.5);
 	/** the sheet on the map; full size is the image's own, when it's shown reduced */
@@ -186,15 +196,13 @@
 		fullWidth: number;
 		fullHeight: number;
 	} | null>(null);
+	const cutting = $derived(desk.isOpen('wb-cut') && !!scan);
+	/** the open sheet has its handles or pins on the map: while its window is open, and nothing's being drawn over it */
+	const aligning = $derived(desk.isOpen('wb-align') && !!scan && !drawing && !selecting);
 	let tileUrl = $state('');
 	let tileInput = $state('');
-	let aligning = $state(true); // show corner handles
-	// Phones: aligning takes the whole screen (scan and/or map) with a compact control bar;
-	// "More options" brings the full panel back
-	let narrow = $state(false);
+	/** a phone aligning: the whole panel in place of the compact bar */
 	let panelOpen = $state(false);
-	// phones: fold the tool panel down to its tabs, so the map gets the screen (while tracing, say)
-	let panelHidden = $state(false);
 	let depictsYear = $state(''); // year the scan shows; pre-fills traced shapes
 	let markers: Marker[] = [];
 	let scanError = $state<string | null>(null);
@@ -209,17 +217,6 @@
 	// Two ways to align a scan: drag its four corners, or match pins (control
 	// points) on the scan to the same spots on the map and fit the sheet to them.
 	let alignMode = $state<'corners' | 'pins'>('corners');
-	// Base map: open a scan, align it, cut out its insets, save it
-	type BmStep = 'open' | 'align' | 'trim' | 'save';
-	let bmStep = $state<BmStep>('open');
-	const BM_STEPS: { id: BmStep; label: string; tip: string }[] = [
-		{ id: 'open', label: 'Open', tip: 'The sheets of the book, and the year they show' },
-		{ id: 'align', label: 'Align', tip: 'Line the sheet up with the map: corners or pins' },
-		{ id: 'trim', label: 'Cut out', tip: 'Cut out insets (a block from somewhere else) as sheets of their own' },
-		{ id: 'save', label: 'Save', tip: 'Save it as a base layer, or export the book' }
-	];
-	/** a local picture laid under the tracing, being put in place (Trace › Trace over) */
-	let placing = $state(false);
 	let pins = $state<Pin[]>([]);
 	let pinSeq = $state(0);
 	type FitChoice = 'auto' | FitKind | 'rigid';
@@ -377,7 +374,7 @@
 	/** a long press on a phone: the sheet it offers */
 	let pressSheet = $state<{ id: number; name: string; x: number; y: number } | null>(null);
 	let lastPointer: { x: number; y: number } | null = null;
-	const canPick = () => (tool === 'overlay' || tool === 'trace') && book.length > 1;
+	const canPick = () => !vitroOpen && book.length > 1;
 	function hoverAt(pt: { x: number; y: number } | null, held: boolean) {
 		const s = held && pt && map && canPick() ? sheetAt(map.unproject([pt.x, pt.y]).toArray() as [number, number]) : null;
 		hoverSheet = s && s.id !== current ? { id: s.id, name: s.name, x: pt!.x, y: pt!.y } : null;
@@ -424,15 +421,14 @@
 
 	/** Rotate / scale the sheet about its centre (fine adjustments). */
 	function transform(rotateDeg: number, scale: number) {
-		if (!scan || !map) return;
+		if (!scan) return;
 		if (rotateDeg) return turnSheet(rotateDeg);
-		const c = map.project(centroid(scan.corners));
-		const a = (rotateDeg * Math.PI) / 180;
-		const next = scan.corners.map((ll) => {
-			const p = map!.project(ll);
-			const x = (p.x - c.x) * scale;
-			const y = (p.y - c.y) * scale;
-			const r = map!.unproject([c.x + x * Math.cos(a) - y * Math.sin(a), c.y + x * Math.sin(a) + y * Math.cos(a)]);
+		// on the ground, not on screen: the map may be tilted
+		const at = scan.corners.map((c) => maplibre!.MercatorCoordinate.fromLngLat(c as [number, number]));
+		const mx = at.reduce((t, p) => t + p.x, 0) / 4;
+		const my = at.reduce((t, p) => t + p.y, 0) / 4;
+		const next = at.map((p) => {
+			const r = new maplibre!.MercatorCoordinate(mx + (p.x - mx) * scale, my + (p.y - my) * scale).toLngLat();
 			return [r.lng, r.lat];
 		}) as Corners;
 		setCorners(next);
@@ -580,13 +576,15 @@
 			const { clientWidth: W, clientHeight: H } = map.getContainer();
 			const w = Math.min(W * 0.6, (H * 0.6 * img.width) / img.height);
 			const h = (w * img.height) / img.width;
-			const x0 = (W - w) / 2;
-			const y0 = (H - h) / 2;
+			// (as seen from straight above: the map may still be tilted, and is laid flat once a scan is open)
+			const mid = maplibre!.MercatorCoordinate.fromLngLat(map.getCenter());
+			const px = 1 / (512 * 2 ** map.getZoom());
+			const turn = (map.getBearing() * Math.PI) / 180;
 			const ll = (x: number, y: number): [number, number] => {
-				const p = map!.unproject([x, y]);
+				const p = new maplibre!.MercatorCoordinate(mid.x + (x * Math.cos(turn) - y * Math.sin(turn)) * px, mid.y + (x * Math.sin(turn) + y * Math.cos(turn)) * px).toLngLat();
 				return [p.lng, p.lat];
 			};
-			let corners: Corners = [ll(x0, y0), ll(x0 + w, y0), ll(x0 + w, y0 + h), ll(x0, y0 + h)];
+			let corners: Corners = [ll(-w / 2, -h / 2), ll(w / 2, -h / 2), ll(w / 2, h / 2), ll(-w / 2, h / 2)];
 			// a sub-map not placed yet: in the middle of the view, at its parent sheet's scale and turn
 			const par = sheet.parent != null ? book.find((x) => x.id === sheet.parent)?.alignment : null;
 			if (!sheet.alignment && par?.aligned && sheet.crop) {
@@ -599,14 +597,8 @@
 				}
 			}
 			tileUrl = '';
-			// a picture laid under the tracing goes straight to being put in place; in Base map, a
-			// sheet opens to be aligned (or to cut out its insets, going through a book doing that)
-			if (tool === 'trace') {
-				// a new picture is put in place; a sheet already placed is simply traced over
-				placing = !sheet.alignment?.aligned && !sheet.world;
-				alignMode = 'corners';
-			} else if (bmStep !== 'trim') bmStep = 'align';
-			aligning = tool === 'trace' ? placing : bmStep === 'align';
+			// it opens to be lined up (or cut from, going through a book doing that)
+			if (!cutting) s.work('wb-align');
 			panelOpen = false;
 			resetAlignment();
 			current = id;
@@ -634,7 +626,7 @@
 				const y = file.name.match(/(1[89]\d\d|20\d\d)/);
 				if (y && !sheet.alignment?.depicts) {
 					depictsYear = y[1];
-					year = Number(y[1]);
+					setYear(Number(y[1]));
 				}
 			}
 		} catch (err) {
@@ -704,7 +696,7 @@
 	let bookOnMap = new Map<number, string>();
 	function drawBook() {
 		if (!map || !ready) return;
-		const want = showBook && (tool === 'overlay' || tool === 'trace') ? book.filter((s) => s.thumb && s.alignment && s.aligned && s.id !== current) : [];
+		const want = showBook && !vitroOpen ? book.filter((s) => s.thumb && s.alignment && s.aligned && s.id !== current) : [];
 		for (const [id] of bookOnMap) {
 			if (want.some((s) => s.id === id)) continue;
 			if (map.getLayer(`book-${id}`)) map.removeLayer(`book-${id}`);
@@ -762,7 +754,7 @@
 		setCorners(a.corners);
 		if (a.depicts) {
 			depictsYear = a.depicts;
-			if (/^\d{4}$/.test(a.depicts)) year = Number(a.depicts);
+			if (/^\d{4}$/.test(a.depicts)) setYear(Number(a.depicts));
 		}
 		pins = a.pins.map((p, i) => ({ id: i + 1, img: px(p.image), map: p.map, label: p.label }));
 		pinSeq = pins.length;
@@ -862,7 +854,6 @@
 		if (scanTarget !== 'crop' || !scan) return;
 		cropDraft = o;
 		scanTarget = 'pin';
-		panelOpen = true;
 		const stem = stemOf(scan.name);
 		let n = book.filter((s) => s.parent === current).length + 1;
 		while (book.some((s) => s.name === `${stem}-inset-${n}.png`)) n++;
@@ -996,9 +987,9 @@
 		layerOrder = [...keys, ...layerOrder.filter((k) => !keys.includes(k))];
 	}
 	const layerShown = (r: LayerRow) =>
-		r.kind === 'shapes' ? showShapes : r.kind === 'open' || r.kind === 'tiles' ? !scanOff : !hiddenSheets.includes(r.id!);
+		r.kind === 'shapes' ? s.showShapes : r.kind === 'open' || r.kind === 'tiles' ? !scanOff : !hiddenSheets.includes(r.id!);
 	function toggleLayer(r: LayerRow) {
-		if (r.kind === 'shapes') showShapes = !showShapes;
+		if (r.kind === 'shapes') s.showShapes = !s.showShapes;
 		else if (r.kind === 'open' || r.kind === 'tiles') scanOff = !scanOff;
 		else hiddenSheets = hiddenSheets.includes(r.id!) ? hiddenSheets.filter((x) => x !== r.id) : [...hiddenSheets, r.id!];
 	}
@@ -1015,6 +1006,8 @@
 		// up: districts, then buildings, then labels), so the last one moved ends up on top
 		const rows = layerRows.map((r) => layerIdsOf(r.key).filter((id) => map!.getLayer(id)));
 		for (const ids of rows.reverse()) for (const id of ids) map.moveLayer(id, 'import-fill');
+		// the events' dots stay over them all
+		for (const { id } of momentLayers('moments')) if (map.getLayer(id)) map.moveLayer(id, 'import-fill');
 	}
 
 	/** A georeferenced scan: work out its coordinate system (named, from its .prj, or guessed), then place it. */
@@ -1054,7 +1047,8 @@
 		pinSeq = pins.length;
 		fitChoice = 'affine';
 		alignMode = 'pins';
-		aligning = false;
+		// placed already: nothing to line up
+		desk.close('wb-align');
 		const lngs = placed.map((p) => p.map[0]);
 		const lats = placed.map((p) => p.map[1]);
 		map.fitBounds(
@@ -1124,9 +1118,7 @@
 	}
 
 	// ---------------------------------------------------------------- pin alignment
-	const pinning = $derived(tool === 'overlay' && !!scan && aligning && alignMode === 'pins' && bmStep === 'align');
-	/** the scan beside the map: pinning, or cutting out (step 3) */
-	const splitView = $derived(pinning || (tool === 'overlay' && !!scan && bmStep === 'trim'));
+	const pinning = $derived(aligning && alignMode === 'pins');
 	const pairs = $derived(pins.filter((p) => p.img && p.map));
 
 	// The sheet's scale bar and north arrow, drawn on the scan: with them one pin is enough (a street
@@ -1524,9 +1516,18 @@
 	}
 
 	// ---------------------------------------------------------------- drawing (trace + area)
-	let drawMode = $state<'polygon' | 'line' | 'point'>('polygon');
+	/** what's being drawn: the last drawing tool picked (it stays when another tool is, to look around) */
+	let drawMode = $state<DrawMode>('polygon');
+	$effect(() => {
+		const t = s.tool;
+		if (groupOf(t) !== 'draw') return;
+		untrack(() => {
+			// a shape being redrawn stays what it is
+			if (redraw) s.tool = drawMode;
+			else drawMode = t as DrawMode;
+		});
+	});
 	let pts = $state<[number, number][]>([]);
-	const drawing = $derived(tool === 'trace' && !placing);
 	const effectiveMode = $derived(drawMode);
 	const geometry = $derived.by((): GeoJSON.Geometry | null => {
 		if (effectiveMode === 'point') return pts.length ? { type: 'Point', coordinates: pts[pts.length - 1] } : null;
@@ -1547,59 +1548,23 @@
 
 	function snapshotVertices(): [number, number][] {
 		// hidden shapes aren't snapped to (you hid them to draw something different)
-		if (!showShapes) return [];
+		if (!s.showShapes) return [];
 		const out: [number, number][] = [];
 		const walk = (c: unknown): void => {
 			if (Array.isArray(c) && typeof c[0] === 'number') out.push([c[0] as number, c[1] as number]);
 			else if (Array.isArray(c)) c.forEach(walk);
 		};
-		for (const f of shownSnap().features) if (f.geometry && 'coordinates' in f.geometry) walk(f.geometry.coordinates);
+		for (const f of onMap()) if (f.geometry && 'coordinates' in f.geometry) walk(f.geometry.coordinates);
 		return out;
 	}
 
-	/** Show or hide the existing shapes and the base map (the View controls). */
-	function applyView() {
-		if (!map || !ready) return;
-		for (const l of snapshotLayers('snapshot')) if (map.getLayer(l.id)) map.setLayoutProperty(l.id, 'visibility', showShapes ? 'visible' : 'none');
-		if (map.getLayer('basemap')) map.setLayoutProperty('basemap', 'visibility', showBase ? 'visible' : 'none');
-	}
+	// a kind or district type switched off: out of the selection too
 	$effect(() => {
-		void [showShapes, showBase];
-		untrack(applyView);
-	});
-	// a kind or district type switched off: off the map, and out of the selection
-	$effect(() => {
-		void [hiddenKinds.join(','), hiddenDistrictTypes.join(',')];
+		const kinds = s.hiddenKinds;
+		const types = s.hiddenDistrictTypes;
 		untrack(() => {
-			if (map && ready && map.getSource('snapshot')) {
-				(map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), colorBy)));
-				highlight(highlightIds);
-			}
-			const on = new Set(shownSnap().features.map((f) => String(f.properties?.id)));
-			if (selected.some((x) => !on.has(x.id))) selected = selected.filter((x) => on.has(x.id));
-		});
-	});
-	// the aerial photo, and the viewer's choice of it kept for next time
-	onMount(() => {
-		base = loadBase('workbench', base);
-		baseLoaded = true;
-	});
-	$effect(() => {
-		const b = $state.snapshot(base);
-		if (baseLoaded) saveBase('workbench', b);
-	});
-	const aerial = $derived(base.aerial === 'year' ? aerialForYear(aerials, year, mapCenter) : (aerials.find((a) => a.id === base.aerial) ?? null));
-	$effect(() => {
-		const a = aerial;
-		const o = base.opacity;
-		if (!ready || !map) return;
-		untrack(() => setAerial(map!, a, o));
-	});
-	// re-colour what's loaded when the colouring changes
-	$effect(() => {
-		const by = colorBy;
-		untrack(() => {
-			if (map && ready && map.getSource('snapshot')) (map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), by)));
+			const off = (x: Picked) => kinds.includes(x.kind) || (x.kind === 'district' && types.length > 0 && !onMap().some((f) => String(f.properties?.id) === x.id));
+			if (selected.some(off)) selected = selected.filter((x) => !off(x));
 		});
 	});
 
@@ -1667,11 +1632,10 @@
 	// Select button turns taps into selection. The selected pages can then be marked gone by a
 	// year, or still standing in one, in one go.
 	let selected = $state<Picked[]>([]);
-	let selecting = $state(false);
-	let boxMode = $state(false);
+	const boxMode = $derived(s.tool === 'box');
 	let box = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 	// a freehand area: everything whose middle is inside it (a highway corridor, a cleared block)
-	let lassoMode = $state(false);
+	const lassoMode = $derived(s.tool === 'lasso');
 	let lasso = $state<{ x: number; y: number }[] | null>(null);
 	/** the bulk form: what the selection gets, the year, the source it's cited to */
 	const bulk = new BulkForm();
@@ -1681,16 +1645,18 @@
 	function pickAt(x: number, y: number) {
 		if (moving || !map) return;
 		// hidden shapes can't be picked: the first pick shows them again
-		if (!showShapes) return void (showShapes = true);
+		if (!s.showShapes) return void (s.showShapes = true);
 		const hit = hitAt(map, x, y);
 		if (!hit) return;
 		bulk.result = null;
-		selected = selected.some((s) => s.id === hit.id) ? selected.filter((s) => s.id !== hit.id) : [...selected, hit];
+		if (!selected.length) s.work('wb-select');
+		selected = selected.some((x) => x.id === hit.id) ? selected.filter((x) => x.id !== hit.id) : [...selected, hit];
 	}
 	/** Add what's found (a box's or a lasso's worth) to the selection. */
 	function addPicked(hits: Picked[]) {
-		const have = new Set(selected.map((s) => s.id));
+		const have = new Set(selected.map((x) => x.id));
 		bulk.result = null;
+		if (!selected.length && hits.length) s.work('wb-select');
 		selected = [...selected, ...hits.filter((h) => !have.has(h.id))];
 	}
 	/** Box: add everything inside it. */
@@ -1704,9 +1670,7 @@
 		addPicked(hitsInLasso(map, poly));
 	}
 	function stopSelecting() {
-		selecting = false;
-		boxMode = false;
-		lassoMode = false;
+		if (selecting) s.tool = 'pan';
 	}
 	/** After a bulk action: show what happened, reload the map, start a fresh selection. */
 	function afterBulk() {
@@ -1720,7 +1684,7 @@
 				// keep the ones that were skipped selected, so they can be looked at
 				selected = selected.filter((x) => skippedIds.has(x.id));
 				// the year and note stay: the next buildings missing from the same aerial get the same
-				refreshKey++;
+				saved();
 			}
 		};
 	}
@@ -1743,10 +1707,10 @@
 	/** The selected shapes on the map, and (to preview what the server moves with them) the spaces inside them. */
 	function movingFeatures(): GeoJSON.Feature[] {
 		const ids = new Set(selected.map((x) => x.id));
-		const own = lastSnap.features.filter((f) => ids.has(String(f.properties?.id)));
+		const own = onMap().filter((f) => ids.has(String(f.properties?.id)));
 		if (!moveSpaces) return own;
 		const rings = own.flatMap((f) => (f.geometry ? outerRings(f.geometry) : []));
-		const spaces = lastSnap.features.filter((f) => {
+		const spaces = onMap().filter((f) => {
 			if (ids.has(String(f.properties?.id)) || f.properties?.kind !== 'space' || !f.geometry) return false;
 			const v = vertices(f.geometry);
 			return v.length > 0 && rings.some((r) => inRing(avg(v), r));
@@ -1812,7 +1776,7 @@
 			if (result.type === 'success' && result.data?.moved) {
 				moveResult = result.data.moved as typeof moveResult;
 				moving = null;
-				refreshKey++;
+				saved();
 			}
 		};
 	}
@@ -1827,7 +1791,7 @@
 	function startRedraw() {
 		const x = selected[0];
 		if (!x) return;
-		const feats = lastSnap.features.filter((f) => String(f.properties?.id) === x.id && f.geometry);
+		const feats = onMap().filter((f) => String(f.properties?.id) === x.id && f.geometry);
 		const g =
 			feats.find((f) => /Polygon/.test(f.geometry!.type))?.geometry ??
 			feats.find((f) => /LineString/.test(f.geometry!.type))?.geometry ??
@@ -1850,9 +1814,10 @@
 		pickedCorner = null;
 		selected = [];
 		bulk.result = null;
-		stopSelecting();
-		tool = 'trace';
 		pts = start.map(([a, b]) => [a, b]);
+		s.use(drawMode);
+		desk.close('wb-select');
+		s.work('wb-redraw');
 	}
 	function removeCorner() {
 		if (pickedCorner == null) return;
@@ -1865,6 +1830,8 @@
 		redraw = null;
 		pickedCorner = null;
 		pts = [];
+		desk.close('wb-redraw');
+		if (drawing) s.tool = 'pan';
 	}
 	/** A click while redrawing adds a corner on the nearest side, not at the end. */
 	function insertCorner(c: LL, at: { x: number; y: number }) {
@@ -1892,7 +1859,7 @@
 	let draggingCorner = -1;
 	function syncCornerHandles() {
 		if (!map || !maplibre || !ready) return;
-		const want = redraw && tool === 'trace' ? pts.length : 0;
+		const want = redraw ? pts.length : 0;
 		if (cornerMarkers.length !== want) {
 			cornerMarkers.forEach((m) => m.remove());
 			cornerMarkers = [];
@@ -1919,15 +1886,16 @@
 		cornerMarkers.forEach((m, i) => m.getElement().classList.toggle('picked', i === pickedCorner));
 	}
 	function afterRedraw() {
+		savedFrom = 'redraw';
 		redrawBusy = true;
 		return async ({ result, update }: { result: { type: string; data?: Record<string, unknown> }; update: (o?: { reset?: boolean }) => Promise<void> }) => {
 			await update({ reset: false });
 			redrawBusy = false;
 			if (result.type === 'success' && result.data?.redrawn) {
-				redraw = null;
-				pickedCorner = null;
-				pts = [];
-				refreshKey++;
+				const name = redraw?.name;
+				cancelRedraw();
+				if (name) desk.say(`${name} has its new shape from ${redrawAt}.`);
+				saved();
 			}
 		};
 	}
@@ -1948,85 +1916,34 @@
 	}
 
 	// ---------------------------------------------------------------- map lifecycle
-	let fetchTimer: ReturnType<typeof setTimeout> | undefined;
 	let resizeObs: ResizeObserver | undefined;
-	// What's around the view (a screen's width and height more on every side), so a whole city
-	// isn't fetched for every year; Vitro, whose camera sees far past the map's view, gets it all.
-	let fetchedBox: number[] | null = null;
-	let snapAsk: AbortController | null = null;
-	function aroundView(): number[] {
-		const b = map!.getBounds();
-		const [w, s, e, n] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-		const r = (v: number) => Math.round(v * 1000) / 1000;
-		return [r(Math.max(-180, w - (e - w))), r(Math.max(-85, s - (n - s))), r(Math.min(180, e + (e - w))), r(Math.min(85, n + (n - s)))];
-	}
-	const viewCovered = () => {
-		if (tool === 'vitro') return fetchedBox === null;
-		if (!map || !fetchedBox) return false;
-		const b = map.getBounds();
-		return b.getWest() >= fetchedBox[0] && b.getSouth() >= fetchedBox[1] && b.getEast() <= fetchedBox[2] && b.getNorth() <= fetchedBox[3];
-	};
-	async function refresh() {
-		if (!map || !ready) return;
-		snapAsk?.abort();
-		const ask = (snapAsk = new AbortController());
-		const box = tool === 'vitro' ? null : aroundView();
-		const res = await fetch(`/api/snapshot?at=${yearToDate(year)}&ghosts=1${box ? `&bbox=${box.join(',')}` : ''}&_=${refreshKey}`, { signal: ask.signal }).catch(() => null);
-		if (!res?.ok || ask.signal.aborted) return;
-		const fc = await res.json().catch(() => null);
-		if (!fc || ask.signal.aborted) return;
-		fetchedBox = box;
-		lastSnap = fc;
-		vitroFc = colorFeatures(shownSnap(), colorBy);
-		(map.getSource('snapshot') as GeoJSONSource).setData(withSlabs(colorFeatures(shownSnap(), colorBy)));
-		highlight(highlightIds);
-	}
-
+	const gone = new AbortController();
 	onMount(() => {
-		const mq = window.matchMedia('(max-width: 800px)');
-		narrow = mq.matches;
-		const onChange = (e: MediaQueryListEvent) => (narrow = e.matches);
-		mq.addEventListener('change', onChange);
-		return () => mq.removeEventListener('change', onChange);
-	});
-
-	onMount(async () => {
-		maplibre = ((await import('maplibre-gl')) as unknown as { default: typeof import('maplibre-gl') }).default;
-		map = new maplibre.Map({
-			container: mapEl,
-			style: baseStyle(data.settings),
-			...mapView(data.settings),
-			...loadView(),
-			attributionControl: {
-				compact: true,
-				customAttribution: `<a href="${data.settings.source_code_url}" target="_blank" rel="noopener">Source (AGPL)</a>`
-			},
-			maxZoom: 21
-		});
-		const mm = map;
+		void loadSources();
+		const mm = handle.map;
 		// for the browser tests: the map, to check what's drawn over what (dev server only)
 		if (import.meta.env.DEV) (window as unknown as { __wbMap?: MLMap }).__wbMap = mm;
 		if (import.meta.env.DEV) (window as unknown as { __vitro?: VitroSession }).__vitro = vitro;
-		// The map shares the stage with the scan pane while pinning, so follow its size
+		// The map gives up room to the scan and the bar while a phone aligns, so follow its size
 		let lastW = 0;
 		let lastH = 0;
 		let lastLayout = '';
 		resizeObs = new ResizeObserver(() => {
 			const w = mapEl.clientWidth;
 			const h = mapEl.clientHeight;
-			const layout = `${focus}|${selectFocus}|${splitView}`;
-			map?.resize();
+			const layout = `${focus}|${pinning}`;
 			top?.resize();
 			// Only the bottom bar grew or shrank (same layout, same width): resizing keeps the centre,
 			// which would shift everything on screen by half the change; keep it where it was
-			if (map && lastH && layout === lastLayout && w === lastW && h !== lastH) map.panBy([0, -(lastH - h) / 2], { duration: 0 });
+			if (focus && lastH && layout === lastLayout && w === lastW && h !== lastH) {
+				mm.resize();
+				mm.panBy([0, -(lastH - h) / 2], { duration: 0 });
+			}
 			lastW = w;
 			lastH = h;
 			lastLayout = layout;
 		});
 		resizeObs.observe(mapEl);
-		mm.addControl(new maplibre.NavigationControl(), 'top-right');
-		mm.doubleClickZoom.disable();
 		// Shift-drag selects a box of buildings here (instead of zooming to it); so does a drag in Box mode
 		mm.boxZoom.disable();
 		const box0 = (e: PointerEvent) => {
@@ -2075,14 +1992,14 @@
 			window.addEventListener('pointerup', endBox);
 			window.addEventListener('pointercancel', endBox);
 		};
-		mapEl.addEventListener('pointerdown', box0, true);
+		mapEl.addEventListener('pointerdown', box0, { capture: true, signal: gone.signal });
 		// a long press on a placed sheet (on a touch screen) offers to open it
 		let press: { t: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
 		const unpress = () => {
 			if (press) clearTimeout(press.t);
 			press = null;
 		};
-		mapEl.addEventListener('pointerdown', (e) => {
+		const onpress = (e: PointerEvent) => {
 			unpress();
 			if (e.pointerType !== 'touch' || !canPick()) return;
 			const r = mapEl.getBoundingClientRect();
@@ -2096,104 +2013,110 @@
 					pressSheet = s && s.id !== current ? { id: s.id, name: s.name, ...pt } : null;
 				}, 550)
 			};
+		};
+		const on = { signal: gone.signal };
+		mapEl.addEventListener('pointerdown', onpress, on);
+		mapEl.addEventListener('pointermove', (e) => press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10 && unpress(), on);
+		mapEl.addEventListener('pointerup', unpress, on);
+		mapEl.addEventListener('pointercancel', unpress, on);
+		addToolLayers(mm);
+		mm.addSource('sheet-hover', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+		mm.addLayer({ id: 'sheet-hover', type: 'line', source: 'sheet-hover', paint: { 'line-color': '#5fd0c4', 'line-width': 3, 'line-dasharray': [2, 1] } });
+		mm.on('mousemove', (e) => {
+			lastPointer = e.point;
+			hoverAt(e.point, e.originalEvent.ctrlKey || e.originalEvent.metaKey);
 		});
-		mapEl.addEventListener('pointermove', (e) => press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10 && unpress());
-		mapEl.addEventListener('pointerup', unpress);
-		mapEl.addEventListener('pointercancel', unpress);
-		mm.on('load', () => {
-			const m = map!;
-			m.setPaintProperty('basemap', 'raster-opacity', 0.45);
-			m.addSource('snapshot', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
-			for (const l of snapshotLayers('snapshot')) m.addLayer(l);
-			addToolLayers(m);
-
-			m.addSource('sheet-hover', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-			m.addLayer({ id: 'sheet-hover', type: 'line', source: 'sheet-hover', paint: { 'line-color': '#5fd0c4', 'line-width': 3, 'line-dasharray': [2, 1] } });
-			m.on('mousemove', (e) => {
-				lastPointer = e.point;
-				hoverAt(e.point, e.originalEvent.ctrlKey || e.originalEvent.metaKey);
-			});
-			m.on('mouseout', () => hoverAt(null, false));
-			m.on('click', (e) => {
-				pressSheet = null;
-				// Ctrl-click (⌘-click) a placed sheet: open it
-				if ((e.originalEvent.ctrlKey || e.originalEvent.metaKey) && canPick()) {
-					const s = sheetAt([e.lngLat.lng, e.lngLat.lat]);
-					if (s && s.id !== current) pickSheet(s.id);
-					if (s) return;
-				}
-				// Shift-click (or a tap in Select mode) picks buildings for bulk edits
-				if (e.originalEvent.shiftKey || selecting) {
-					if ((e.originalEvent.target as HTMLElement | null)?.closest('.maplibregl-marker')) return;
-					pickAt(e.point.x, e.point.y);
-					return;
-				}
-				if (!drawing && !pinning) return;
-				// clicking a handle isn't a new vertex
-				if ((e.originalEvent.target as HTMLElement | null)?.closest('.maplibregl-marker')) return;
-				let c: [number, number] = [+e.lngLat.lng.toFixed(7), +e.lngLat.lat.toFixed(7)];
-				let best = 10;
-				for (const v of [...snapshotVertices(), ...pts]) {
-					const p = m.project(v);
-					const d = Math.hypot(p.x - e.point.x, p.y - e.point.y);
-					if (d < best) {
-						best = d;
-						c = v;
-					}
-				}
-				if (pinning) addMapPin(c);
-				else if (redraw && tool === 'trace') insertCorner(c, e.point);
-				else pts = effectiveMode === 'point' ? [c] : [...pts, c];
-			});
-			mapCenter = [m.getCenter().lng, m.getCenter().lat];
-			m.on('moveend', () => {
-				mapCenter = [m.getCenter().lng, m.getCenter().lat];
-				saveView({ center: mapCenter, zoom: m.getZoom() });
-				// moved out of what's been fetched: fetch around the new view
-				if (!viewCovered()) {
-					clearTimeout(fetchTimer);
-					fetchTimer = setTimeout(refresh, 150);
-				}
-			});
-			m.on('move', () => top?.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }));
-			ready = true;
-			lastAsked = `${year}|${refreshKey}|${tool === 'vitro'}`;
-			applyOverlay();
-			applyView();
-			refresh();
-			// a saved base layer's sheets, to align again or add to
-			const layer = page.url.searchParams.get('layer');
-			if (layer) {
-				tool = 'overlay';
-				openSavedLayer(layer);
+		mm.on('mouseout', () => hoverAt(null, false));
+		// clicks that are the workbench's whatever the tool: Shift adds to the selection, Ctrl opens a sheet
+		s.claims = (e) => e.shiftKey || ((e.ctrlKey || e.metaKey) && canPick());
+		mm.on('click', (e) => {
+			pressSheet = null;
+			// Ctrl-click (⌘-click) a placed sheet: open it
+			if ((e.originalEvent.ctrlKey || e.originalEvent.metaKey) && canPick()) {
+				const sh = sheetAt([e.lngLat.lng, e.lngLat.lat]);
+				if (sh && sh.id !== current) pickSheet(sh.id);
+				if (sh) return;
 			}
+			// clicking a handle isn't a click on the map
+			if ((e.originalEvent.target as HTMLElement | null)?.closest('.maplibregl-marker')) return;
+			// Shift-click (or the Select tool) picks buildings for bulk edits
+			if (e.originalEvent.shiftKey || selecting) return pickAt(e.point.x, e.point.y);
+			const pin = s.tool === 'pin' && pinning;
+			if (!drawing && !pin) return;
+			let c: [number, number] = [+e.lngLat.lng.toFixed(7), +e.lngLat.lat.toFixed(7)];
+			let best = 10;
+			for (const v of [...snapshotVertices(), ...pts]) {
+				const p = mm.project(v);
+				const d = Math.hypot(p.x - e.point.x, p.y - e.point.y);
+				if (d < best) {
+					best = d;
+					c = v;
+				}
+			}
+			if (pin) addMapPin(c);
+			else if (redraw) insertCorner(c, e.point);
+			else pts = effectiveMode === 'point' ? [c] : [...pts, c];
 		});
+		mm.on('move', () => top?.jumpTo({ center: mm.getCenter(), zoom: mm.getZoom(), bearing: mm.getBearing(), pitch: mm.getPitch() }));
+		ready = true;
 	});
 
 	onDestroy(() => {
-		clearTimeout(fetchTimer);
-		markers.forEach((m) => m.remove());
-		pinMarkers.forEach((m) => m.remove());
+		gone.abort();
+		vitroAsk?.abort();
+		s.claims = null;
+		s.arrows = s.focused = s.flat = false;
+		s.inset = { top: 0, bottom: 0 };
 		resizeObs?.disconnect();
-		shapeHandle?.remove();
-		moveHandle?.remove();
-		cornerMarkers.forEach((m) => m.remove());
+		for (const m of [...markers, ...pinMarkers, ...cornerMarkers, shapeHandle, moveHandle, turnMarker]) m?.remove();
 		if (scan) URL.revokeObjectURL(scan.url);
 		top?.remove();
-		map?.remove();
 	});
 
-	// a new year, a save, or into / out of Vitro: fetch again (not when the map has just become
-	// ready: it fetched then already)
-	let lastAsked = '';
+	// ---- what the map page needs to know
+	/** a phone aligning: the scan, the map and a compact bar, nothing else */
+	const focus = $derived(narrow && aligning && !panelOpen);
+	let barH = $state(0);
 	$effect(() => {
-		saveYear(year);
-		const now = `${year}|${refreshKey}|${tool === 'vitro'}`;
-		if (!ready || now === lastAsked) return;
-		lastAsked = now;
-		clearTimeout(fetchTimer);
-		fetchTimer = setTimeout(refresh, 100);
+		s.focused = focus;
+		s.inset = focus ? { top: pinning ? Math.round((desk.area.h - barH) / 2) : 0, bottom: barH } : { top: 0, bottom: 0 };
 	});
+	// corners are placed on a flat map, and a scan compared on one: 3D comes back when it's done (or from its button)
+	const wantsFlat = $derived(drawing || !!activeSource || pts.length > 0 || !!moving);
+	$effect(() => {
+		s.flat = wantsFlat;
+	});
+	$effect(() => {
+		s.arrows = !!moving;
+	});
+	$effect(() => {
+		if (drawing || pinning) handle.map.doubleClickZoom.disable();
+		else handle.map.doubleClickZoom.enable();
+	});
+	// pinning has a tool of its own, picked for you; the hand is there to look around in between
+	$effect(() => {
+		const on = pinning;
+		untrack(() => {
+			if (on && s.tool === 'pan') s.tool = 'pin';
+			else if (!on && s.tool === 'pin') s.tool = 'pan';
+		});
+	});
+	// the scan beside the map while it's pinned or cut from (a phone has it above the map instead)
+	const scanBeside = $derived(!narrow && (pinning || cutting));
+	$effect(() => {
+		if (scanBeside) untrack(() => desk.open('wb-scan', true));
+		else untrack(() => desk.isOpen('wb-scan') && desk.close('wb-scan'));
+	});
+	function closeScanWindow() {
+		if (cutting) desk.close('wb-cut');
+		if (pinning) alignMode = 'corners';
+	}
+	// a save window opened with nothing drawn: you'll want to draw
+	const saveOpen = $derived(desk.isOpen('wb-new') || desk.isOpen('wb-existing'));
+	$effect(() => {
+		if (saveOpen) untrack(() => s.tool === 'pan' && !pts.length && s.use(drawMode));
+	});
+
 	$effect(() => {
 		void [activeSource?.url, compare];
 		if (!ready) return;
@@ -2241,7 +2164,7 @@
 	});
 	// the book's other sheets on the map
 	$effect(() => {
-		void [ready, showBook, current, tool, hiddenSheets.join(), book.map((s) => `${s.id}:${s.thumb}:${s.aligned}:${s.alignment?.corners.flat().join()}`).join('|')];
+		void [ready, showBook, current, vitroOpen, hiddenSheets.join(), book.map((s) => `${s.id}:${s.thumb}:${s.aligned}:${s.alignment?.corners.flat().join()}`).join('|')];
 		untrack(drawBook);
 	});
 	// the streets a lookup found
@@ -2254,23 +2177,13 @@
 		void [ready, layerRows.map((r) => r.key).join()];
 		untrack(applyOrder);
 	});
-	// Hide handles while drawing so clicks land on the map (unless a picture under it is being placed)
+	// done cutting out: a click on the scan is a pin again
 	$effect(() => {
-		if (tool === 'trace' && !placing) aligning = false;
-		if (tool !== 'trace') untrack(() => (placing = false));
-	});
-	// Base map's steps: the handles while aligning; the scan beside the map while cutting out
-	$effect(() => {
-		const st = bmStep;
-		untrack(() => {
-			if (tool !== 'overlay' || !scan) return;
-			aligning = st === 'align';
-			if (st !== 'trim' && scanTarget === 'crop') scanTarget = 'pin';
-		});
+		if (!cutting) untrack(() => scanTarget === 'crop' && (scanTarget = 'pin'));
 	});
 	/** the book's placed sheets, to save as a base layer */
 	const bookSheetsToSave = $derived(
-		tool === 'overlay' && bmStep === 'save'
+		desk.isOpen('wb-layer-new') || desk.isOpen('wb-layer-add')
 			? book.flatMap((s) => {
 					const a = s.id === current ? alignmentNow() : s.alignment;
 					const placed = s.id === current ? scanAligned : s.aligned;
@@ -2306,32 +2219,29 @@
 		if (!selected.length) untrack(() => (moving = null));
 	});
 	$effect(() => {
-		void [pts, redraw, tool, pickedCorner, ready];
+		void [pts, redraw, pickedCorner, ready];
 		untrack(syncCornerHandles);
-	});
-	// leaving Trace drops a redraw in progress
-	$effect(() => {
-		if (tool !== 'trace') untrack(() => redraw && cancelRedraw());
 	});
 	const highlightIds = $derived(selected.map((x) => x.id));
 	$effect(() => {
 		const ids = highlightIds;
+		// (again when the year's shapes have come)
+		void s.busy;
 		untrack(() => highlight(ids));
 	});
 	$effect(() => {
-		if (map) map.getCanvas().style.cursor = hoverSheet ? 'pointer' : drawing || pinning || boxMode || lassoMode ? 'crosshair' : selecting ? 'pointer' : '';
+		map.getCanvas().style.cursor = hoverSheet ? 'pointer' : drawing || s.tool === 'pin' || boxMode || lassoMode ? 'crosshair' : selecting ? 'pointer' : '';
 	});
 
 	function onkey(e: KeyboardEvent) {
 		shiftHeld = e.shiftKey;
 		// Vitro has its own keys (moving the camera)
-		if (tool === 'vitro') return;
+		if (vitroOpen) return;
 		if ((e.key === 'Control' || e.key === 'Meta') && !e.repeat) hoverAt(lastPointer, true);
 		const t = e.target as HTMLElement;
 		if (t.closest('input, textarea, select')) return;
 		if (e.key === 'f' && !e.repeat) overlayHidden = true;
-		if (e.key === 'h' && !e.repeat && !e.metaKey && !e.ctrlKey) showShapes = !showShapes;
-		if (redraw && tool === 'trace' && pickedCorner != null && (e.key === 'Delete' || e.key === 'Backspace')) {
+		if (redraw && pickedCorner != null && (e.key === 'Delete' || e.key === 'Backspace')) {
 			e.preventDefault();
 			return removeCorner();
 		}
@@ -2350,16 +2260,16 @@
 			if (e.key === 'Escape') return void (moving = null);
 		}
 		// [ and ]: turn the open sheet (Shift: 1° at a time) while it's placed by its corners
-		if (!moving && tool === 'overlay' && scan && aligning && bmStep === 'align' && (alignMode === 'corners' || !pairs.length) && (e.key === '[' || e.key === ']') && !e.metaKey && !e.ctrlKey) {
+		if (!moving && aligning && (alignMode === 'corners' || !pairs.length) && (e.key === '[' || e.key === ']') && !e.metaKey && !e.ctrlKey) {
 			e.preventDefault();
 			return turnSheet((e.key === '[' ? -1 : 1) * (e.shiftKey ? 1 : 0.2));
 		}
-		if (drawing && e.key === 'Escape') pts = [];
+		if (drawing && !redraw && e.key === 'Escape') pts = [];
 		else if (e.key === 'Escape' && (selected.length || selecting) && !(e.target as HTMLElement).closest('input, select, textarea')) {
 			selected = [];
 			stopSelecting();
 		}
-		if (pinning && e.key === 'Backspace' && pins.length) {
+		if (s.tool === 'pin' && e.key === 'Backspace' && pins.length) {
 			e.preventDefault();
 			removePin(pins[pins.length - 1].id);
 		}
@@ -2367,7 +2277,7 @@
 	function onkeyup(e: KeyboardEvent) {
 		shiftHeld = e.shiftKey;
 		if (e.key === 'Control' || e.key === 'Meta') hoverAt(null, false);
-		if (tool === 'vitro') return;
+		if (vitroOpen) return;
 		if (e.key === 'f') overlayHidden = false;
 	}
 
@@ -2390,442 +2300,104 @@
 		e.stopPropagation();
 	}
 
-	function after(clearDraw = true) {
+	/** which window's save the message is about */
+	let savedFrom = $state<'new' | 'existing' | 'import' | 'redraw'>('new');
+	function after(from: typeof savedFrom) {
+		savedFrom = from;
 		return async ({ result, update }: { result: { type: string }; update: (o?: { reset?: boolean }) => Promise<void> }) => {
 			await update({ reset: false });
-			if (result.type === 'success') {
-				refreshKey++;
-				if (clearDraw) pts = [];
-			}
+			if (result.type !== 'success') return;
+			saved();
+			if (from === 'import') return;
+			// the next one: a new shape, a new name, everything else as it was
+			pts = [];
+			traceName = '';
 		};
 	}
-
-	const TOOLS: { id: Tool; label: string; ok: boolean }[] = $derived([
-		{ id: 'overlay', label: 'Base map', ok: true },
-		{ id: 'trace', label: 'Trace', ok: can('edit_content') },
-		{ id: 'import', label: 'Import', ok: can('bulk_edit') },
-		{ id: 'vitro', label: 'Vitro', ok: true }
-	]);
-	const msg = $derived(form && form.tool === tool ? form : null);
-	// on a phone, selecting takes the screen like aligning does (the bar holds the bulk actions)
-	const selectFocus = $derived(narrow && (selecting || selected.length > 0));
-	const focus = $derived(!selectFocus && narrow && tool === 'overlay' && !!scan && aligning && bmStep === 'align' && !panelOpen);
+	const scanYear = $derived(/^\d{4}$/.test(depictsYear) ? depictsYear : String(year));
 	const spatialKinds = $derived(data.vocab.kinds.filter((k) => !['person', 'organization', 'event', 'media'].includes(k.id)));
+	const bookTitle = $derived(book.length ? bookName(book.map((x) => x.name)).replace(/[-_]+/g, ' ') : '');
+	function startAligning() {
+		// a drawing or selecting tool would keep the handles away
+		if (drawing || selecting) s.tool = 'pan';
+		panelOpen = false;
+		s.work('wb-align');
+	}
+	function finishAligning() {
+		scanAligned = true;
+		desk.close('wb-align');
+	}
 </script>
 
 <svelte:window onkeydown={onkey} onkeyup={onkeyup} onpointermove={swipeMove} onpointerup={() => (dragging = false)} />
-<svelte:head><title>Workbench · {data.settings.site_name}</title></svelte:head>
 
-<div class="wb" class:focus={focus || selectFocus} class:collapsed={narrow && panelHidden && !(focus || selectFocus)}>
-	<aside class="panel" aria-label="Workbench tools">
-		<div class="tabs" role="group" aria-label="Tool">
-			{#each TOOLS.filter((t) => t.ok) as t (t.id)}
-				<button
-					class:on={tool === t.id}
-					aria-pressed={tool === t.id}
-					onclick={() => {
-						// a different tool starts a fresh drawing; the same tab (e.g. reopening the folded panel) keeps it
-						if (tool !== t.id) ((tool = t.id), (pts = []));
-						panelHidden = false;
-					}}>{t.label}</button
-				>
-			{/each}
-			{#if narrow}
-				<button class="ghost panel-toggle" aria-expanded={!panelHidden} onclick={() => (panelHidden = !panelHidden)} title={panelHidden ? 'Show the tool panel' : 'Fold the panel away to see more map'}>
-					{panelHidden ? 'Show ▾' : 'Hide ▴'}
-				</button>
-			{/if}
+<!-- over the map: what's being drawn, compared or picked -->
+<div class="wb over" style:top="{s.inset.top}px" style:bottom="{s.inset.bottom}px" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
+	<div class="top" bind:this={topEl} class:hidden={compare !== 'swipe' || !activeSource || scanOff} style:clip-path="inset(0 {100 - swipe * 100}% 0 0)"></div>
+	{#if compare === 'swipe' && activeSource}
+		<div
+			class="swipe"
+			style:left="{swipe * 100}%"
+			onpointerdown={() => (dragging = true)}
+			onkeydown={swipeKey}
+			role="slider"
+			aria-valuemin={0}
+			aria-valuemax={100}
+			aria-valuenow={Math.round(swipe * 100)}
+			aria-valuetext="{Math.round(swipe * 100)}% of the map shows the scan"
+			aria-label="Swipe position"
+			tabindex="0"
+		>
+			<span aria-hidden="true">⇔</span>
 		</div>
+	{/if}
+	{#if hoverSheet}
+		<div class="sheet-tip" style:left="{hoverSheet.x + 14}px" style:top="{hoverSheet.y + 14}px" aria-hidden="true">Click to open <strong>{hoverSheet.name}</strong></div>
+	{/if}
+	{#if pressSheet}
+		<button class="sheet-press" style:left="{pressSheet.x}px" style:top="{pressSheet.y}px" onclick={() => pickSheet(pressSheet!.id)}>Open {pressSheet.name}</button>
+	{/if}
+	{#if lasso && lasso.length > 1}
+		<svg class="select-lasso" aria-hidden="true"><polygon points={lasso.map((q) => `${q.x},${q.y}`).join(' ')} /></svg>
+	{/if}
+	{#if box}
+		<div
+			class="select-box"
+			style:left="{Math.min(box.x0, box.x1)}px"
+			style:top="{Math.min(box.y0, box.y1)}px"
+			style:width="{Math.abs(box.x1 - box.x0)}px"
+			style:height="{Math.abs(box.y1 - box.y0)}px"
+		></div>
+	{/if}
+</div>
 
-		{#if !narrow && (selected.length || selecting || bulk.result)}
-			<section class="selection card" aria-label="Selection">{@render selectionUI()}</section>
-		{/if}
-
-		<div aria-live="polite">
-			{#if msg && 'error' in msg && msg.error}<p class="notice error small">{msg.error}</p>{/if}
-			{#if msg && 'ok' in msg && msg.ok}
-				<p class="notice ok small">{msg.ok} {#if 'slug' in msg && msg.slug}<a href="/e/{msg.slug}">Open page →</a>{/if}</p>
-			{/if}
-		</div>
-
-		<!-- ======================= BASE MAP (scans: open, align, cut out, save) ======================= -->
-		{#if tool === 'overlay'}
-			{#if !scan && !tileUrl}
-				<p class="hint">
-					Make a base map from a Sanborn sheet, plat, aerial or any scanned map: open it, line it up, cut out its insets, then trace from it or save it as a
-					base layer for everyone. <strong>Scans stay in your browser</strong> until you save one as a layer.
-				</p>
-			{/if}
-			{#if scanError}<p class="notice error small" role="alert">{scanError}</p>{/if}
-
-			{#if !scan && !tileUrl}
-				<h3><label for="scan-file">Open a scan</label></h3>
-				<input id="scan-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
-				{#if scanBusy}<p class="notice small" role="status">{scanBusy} Big sheets take a few seconds.</p>{/if}
-				<p class="hint">
-					It appears with four corner handles. Drag each corner onto the matching intersection, or pin street corners. PNG, JPEG, WebP, GIF, or JPEG 2000
-					(<code>.jp2</code>, as the Library of Congress serves its Sanborn sheets).
-				</p>
-				<p class="hint">
-					<strong>A whole volume?</strong> Pick all its sheets at once (or a zip of them): they're aligned one after another, and exported together as
-					a georeferenced book. A book exported here opens again the same way.
-				</p>
-				<p class="hint">
-					<strong>Already georeferenced?</strong> A GeoTIFF, an image picked together with its world file (<code>.tfw</code>, <code>.jgw</code>,
-					<code>.j2w</code>…) and <code>.prj</code>, or a zip of them lands in place by itself. ECW and MrSID can't be read in a browser: convert them to
-					GeoTIFF first.
-				</p>
-				{#if book.length}{@render bookUI()}{/if}
-				<h3><label for="tile-url">…or a tile layer</label></h3>
-				<p class="hint">Already georeferenced in Map Warper, Allmaps or similar? Paste its XYZ URL (or add it for everyone under Administration › Base layers).</p>
-				<div class="row">
-					<input id="tile-url" bind:value={tileInput} placeholder={'https://…/{z}/{x}/{y}.png'} style="flex: 1" />
-					<button onclick={useTiles}>Use</button>
-				</div>
-			{:else}
-				<div class="scan-card">
-					<div class="scan-head">
-						<strong class="scan-name">{scan ? scan.name : 'Tile layer'}</strong>
-						<span class="session" title="Not uploaded or saved anywhere until you save it as a layer; gone when you close the page">in this browser</span>
-					</div>
-					{#if scan && scanNote}<p class="hint scan-note">{scanNote}</p>{/if}
-					<div class="row scan-actions">
-						{#if scan && book.length > 1}
-							<button onclick={nextSheet} title="Keep this one where it is and open the next sheet">{nextUp ? 'Next sheet →' : 'Next sheet'}</button>
-						{/if}
-						<button class="ghost danger-btn" onclick={removeScan} title="Take the scan off the map">Remove {book.length > 1 ? 'sheet' : 'scan'}</button>
-					</div>
-				</div>
-				{#if scan}
-					<div class="steps" role="tablist" aria-label="Making the base map">
-						{#each BM_STEPS as s, i (s.id)}
-							<button role="tab" aria-selected={bmStep === s.id} class:on={bmStep === s.id} onclick={() => (bmStep = s.id)} title={s.tip}><span class="n">{i + 1}</span> {s.label}</button>
-						{/each}
-					</div>
-				{/if}
-
-				{#if !scan || bmStep === 'open'}
-					{#if scan && scanGeo}
-						<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />
-					{/if}
-					{#if scan}{@render bookUI()}{/if}
-					<div class="field">
-						<label for="dy">Scan shows the year</label>
-						<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && (year = Number(depictsYear))} />
-						<p class="hint">Moves the time slider and pre-fills dates on traced shapes.</p>
-					</div>
-					{#if scan}<button class="primary" onclick={() => (bmStep = 'align')}>Align it →</button>{/if}
-				{/if}
-
-				{#if scan && bmStep === 'align'}
-					{#if !aligning}
-						<p class="hint">{scanAligned ? 'Placed.' : 'Not placed yet.'} Show the handles to adjust it.</p>
-						<div class="row">
-							<button onclick={() => ((aligning = true), (panelOpen = false))}>Adjust alignment</button>
-							<button class="primary" onclick={() => (bmStep = 'trim')}>Next →</button>
-						</div>
-					{:else}
-						<section class="aligning" aria-labelledby="aligning-h">
-							<h3 id="aligning-h">Aligning</h3>
-							<div class="field">
-								<label for="op">Scan opacity {Math.round(opacity * 100)}%</label>
-								<input id="op" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe'} />
-							</div>
-							<div class="seg" role="radiogroup" aria-label="Align by">
-								<button role="radio" aria-checked={alignMode === 'corners'} class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
-								<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
-							</div>
-							{#if alignMode === 'corners'}
-								<p class="hint">
-									Drag the <span class="sw corner"></span> corners onto matching intersections; drag <span class="sw move"></span> to move the sheet, and
-									<span class="sw turn">⟳</span> to turn it (Shift: 15° at a time). Lower the opacity to see streets beneath.
-								</p>
-								{@render turnRow()}
-								<div class="row nudges">
-									<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
-									<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
-								</div>
-							{:else}
-								{#if !pairs.length}{@render turnRow()}{/if}
-								{#if canCopyMarks}
-									<button class="ghost small-btn copy-marks" onclick={() => copyParentMarks()} title="This inset's scale bar and north arrow, from the sheet it was cut out of">
-										Copy the scale bar and north arrow from the main sheet
-									</button>
-								{/if}
-								<PinAlign
-									{pins}
-									{pinSeq}
-									pairsCount={pairs.length}
-									firstPairId={pairs[0]?.id}
-									{residuals}
-									{rms}
-									fit={pinFit}
-									{fitKind}
-									{needPins}
-									{metresPerPx}
-									{northOff}
-									{waitingImg}
-									{waitingMap}
-									scanSize={scan}
-									bind:scanTarget
-									bind:scaleBar
-									bind:north
-									bind:fitChoice
-									bind:scaleInput
-									onremovepin={removePin}
-									onclearpins={clearPins}
-									onturn={turnBy}
-									onscale={scaleBy}
-									onapplyscale={applyScale}
-									onclearscale={clearScaleBar}
-									onclearnorth={clearNorth}
-								>
-									{#snippet crossing()}{@render crossingForm('xq')}{/snippet}
-								</PinAlign>
-							{/if}
-							{#if narrow}
-								<button class="primary" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>
-							{:else}
-								<button class="primary" onclick={() => (bmStep = 'trim')}>Done: next →</button>
-							{/if}
-						</section>
-					{/if}
-				{/if}
-
-				{#if scan && bmStep === 'trim'}
-					<section class="aligning" aria-label="Cut out">
-						<p class="hint">
-							On the scan beside the map: cut out insets (a block shown somewhere else, at its own scale) as sheets of their own. Nothing to cut
-							out? Go straight on. Where saved sheets overlap, the one with more map on it shows (margins give way to their neighbour's map).
-						</p>
-						{@render subMapUI()}
-						<button class="primary" onclick={() => (bmStep = 'save')}>Done: save it →</button>
-					</section>
-				{/if}
-
-				{#if scan && bmStep === 'save'}
-					<section class="save-step" aria-label="Save">
-						<h3>Save as a base layer</h3>
-						{#if can('manage_layers')}
-							<p class="hint">
-								Everyone gets it under the map and on each building's page. {bookSheetsToSave.length} of {book.length} sheet{book.length === 1 ? ' is' : 's are'} placed.
-							</p>
-							<SaveToLayer bind:target={savedLayer} sheets={bookSheetsToSave} title={bookName(book.map((s) => s.name)).replace(/[-_]+/g, ' ')} year={depictsYear} />
-						{:else}
-							<p class="hint">Saving a base layer for everyone needs the “Manage base layers” permission: export the book and send it to an editor who has it.</p>
-						{/if}
-						<h3>Or keep it yourself</h3>
-						<div class="row">
-							<button onclick={exportBook} disabled={!!bookBusy}>{bookBusy ?? 'Export the book (zip)'}</button>
-							<label class="check"><input type="checkbox" bind:checked={bookImages} /> with the scans</label>
-						</div>
-						<details class="align-file">
-							<summary>Alignment file (this sheet)</summary>
-							<div class="row">
-								<button class="ghost" onclick={exportAlignment} title="Download the corner positions as a small JSON file">Save alignment file</button>
-								<label class="btn ghost filebtn">
-									Load alignment
-									<input type="file" accept=".json,application/json" onchange={importAlignment} />
-								</label>
-							</div>
-							<p class="hint">Alignment files keep your work between sessions; the scan itself never leaves your computer.</p>
-						</details>
-					</section>
-				{/if}
-				{#if !(scan && aligning) || bmStep === 'save'}
-					<button class="primary start-tracing" onclick={() => (tool = 'trace')}>Trace over it →</button>
-					<p class="hint">Opacity, swipe and what's shown are under <strong>View</strong> on the map.</p>
-				{/if}
-			{/if}
-		{/if}
-
-		<!-- ======================= TRACE ======================= -->
-		{#if tool === 'trace'}
-			{@render underlayUI()}
-			<TracePanel
-				{data}
-				{narrow}
-				{year}
-				{depictsYear}
-				scanName={scan?.name ?? null}
-				{spatialKinds}
-				{geometry}
-				{redraw}
-				{redrawBusy}
-				{pickedCorner}
-				afterSave={() => after()}
-				findHome={(g) => holder(g, lastSnap.features)}
-				{afterRedraw}
-				oncancelredraw={cancelRedraw}
-				onremovecorner={removeCorner}
-				bind:pts
-				bind:drawMode
-				bind:traceName
-				bind:traceKind
-				bind:traceRole
-				bind:shapeFill
-				bind:shapeLine
-				bind:kept
-				bind:showShapes
-				bind:redrawAt
-			/>
-		{/if}
-
-		<!-- ======================= IMPORT ======================= -->
-		{#if tool === 'vitro'}
-			<VitroPanel {vitro} {year} center={vitroCenter} bearing={mapBearing} onyear={(y) => (year = y)} picture={(o) => vitroView!.picture(o)} />
-		{/if}
-		{#if tool === 'import'}
-			<ImportPanel {data} {spatialKinds} afterImport={() => after(false)} onpreview={previewImport} />
-		{/if}
-	</aside>
-
-	<div class="stage" class:split={splitView}>
-		{#if splitView && scan}
-			<div class="scanpane" class:await={pinStep.where === 'scan' || scanTarget !== 'pin'}>
-				<ScanPinView
-					url={scan.url}
-					width={scan.width}
-					height={scan.height}
-					{pins}
-					waiting={waitingImg != null && !(waitingMap != null && pins.find((p) => p.id === waitingMap)?.img) ? waitingImg : null}
-					lines={scanLines}
-					tip={scanTip}
-					boxing={scanTarget === 'crop' && cutShape === 'box'}
-					lassoing={scanTarget === 'crop' && cutShape === 'lasso'}
-					boxes={scanBoxes}
-					onbox={(b) => scanDrawn(rectOutline(b))}
-					onlasso={scanDrawn}
-					onpin={(p) => bmStep === 'align' && scanClick(p)}
-					onmove={moveImgPin}
-				/>
-			</div>
-		{/if}
-		<div class="mapwrap" class:await={pinning && pinStep.where === 'map' && scanTarget === 'pin'}>
-			<div class="map" bind:this={mapEl} role="application" aria-label="Map{scan ? ` with ${scan.name} over it` : ''}, {year}"></div>
-			{#if hoverSheet}
-				<div class="sheet-tip" style:left="{hoverSheet.x + 14}px" style:top="{hoverSheet.y + 14}px" aria-hidden="true">Click to open <strong>{hoverSheet.name}</strong></div>
-			{/if}
-			{#if pressSheet}
-				<button class="sheet-press" style:left="{pressSheet.x}px" style:top="{pressSheet.y}px" onclick={() => pickSheet(pressSheet!.id)}>Open {pressSheet.name}</button>
-			{/if}
-			{#if tool === 'vitro'}
-				<!-- above the year slider, so none of the photo is under it -->
-				<div class="vitro-stage" style:bottom="{dockH}px">
-					<VitroMap
-						bind:this={vitroView}
-						fc={vitroFc}
-						settings={data.settings}
-						aerial={{ a: aerial, opacity: base.opacity }}
-						bind:camera={vitro.camera}
-						origin={vitro.origin}
-						photo={vitro.photo}
-						storeyM={(data.settings.storey_height_ft ?? 12) * 0.3048}
-						bind:filter={vitro.filter}
-						bind:amount={vitro.amount}
-						navigable
-						picking={vitro.picking}
-						pairs={vitro.pairs}
-						onphotoclick={(u, v) => vitro.photoClick(u, v)}
-						onmapclick={(spot) => vitro.mapClick(spot)}
-					/>
-				</div>
-			{/if}
-			<div class="top" bind:this={topEl} class:hidden={compare !== 'swipe' || !activeSource || scanOff} style:clip-path="inset(0 {100 - swipe * 100}% 0 0)"></div>
-			{#if compare === 'swipe' && activeSource}
-				<div
-					class="swipe"
-					style:left="{swipe * 100}%"
-					onpointerdown={() => (dragging = true)}
-					onkeydown={swipeKey}
-					role="slider"
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={Math.round(swipe * 100)}
-					aria-valuetext="{Math.round(swipe * 100)}% of the map shows the scan"
-					aria-label="Swipe position"
-					tabindex="0"
-				>
-					<span aria-hidden="true">⇔</span>
-				</div>
-			{/if}
-			{#if scan && aligning}
-				<div class="banner" role="status">
-					{#if alignMode === 'pins'}
-						Pinning: a spot on the scan, then the same spot here (or type the street corner)
-					{:else}
-						Aligning: drag the corners · lower the opacity to see streets beneath
-					{/if}
-				</div>
-			{/if}
-			<div class="map-tl">
-				{#if can('edit_content')}
-					<button
-						class="chip select-btn"
-						class:on={selecting}
-						aria-pressed={selecting}
-						onclick={() => (selecting ? stopSelecting() : ((selecting = true), (aligning = false), (showShapes = true)))}
-						title={narrow ? 'Tap buildings to select them for bulk edits' : 'Click buildings to select them for bulk edits (or Shift-click / Shift-drag any time)'}
-					>
-						{selecting ? 'Stop selecting' : selected.length ? `Select (${selected.length})` : 'Select'}
-					</button>
-				{/if}
-				<!-- what the map shows, in every tool -->
-				<button
-					class="chip"
-					class:off={!showShapes}
-					aria-pressed={showShapes}
-					onclick={() => (showShapes = !showShapes)}
-					title="Show or hide the existing shapes (H): hide them to trace a new footprint without the old one in the way"
-				>
-					<Eye on={showShapes} /> Shapes
-				</button>
-				{#if activeSource}
-					<button class="chip" class:off={scanOff} aria-pressed={!scanOff} onclick={() => (scanOff = !scanOff)} title="Show or hide the scan (hold F to flicker it)">
-						<Eye on={!scanOff} /> Scan
-					</button>
-				{/if}
-				<ViewMenu
-					{data}
-					{year}
-					hasScan={!!activeSource}
-					{layerRows}
-					{layerShown}
-					ontogglelayer={toggleLayer}
-					onorder={setRows}
-					bind:showShapes
-					bind:showBase
-					bind:hiddenKinds
-					bind:threeD
-					bind:hiddenDistrictTypes
-					{aerials}
-					{mapCenter}
-					bind:aerial={base.aerial}
-					bind:aerialOpacity={base.opacity}
-					bind:scanOff
-					bind:colorBy
-					bind:opacity
-					bind:compare
-				/>
-			</div>
-			{#if lasso && lasso.length > 1}
-				<svg class="select-lasso" aria-hidden="true"><polygon points={lasso.map((q) => `${q.x},${q.y}`).join(' ')} /></svg>
-			{/if}
-			{#if box}
-				<div
-					class="select-box"
-					style:left="{Math.min(box.x0, box.x1)}px"
-					style:top="{Math.min(box.y0, box.y1)}px"
-					style:width="{Math.abs(box.x1 - box.x0)}px"
-					style:height="{Math.abs(box.y1 - box.y0)}px"
-				></div>
-			{/if}
-			<div class="dock" bind:clientHeight={dockH}>
-				<YearSlider bind:year min={Math.min(data.minYear, data.settings.min_year)} max={data.maxYear} compact={narrow} keyboard={!moving} />
-			</div>
-		</div>
+{#if vitroOpen}
+	<!-- above the year slider, so none of the photo is under it -->
+	<div class="vitro-stage">
+		<VitroMap
+			bind:this={vitroView}
+			fc={vitroFc}
+			settings={data.settings}
+			aerial={{ a: aerial, opacity: s.base.opacity }}
+			bind:camera={vitro.camera}
+			origin={vitro.origin}
+			photo={vitro.photo}
+			storeyM={(data.settings.storey_height_ft ?? 12) * 0.3048}
+			bind:filter={vitro.filter}
+			bind:amount={vitro.amount}
+			navigable
+			picking={vitro.picking}
+			pairs={vitro.pairs}
+			onphotoclick={(u, v) => vitro.photoClick(u, v)}
+			onmapclick={(spot) => vitro.mapClick(spot)}
+		/>
 	</div>
-	{#if focus && scan}
+{/if}
+
+{#if focus}
+	<!-- a phone, aligning: the scan (pinning), the map, and a compact bar -->
+	{#if pinning}<div class="wb scan-above" style:height="{s.inset.top}px">{@render scanPane()}</div>{/if}
+	<div class="wb bar-below" bind:clientHeight={barH}>
 		<AlignBar
 			bind:alignMode
 			bind:opacity
@@ -2839,7 +2411,7 @@
 			{rms}
 			more={Math.max(0, needPins(fitKind) - pairs.length)}
 			pinCount={pins.length}
-			onfinish={() => (aligning = false)}
+			onfinish={finishAligning}
 			ontransform={transform}
 			onturn={turnBy}
 			onundopin={() => removePin(pins[pins.length - 1].id)}
@@ -2848,11 +2420,391 @@
 		>
 			{#snippet crossing()}{@render crossingForm('xq-bar')}{/snippet}
 		</AlignBar>
+	</div>
+{:else}
+	<!-- beside the tools: what you're in the middle of, and its next steps -->
+	{#if !(narrow && desk.tall)}
+		<div class="wb doing-row" style:bottom="calc(var(--dock) + {desk.sheetH + (narrow ? 64 : 10)}px)">{@render doing()}</div>
 	{/if}
-	{#if selectFocus}
-		<div class="alignbar selectbar" role="region" aria-label="Selection">{@render selectionUI()}</div>
+
+	<Window id="wb-sheets">
+		<div class="wb">
+			{#if scanError}<p class="notice error small" role="alert">{scanError}</p>{/if}
+			{#if scanBusy}<p class="notice small" role="status">{scanBusy} Big sheets take a few seconds.</p>{/if}
+			{#if scan || tileUrl}
+				<div class="scan-card">
+					<strong class="scan-name">{scan ? scan.name : 'Tile layer'}</strong>
+					<span class="hint">In this browser only, until you save it as a base layer.</span>
+					{#if scan && scanNote}<p class="hint">{scanNote}</p>{/if}
+					{#if scan && scanGeo}<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />{/if}
+					<div class="row next">
+						{#if scan}
+							<button class:primary={!scanAligned} onclick={() => startAligning()}>{scanAligned ? 'Adjust…' : 'Align…'}</button>
+							<button onclick={() => s.work('wb-cut')} title="Cut out a block shown somewhere else, as a sheet of its own">Cut out…</button>
+						{/if}
+						<button onclick={() => s.work('wb-order')} title="How strongly it shows, swiping, and what's over what">Layer order…</button>
+						{#if scan && can('manage_layers')}<button class:primary={scanAligned} onclick={() => s.work('wb-layer-new')}>Save…</button>{/if}
+						{#if scan && book.length > 1}
+							<button class="ghost" onclick={nextSheet} title="Keep this one where it is and open the next sheet">{nextUp ? 'Next sheet →' : 'Next sheet'}</button>
+						{/if}
+						<button class="ghost danger-btn" onclick={removeScan} title="Take the scan off the map">Remove</button>
+					</div>
+					<div class="field year">
+						<label for="dy">It shows the year</label>
+						<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && setYear(Number(depictsYear))} />
+					</div>
+				</div>
+			{:else}
+				<p>
+					Open a scanned map (a Sanborn sheet, a plat, an aerial), line it up, then draw from it or save it as a base layer for everyone. Pick several for a
+					whole volume.
+				</p>
+				<label class="lbl" for="scan-file">Scans</label>
+				<input id="scan-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
+				<details class="fold">
+					<summary>Which files work</summary>
+					<p class="hint">PNG, JPEG, WebP, GIF, and JPEG 2000 (<code>.jp2</code>, as the Library of Congress serves its Sanborn sheets), or a zip of them.</p>
+					<p class="hint">
+						Georeferenced already: a GeoTIFF, or an image picked together with its world file (<code>.tfw</code>, <code>.jgw</code>, <code>.j2w</code>…) and
+						<code>.prj</code>, lands in place by itself. A book exported here opens again as it was. ECW and MrSID have to be converted to GeoTIFF first.
+					</p>
+				</details>
+				<details class="fold">
+					<summary>Use a tile layer instead</summary>
+					<p class="hint">From Map Warper, Allmaps or similar: paste its XYZ address. To add it for everyone, use Admin › Base layers.</p>
+					<div class="row tiles">
+						<input aria-label="Tile address" bind:value={tileInput} placeholder={'https://…/{z}/{x}/{y}.png'} />
+						<button onclick={useTiles}>Use</button>
+					</div>
+				</details>
+			{/if}
+			{#if book.length}
+				<BookPanel {book} {current} {scanAligned} {alignedCount} {scanBusy} {bookBusy} {bookNote} bind:showBook bind:bookImages onadd={openScan} onopen={openSheet} onremove={removeSheet} onexport={exportBook} />
+			{/if}
+			{#if scan}
+				<details class="fold">
+					<summary>Alignment file for this sheet</summary>
+					<p class="hint">Where it is, as a small file to load again another day. The scan itself never leaves your computer.</p>
+					<div class="row">
+						<button class="ghost" onclick={exportAlignment}>Save</button>
+						<label class="btn ghost filebtn">Load<input type="file" accept=".json,application/json" onchange={importAlignment} /></label>
+					</div>
+				</details>
+			{/if}
+		</div>
+	</Window>
+
+	<Window id="wb-align" title={scan ? `Align ${scan.name}` : 'Align'}>
+		<div class="wb">
+			{#if !scan}
+				{@render needScan()}
+			{:else}
+				{#if narrow}<button class="primary wide" onclick={() => (panelOpen = false)}>Back to full-screen aligning</button>{/if}
+				<div class="seg" role="radiogroup" aria-label="Align by">
+					<button role="radio" aria-checked={alignMode === 'corners'} class:on={alignMode === 'corners'} onclick={() => (alignMode = 'corners')} title="Drag the sheet's corners into place">Drag corners</button>
+					<button role="radio" aria-checked={alignMode === 'pins'} class:on={alignMode === 'pins'} onclick={() => (alignMode = 'pins')} title="Pin matching spots on the scan and the map">Match pins</button>
+				</div>
+				<div class="field">
+					<label for="op">Scan opacity {Math.round(opacity * 100)}%</label>
+					<input id="op" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe'} />
+				</div>
+				{#if alignMode === 'corners'}
+					<p class="hint">
+						Drag the <span class="sw corner"></span> corners onto matching intersections, <span class="sw move"></span> to move the sheet, and
+						<span class="sw turn">⟳</span> to turn it (Shift: 15° at a time).
+					</p>
+					{@render turnRow()}
+					<div class="row nudges">
+						<button title="Shrink" aria-label="Shrink 2%" onclick={() => transform(0, 0.98)}>− 2%</button>
+						<button title="Grow" aria-label="Grow 2%" onclick={() => transform(0, 1.02)}>+ 2%</button>
+					</div>
+				{:else}
+					{#if !pairs.length}{@render turnRow()}{/if}
+					{#if canCopyMarks}
+						<button class="ghost small-btn copy-marks" onclick={() => copyParentMarks()} title="This inset's scale bar and north arrow, from the sheet it was cut out of">
+							Copy the scale bar and north arrow from the main sheet
+						</button>
+					{/if}
+			<PinAlign
+				{pins}
+				{pinSeq}
+				pairsCount={pairs.length}
+				firstPairId={pairs[0]?.id}
+				{residuals}
+				{rms}
+				fit={pinFit}
+				{fitKind}
+				{needPins}
+				{metresPerPx}
+				{northOff}
+				{waitingImg}
+				{waitingMap}
+				scanSize={scan}
+				bind:scanTarget
+				bind:scaleBar
+				bind:north
+				bind:fitChoice
+				bind:scaleInput
+				onremovepin={removePin}
+				onclearpins={clearPins}
+				onturn={turnBy}
+				onscale={scaleBy}
+				onapplyscale={applyScale}
+				onclearscale={clearScaleBar}
+				onclearnorth={clearNorth}
+			>
+				{#snippet crossing()}{@render crossingForm('xq')}{/snippet}
+			</PinAlign>
+				{/if}
+				<div class="row">
+					<button class="primary" onclick={finishAligning}>Done</button>
+					{#if nextUp}<button onclick={nextSheet}>Next sheet →</button>{/if}
+				</div>
+			{/if}
+		</div>
+	</Window>
+
+	<Window id="wb-scan" title={scan?.name ?? 'Scan'} flush onclose={closeScanWindow}>
+		<div class="wb scan-window">{@render scanPane()}</div>
+	</Window>
+
+	<Window id="wb-cut">
+		<div class="wb">
+			{#if !scan}
+				{@render needScan()}
+			{:else}
+				{#if narrow}<div class="scan-in">{@render scanPane()}</div>{/if}
+				<SubMaps
+					cutting={scanTarget === 'crop'}
+					bind:draft={cropDraft}
+					bind:shape={cutShape}
+					bind:name={cropName}
+					bind:blank={cropBlank}
+					busy={cropBusy}
+					{lastSub}
+					{book}
+					{masks}
+					scanSize={scan}
+					onstart={startCrop}
+					onmake={makeSubMap}
+					onopen={(id) => {
+						desk.close('wb-cut');
+						void openSheet(id);
+					}}
+					onunmask={unmask}
+				/>
+			{/if}
+		</div>
+	</Window>
+
+	<Window id="wb-order">
+		<div class="wb">
+			{#if activeSource}
+				<label class="check"><input type="checkbox" checked={!scanOff} onchange={(e) => (scanOff = !e.currentTarget.checked)} /> Show the scan</label>
+				<div class="field">
+					<label for="vop">Opacity {compare === 'swipe' ? '(swiping)' : `${Math.round(opacity * 100)}%`}</label>
+					<input id="vop" type="range" min="0" max="1" step="0.05" bind:value={opacity} disabled={compare === 'swipe' || scanOff} />
+				</div>
+				<div class="seg" role="radiogroup" aria-label="Compare the scan by">
+					<button role="radio" aria-checked={compare === 'blend'} class:on={compare === 'blend'} onclick={() => (compare = 'blend')}>Blend</button>
+					<button role="radio" aria-checked={compare === 'swipe'} class:on={compare === 'swipe'} onclick={() => (compare = 'swipe')}>Swipe</button>
+				</div>
+				{#if !narrow}<p class="hint">Hold <kbd>F</kbd> to flicker the scan off, <kbd>H</kbd> for the shapes.</p>{/if}
+			{/if}
+			{#if layerRows.length > 1}<LayerList rows={layerRows} shown={layerShown} ontoggle={toggleLayer} onorder={setRows} />{/if}
+			{#if !activeSource && layerRows.length < 2}{@render needScan()}{/if}
+			<details class="fold">
+				<summary>How drawn shapes look</summary>
+				<label for="tsf">Fill {Math.round(shapeFill * 100)}%</label>
+				<input id="tsf" type="range" min="0" max="1" step="0.05" bind:value={shapeFill} />
+				<label for="tsl">Outline {Math.round(shapeLine * 100)}%</label>
+				<input id="tsl" type="range" min="0.1" max="1" step="0.05" bind:value={shapeLine} />
+			</details>
+		</div>
+	</Window>
+
+	{#if can('manage_layers')}
+		<Window id="wb-layer-new">
+			<div class="wb">
+				{@render placed()}
+				<SaveToLayer mode="new" sheets={bookSheetsToSave} title={bookTitle} year={depictsYear} onmade={(id) => (savedLayer = id)} />
+			</div>
+		</Window>
+		<Window id="wb-layer-add">
+			<div class="wb">
+				{@render placed()}
+				<SaveToLayer mode="add" bind:target={savedLayer} sheets={bookSheetsToSave} />
+			</div>
+		</Window>
 	{/if}
-</div>
+
+	{#each ['new', 'existing'] as const as mode (mode)}
+		<Window id="wb-{mode}">
+			<div class="wb">
+				{@render said('trace', mode)}
+				<SaveShape
+					{mode}
+					{data}
+					year={scanYear}
+					{spatialKinds}
+					{geometry}
+					afterSave={() => after(mode)}
+					findHome={(g) => holder(g, onMap())}
+					bind:traceName
+					bind:traceKind
+					bind:traceRole
+				/>
+			</div>
+		</Window>
+	{/each}
+
+	<Window id="wb-export">
+		<div class="wb"><ExportShapes {geometry} year={scanYear} scanName={scan?.name ?? null} bind:traceName {traceKind} {traceRole} bind:kept bind:pts /></div>
+	</Window>
+
+	<Window id="wb-redraw" title={redraw ? `Redraw ${redraw.name}` : 'Redraw'} onclose={cancelRedraw}>
+		<div class="wb">
+			{@render said('trace', 'redraw')}
+			{#if redraw}
+				<RedrawShape {data} {narrow} {geometry} {redraw} busy={redrawBusy} {pickedCorner} afterSave={afterRedraw} oncancel={cancelRedraw} onremovecorner={removeCorner} bind:at={redrawAt} />
+			{/if}
+		</div>
+	</Window>
+
+	<Window id="wb-select">
+		<div class="wb selection">
+			<SelectionPanel
+				{data}
+				{form}
+				{bulk}
+				{bulkYear}
+				{year}
+				{narrow}
+				{selecting}
+				bind:selected
+				bind:moving
+				bind:moveSpaces
+				{moveBusy}
+				{moveResult}
+				{afterBulk}
+				{afterMove}
+				onstartmove={startMove}
+				onstartredraw={startRedraw}
+				onturn={turn}
+				onstop={() => {
+					stopSelecting();
+					desk.close('wb-select');
+				}}
+			/>
+		</div>
+	</Window>
+
+	<Window id="wb-import">
+		<div class="wb">
+			{@render said('import')}
+			<ImportPanel {data} {spatialKinds} afterImport={() => after('import')} onpreview={previewImport} />
+		</div>
+	</Window>
+
+	<Window id="wb-vitro">
+		<div class="wb"><VitroPanel {vitro} {year} center={vitroCenter} bearing={mapBearing} onyear={setYear} picture={(o) => vitroView!.picture(o)} /></div>
+	</Window>
+{/if}
+
+{#snippet doing()}
+	{#if redraw}
+		<div class="doing">
+			<span>Redrawing {redraw.name}</span>
+			{#if pickedCorner != null}<button onclick={removeCorner}>Remove corner</button>{/if}
+			{#if !desk.isOpen('wb-redraw') || narrow}<button class="primary" onclick={() => s.work('wb-redraw')}>Save…</button>{/if}
+			<button onclick={cancelRedraw}>Cancel</button>
+		</div>
+	{:else if (drawing || pts.length) && !selecting}
+		<div class="doing">
+			<span aria-live="polite">
+				{#if effectiveMode === 'point'}{pts.length ? 'Point placed' : `${narrow ? 'Tap' : 'Click'} the spot`}
+				{:else if pts.length}{pts.length} corner{pts.length === 1 ? '' : 's'}
+				{:else}{narrow ? 'Tap' : 'Click'} {effectiveMode === 'line' ? 'along the line' : 'the corners'}{/if}
+			</span>
+			{#if pts.length}
+				<button onclick={() => (pts = pts.slice(0, -1))} title="Take the last corner back (Backspace)">Undo</button>
+				<button onclick={() => (pts = [])} title="Start it again (Esc)">Clear</button>
+			{/if}
+			{#if can('edit_content')}
+				{#if !desk.isTop('wb-new')}<button class:primary={!!geometry} onclick={() => s.work('wb-new')}>Save as new…</button>{/if}
+				{#if !desk.isTop('wb-existing')}<button onclick={() => s.work('wb-existing')}>Save to existing…</button>{/if}
+			{/if}
+			{#if geometry && !desk.isTop('wb-export')}<button onclick={() => s.work('wb-export')}>Export…</button>{/if}
+		</div>
+	{:else if selecting || selected.length}
+		<div class="doing">
+			<span aria-live="polite"
+				>{selected.length
+					? `${selected.length} selected`
+					: boxMode
+						? 'Drag a box round them'
+						: lassoMode
+							? 'Draw round them'
+							: `${narrow ? 'Tap' : 'Click'} shapes to select them`}</span
+			>
+			{#if selected.length}
+				{#if !desk.isTop('wb-select')}<button class="primary" onclick={() => s.work('wb-select')}>Edit…</button>{/if}
+				<button onclick={() => ((selected = []), (bulk.result = null))}>Clear</button>
+			{/if}
+		</div>
+	{:else if pinning}
+		<div class="doing">
+			<span aria-live="polite">
+				{#if scanTarget !== 'pin'}{scanTip}{:else if pinStep.where === 'map'}Pin {pinStep.id}: now the same spot on the map{:else}Pin {pinStep.id}: click a spot on the scan{/if}
+			</span>
+			{#if pins.length}<button onclick={() => removePin(pins[pins.length - 1].id)}>Undo</button>{/if}
+			<button onclick={finishAligning}>Done</button>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet scanPane()}
+	{#if scan}
+		<div class="scanpane" class:await={pinStep.where === 'scan' || scanTarget !== 'pin'}>
+			<ScanPinView
+				url={scan.url}
+				width={scan.width}
+				height={scan.height}
+				pins={pinning ? pins : []}
+				waiting={waitingImg != null && !(waitingMap != null && pins.find((p) => p.id === waitingMap)?.img) ? waitingImg : null}
+				lines={scanLines}
+				tip={scanTip}
+				boxing={scanTarget === 'crop' && cutShape === 'box'}
+				lassoing={scanTarget === 'crop' && cutShape === 'lasso'}
+				boxes={scanBoxes}
+				onbox={(b) => scanDrawn(rectOutline(b))}
+				onlasso={scanDrawn}
+				onpin={(p) => pinning && scanClick(p)}
+				onmove={moveImgPin}
+			/>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet needScan()}
+	<p class="hint">No scan is open. <button class="link" onclick={() => s.work('wb-sheets')}>Open one…</button></p>
+{/snippet}
+
+{#snippet placed()}
+	{#if book.length}
+		<p class="hint">{bookSheetsToSave.length} of {book.length} sheet{book.length === 1 ? ' is' : 's are'} placed. Everyone gets the layer under the map, and on each building's page.</p>
+	{:else}{@render needScan()}{/if}
+{/snippet}
+
+<!-- what the last save said -->
+{#snippet said(tool: string, from?: string)}
+	{#if form && form.tool === tool && (!from || savedFrom === from)}
+		<div aria-live="polite">
+			{#if 'error' in form && form.error}<p class="notice error small">{form.error}</p>{/if}
+			{#if 'ok' in form && form.ok}<p class="notice ok small">{form.ok} {#if 'slug' in form && form.slug}<a href="/e/{form.slug}">Open its page</a>{/if}</p>{/if}
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet crossingForm(id: string)}
 	<CrossingForm
@@ -2895,156 +2847,21 @@
 	</div>
 {/snippet}
 
-{#snippet underlayUI()}
-	<details class="underlay" open={!!scan || !!tileUrl}>
-		<summary>Trace over{scan ? `: ${scan.name}` : aerial ? `: ${aerial.label}` : ': the street map'}</summary>
-		<div class="field"><AerialPicker id="tr-aerial" {aerials} {year} at={mapCenter} bind:aerial={base.aerial} bind:opacity={base.opacity} /></div>
-		{#if scan}
-			<div class="field">
-				<label for="tr-op">{scan.name}: {Math.round(opacity * 100)}%</label>
-				<input id="tr-op" type="range" min="0" max="1" step="0.05" bind:value={opacity} />
-			</div>
-			<div class="row">
-				{#if placing}
-					<button class="primary" onclick={() => ((placing = false), (aligning = false), (scanAligned = true))}>Done placing</button>
-				{:else}
-					<button onclick={() => ((placing = true), (alignMode = 'corners'), (aligning = true))} title="Drag its corners again">Move it</button>
-				{/if}
-				<button class="ghost danger-btn" onclick={removeScan}>Remove</button>
-			</div>
-			{#if placing}
-				<p class="hint">Drag its <span class="sw corner"></span> corners onto the walls or streets they match; drag <span class="sw move"></span> to move it. Tracing waits until you're done.</p>
-			{/if}
-		{:else}
-			<label class="lbl" for="tr-pic">Lay a picture from your disk</label>
-			<input id="tr-pic" type="file" accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
-			{#if scanBusy}<p class="notice small" role="status">{scanBusy}</p>{/if}
-			<p class="hint">
-				A floor plan, a fire-escape diagram, a photo of a plan: put it roughly in place and trace rooms from it. It stays in this browser and isn't saved. To
-				line a map up exactly (or save it for everyone), use <button class="link" onclick={() => (tool = 'overlay')}>Base map</button>.
-			</p>
-		{/if}
-	</details>
-{/snippet}
-
-{#snippet subMapUI()}
-	<SubMaps
-		cutting={scanTarget === 'crop'}
-		bind:draft={cropDraft}
-		bind:shape={cutShape}
-		bind:name={cropName}
-		bind:blank={cropBlank}
-		busy={cropBusy}
-		{lastSub}
-		{book}
-		{masks}
-		scanSize={scan}
-		onstart={startCrop}
-		onmake={makeSubMap}
-		onopen={(id) => ((bmStep = 'align'), openSheet(id))}
-		onunmask={unmask}
-	/>
-{/snippet}
-
-{#snippet bookUI()}
-	<BookPanel
-		{book}
-		{current}
-		{scanAligned}
-		{alignedCount}
-		{scanBusy}
-		{bookBusy}
-		{bookNote}
-		bind:showBook
-		bind:bookImages
-		onadd={openScan}
-		onopen={openSheet}
-		onremove={removeSheet}
-		onexport={exportBook}
-	/>
-{/snippet}
-
-{#snippet selectionUI()}
-	<SelectionPanel
-		{data}
-		{form}
-		{bulk}
-		{bulkYear}
-		{year}
-		{narrow}
-		{selecting}
-		bind:selected
-		bind:boxMode
-		bind:lassoMode
-		bind:moving
-		bind:moveSpaces
-		{moveBusy}
-		{moveResult}
-		{afterBulk}
-		{afterMove}
-		onstartmove={startMove}
-		onstartredraw={startRedraw}
-		onturn={turn}
-		onstop={stopSelecting}
-	/>
-{/snippet}
-
 <style>
-	.wb {
-		display: grid;
-		grid-template-columns: 330px 1fr;
-		height: calc(100vh - var(--header-h));
-		/* phones: the visible height, not the height behind the browser's address bar */
-		height: calc(100dvh - var(--header-h));
+	.over {
+		position: absolute;
+		left: 0;
+		right: 0;
+		z-index: 2;
+		pointer-events: none;
 	}
-	.panel {
-		overflow-y: auto;
-		padding: 12px 14px 40px;
-		border-right: 1px solid var(--line);
-		background: var(--bg-2);
-		font-size: 0.88rem;
+	.over > :global(.swipe),
+	.over > :global(.sheet-press) {
+		pointer-events: auto;
 	}
-	.tabs {
-		display: flex;
-		gap: 2px;
-		margin-bottom: 10px;
-	}
-	.tabs button {
-		flex: 1;
-		justify-content: center;
-		padding: 6px 4px;
-		font-size: 0.8rem;
-	}
-	.tabs button.on {
-		background: var(--rust);
-		border-color: var(--rust);
-		color: #fff;
-	}
-	.stage {
-		position: relative;
-		min-width: 0;
-		display: grid;
-		grid-template-columns: 1fr;
-	}
-	.stage.split {
-		grid-template-columns: 1fr 1fr;
-	}
-	.scanpane,
-	.mapwrap {
-		position: relative;
-		min-width: 0;
-		min-height: 0;
-		overflow: hidden;
-	}
-	.scanpane {
-		border-right: 2px solid var(--amber);
-	}
-	.map,
 	.top {
 		position: absolute;
 		inset: 0;
-	}
-	.top {
 		pointer-events: none;
 	}
 	.top.hidden {
@@ -3078,29 +2895,9 @@
 		border-radius: 50%;
 		font-weight: 700;
 	}
-	.banner {
-		position: absolute;
-		top: 50px; /* below the map's chips */
-		left: 50%;
-		transform: translateX(-50%);
-		background: rgba(242, 193, 78, 0.95);
-		color: #17130f;
-		padding: 4px 12px;
-		border-radius: 999px;
-		font-size: 0.8rem;
-		font-weight: 600;
-		z-index: 3;
-	}
-	.dock {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		z-index: 4;
-	}
 	/* where the next pin tap goes */
 	.scanpane.await::after,
-	.mapwrap.await::after {
+	.over.await::after {
 		content: '';
 		position: absolute;
 		inset: 0;
@@ -3108,20 +2905,70 @@
 		pointer-events: none;
 		z-index: 2;
 	}
-	.map-tl {
+	.scanpane {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+	}
+	.scan-window {
+		flex: 1;
+		min-height: 0;
+	}
+	.scan-in {
+		height: 42dvh;
+		margin: -10px -12px 10px;
+	}
+	.scan-above {
 		position: absolute;
-		top: 10px;
-		left: 10px;
-		right: 60px; /* clear of the zoom buttons */
-		z-index: 3;
+		top: 0;
+		left: 0;
+		right: 0;
+		z-index: 6;
+		border-bottom: 2px solid var(--amber);
+		background: var(--bg);
+	}
+	.bar-below {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 6;
+		max-height: 60%;
+		overflow-y: auto;
+	}
+	.vitro-stage {
+		position: absolute;
+		inset: 0 0 var(--dock);
+		z-index: 4;
+	}
+	.doing-row {
+		position: absolute;
+		left: 62px;
+		right: 12px;
+		z-index: 6;
+		display: flex;
+		pointer-events: none;
+	}
+	.doing {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px;
-		pointer-events: none;
-	}
-	.map-tl > :global(*) {
+		gap: 4px;
+		padding: 4px 4px 4px 12px;
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: 8px;
+		box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+		font-size: 0.84rem;
 		pointer-events: auto;
+	}
+	.doing span {
+		margin-right: 6px;
+	}
+	.doing button {
+		padding: 4px 10px;
+		font-size: 0.82rem;
 	}
 	.sheet-tip,
 	.sheet-press {
@@ -3182,108 +3029,47 @@
 		text-align: right;
 		padding: 3px 5px;
 	}
-	.steps {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 2px;
-		margin: 10px 0;
-		border: 1px solid var(--line);
-		border-radius: 8px;
-		padding: 2px;
-	}
-	.steps button {
-		border: 0;
-		background: none;
-		padding: 6px 2px;
-		font-size: 0.85rem;
-		border-radius: 6px;
-		white-space: nowrap;
-	}
-	.steps button.on {
-		background: var(--accent, #c2562b);
-		color: #fff;
-	}
-	.steps .n {
-		opacity: 0.7;
-		font-size: 0.75rem;
-	}
-	.underlay {
-		border: 1px solid var(--line);
-		border-radius: 8px;
-		padding: 6px 10px;
-		margin: 0 0 12px;
-	}
-	.underlay summary {
-		font-weight: 600;
-		cursor: pointer;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.underlay .lbl {
-		display: block;
-		margin: 8px 0 4px;
-		font-size: 0.9rem;
-	}
-	.save-step h3 {
-		margin: 14px 0 6px;
-	}
-	.save-step .check {
-		display: inline-flex;
-		gap: 4px;
-		align-items: center;
-		font-size: 0.88rem;
+	.lbl {
+		margin-top: 10px;
 	}
 	.scan-card {
 		display: grid;
-		gap: 8px;
-		padding: 10px 12px;
-		margin-bottom: 12px;
-		border: 1px solid var(--line-2);
-		border-radius: var(--radius);
-		background: var(--panel);
+		gap: 6px;
+		margin-bottom: 10px;
 	}
-	.scan-head {
-		display: flex;
-		align-items: baseline;
-		gap: 8px;
-		flex-wrap: wrap;
+	.scan-card .hint {
+		margin: 0;
 	}
 	.scan-name {
 		overflow-wrap: anywhere;
 	}
-	.session {
-		font-family: var(--mono);
-		font-size: 0.68rem;
-		color: var(--amber);
-	}
-	.scan-actions {
+	.next {
 		gap: 6px;
-		flex-wrap: wrap;
+	}
+	.next button {
+		padding: 5px 10px;
+		font-size: 0.82rem;
+	}
+	.year {
+		margin: 4px 0 0;
+	}
+	.year input {
+		max-width: 8em;
+	}
+	.tiles {
+		flex-wrap: nowrap;
+	}
+	.wide {
+		width: 100%;
+		justify-content: center;
+		margin-bottom: 10px;
 	}
 	.danger-btn {
 		color: var(--danger);
-		border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 	}
-	.danger-btn:hover {
-		background: color-mix(in srgb, var(--danger) 12%, transparent);
-	}
-	.aligning {
-		padding: 10px 0 4px;
-		border-top: 1px solid var(--line);
-	}
-	.panel .aligning h3 {
-		margin-top: 0;
-	}
-	.panel h3 label {
-		font: inherit;
-		color: inherit;
-		margin: 0;
-	}
-	.start-tracing {
-		width: 100%;
-		justify-content: center;
-		margin-top: 6px;
+	.selection {
+		display: grid;
+		gap: 8px;
 	}
 	.select-lasso {
 		position: absolute;
@@ -3306,75 +3092,12 @@
 		background: rgba(242, 193, 78, 0.12);
 		pointer-events: none;
 	}
-	.selection {
-		display: grid;
-		gap: 8px;
-		margin-bottom: 12px;
-		border-color: #f2c14e;
-	}
-	.selectbar {
-		/* of the screen: a percentage would be of its own (content-sized) row */
-		max-height: 48vh;
-		max-height: 48dvh;
-		overflow-y: auto;
-		border-top-color: #f2c14e;
-	}
-	@media (max-width: 800px) {
-		.wb {
-			grid-template-columns: 1fr;
-			grid-template-rows: 45% 1fr;
+	@media (max-width: 760px) {
+		.doing-row {
+			left: 12px;
 		}
-		/* the panel folded down to its tabs */
-		.wb.collapsed {
-			grid-template-rows: auto minmax(0, 1fr);
+		.doing button {
+			min-height: 36px;
 		}
-		.wb.collapsed .panel {
-			overflow: hidden;
-			padding-bottom: 6px;
-		}
-		.wb.collapsed .panel > :not(.tabs) {
-			display: none;
-		}
-		.wb.collapsed .tabs {
-			margin-bottom: 0;
-		}
-		.panel {
-			border-right: 0;
-			border-bottom: 1px solid var(--line);
-		}
-		.panel-toggle {
-			flex: 0 0 auto !important;
-			padding: 6px 10px !important;
-		}
-		.tabs button {
-			min-height: 40px;
-		}
-		/* full-screen aligning: the scan/map above, the control bar below */
-		.wb.focus {
-			grid-template-rows: minmax(0, 1fr) auto;
-		}
-		.wb.focus .panel,
-		.wb.focus .dock,
-		.wb.focus .banner {
-			display: none;
-		}
-		.banner {
-			top: 42px;
-			max-width: calc(100% - 90px);
-			text-align: center;
-		}
-		.stage.split {
-			grid-template-columns: 1fr;
-			grid-template-rows: 1fr 1fr;
-		}
-		.scanpane {
-			border-right: 0;
-			border-bottom: 2px solid var(--amber);
-		}
-	}
-	.vitro-stage {
-		position: absolute;
-		inset: 0;
-		z-index: 4;
 	}
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import { env } from '$env/dynamic/public';
 	import { browserClient } from '$lib/supabaseBrowser';
 	import { TileShipper, keepScan, sheetPlan, tileSheet, worldBox, type SheetToSave } from '$lib/layers/tiler';
@@ -8,14 +8,34 @@
 	/**
 	 * Save aligned sheets as a base layer kept on this server: each cut into map tiles in this
 	 * browser and uploaded. Into a new layer, or added to a saved one (a volume saved a few sheets
-	 * at a time). Used by the workbench's Base map › Save step and the admin Base layers page.
+	 * at a time). `mode` 'new' or 'add' is one or the other (the workbench's two windows); without it
+	 * there's a list to choose from (Administration › Base layers).
 	 */
-	let { sheets, title = '', year = '', target = $bindable('') }: { sheets: SheetToSave[]; title?: string; year?: string; target?: string } = $props();
+	let {
+		sheets,
+		title = '',
+		year = '',
+		mode = undefined,
+		target = $bindable(''),
+		onmade = undefined
+	}: {
+		sheets: SheetToSave[];
+		title?: string;
+		year?: string;
+		mode?: 'new' | 'add';
+		target?: string;
+		/** a new layer was made */
+		onmade?: (id: string) => void;
+	} = $props();
+	const uid = $props.id();
 
 	type Stored = { id: string; title: string; from_year: number | null };
 	let layers = $state<Stored[]>([]);
-	let newTitle = $state(untrack(() => title));
-	let newYear = $state(untrack(() => year));
+	// what's typed, else what the sheets suggest
+	let typedTitle = $state<string | null>(null);
+	let typedYear = $state<string | null>(null);
+	const newTitle = $derived(typedTitle ?? title);
+	const newYear = $derived(typedYear ?? year);
 	let category = $state<'map' | 'aerial' | 'other'>('map');
 	let cap = $state(0);
 	let keepScans = $state(true);
@@ -85,12 +105,14 @@
 		let saved = 0;
 		let ship: TileShipper | null = null;
 		try {
-			let layer = target;
+			let layer = mode === 'new' ? '' : target;
 			if (!layer) {
+				if (mode === 'add') throw new Error('Choose the layer to save them to.');
 				if (!newTitle.trim()) throw new Error('Give the new layer a name.');
 				layer = (await api({ op: 'create', title: newTitle.trim(), from_year: Number(newYear) || null, category })).id as string;
 				layers = [...layers, { id: layer, title: newTitle.trim(), from_year: Number(newYear) || null }];
-				target = layer;
+				if (mode !== 'new') target = layer;
+				onmade?.(layer);
 			}
 			// Drawing runs here, one sheet after another; the tiles go up in batches in the
 			// background (TileShipper), so the next sheet is drawn while the last one uploads.
@@ -157,27 +179,29 @@
 	{#if !sheets.length}
 		<p class="hint">Nothing to save yet: only sheets that are placed are saved.</p>
 	{:else}
+		{#if mode !== 'new'}
 		<div class="field">
-			<label for="sl-target">Into</label>
-			<select id="sl-target" bind:value={target} disabled={busy}>
-				<option value="">A new layer…</option>
-				{#each layers as l (l.id)}<option value={l.id}>{l.title}{l.from_year ? ` (${l.from_year})` : ''}: add to it</option>{/each}
+			<label for="{uid}-target">Into</label>
+			<select id="{uid}-target" bind:value={target} disabled={busy}>
+				<option value="">{mode === 'add' ? 'Choose a layer…' : 'A new layer…'}</option>
+				{#each layers as l (l.id)}<option value={l.id}>{l.title}{l.from_year ? ` (${l.from_year})` : ''}{mode === 'add' ? '' : ': add to it'}</option>{/each}
 			</select>
 		</div>
-		{#if !target}
+		{/if}
+		{#if mode === 'new' || (!mode && !target)}
 			<div class="row two">
 				<div class="field grow">
-					<label for="sl-title">Name</label>
-					<input id="sl-title" bind:value={newTitle} placeholder="Sanborn 1926, Michigan City" disabled={busy} />
+					<label for="{uid}-title">Name</label>
+					<input id="{uid}-title" value={newTitle} oninput={(e) => (typedTitle = e.currentTarget.value)} placeholder="Sanborn 1926, Michigan City" disabled={busy} />
 				</div>
 				<div class="field year">
-					<label for="sl-year">Year</label>
-					<input id="sl-year" bind:value={newYear} inputmode="numeric" placeholder="1926" disabled={busy} />
+					<label for="{uid}-year">Year</label>
+					<input id="{uid}-year" value={newYear} oninput={(e) => (typedYear = e.currentTarget.value)} inputmode="numeric" placeholder="1926" disabled={busy} />
 				</div>
 			</div>
 			<div class="field">
-				<label for="sl-cat">It's</label>
-				<select id="sl-cat" bind:value={category} disabled={busy}>
+				<label for="{uid}-cat">It's</label>
+				<select id="{uid}-cat" bind:value={category} disabled={busy}>
 					<option value="map">a map (fire insurance, plat, atlas)</option>
 					<option value="aerial">an aerial photo</option>
 					<option value="other">something else</option>
@@ -185,8 +209,8 @@
 			</div>
 		{/if}
 		<div class="field">
-			<label for="sl-detail">Detail</label>
-			<select id="sl-detail" bind:value={cap} disabled={busy}>
+			<label for="{uid}-detail">Detail</label>
+			<select id="{uid}-detail" bind:value={cap} disabled={busy}>
 				<option value={0}>Full: as sharp as the scans (zoom {plan.full})</option>
 				<option value={1}>One step less: about ¼ of the disk</option>
 				<option value={2}>Two steps less: about 1/16</option>
@@ -208,7 +232,7 @@
 		{#if error}<p class="notice error small" role="alert">{error}</p>{/if}
 		{#if done}
 			<p class="notice ok small" role="status">
-				Saved {done.sheets} sheet{done.sheets === 1 ? '' : 's'} ({mb(done.bytes)}). <a href="/admin/layers">Base layers →</a>
+				Saved {done.sheets} sheet{done.sheets === 1 ? '' : 's'} ({mb(done.bytes)}).{mode === 'new' ? ' To add more sheets to it, use “Save to a base layer”.' : ''} <a href="/admin/layers">Base layers →</a>
 			</p>
 		{/if}
 	{/if}

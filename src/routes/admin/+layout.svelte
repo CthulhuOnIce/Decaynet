@@ -31,6 +31,11 @@
 </div>
 
 <style>
+	/* in one of the map's windows the menus do this */
+	:global(.framed) .eyebrow,
+	:global(.framed) .tabs {
+		display: none;
+	}
 	.page.wide {
 		max-width: none;
 		padding-left: 16px;
