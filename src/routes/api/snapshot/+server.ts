@@ -13,6 +13,8 @@ export const GET: RequestHandler = async ({ url, locals, setHeaders, cookies }) 
 	const kinds = url.searchParams.get('kinds')?.split(',').filter(Boolean);
 	const bbox = url.searchParams.get('bbox')?.split(',').map(Number);
 
+	// what took the time, in the browser's network panel and on Administration → Doctor
+	const t0 = performance.now();
 	const { data, error: err } = await locals.supabase.rpc('map_snapshot', {
 		p_at: at,
 		p_kinds: kinds?.length ? kinds : null,
@@ -23,6 +25,7 @@ export const GET: RequestHandler = async ({ url, locals, setHeaders, cookies }) 
 			: {})
 	});
 	if (err) error(500, err.message);
+	const t1 = performance.now();
 	// each building's height then (for the 3D model): its Height fact, else its Floors, else one storey.
 	// Spaces too, but only one with its own Height or Floors (else the map gives it one storey).
 	const fc = data as GeoJSON.FeatureCollection | null;
@@ -44,6 +47,9 @@ export const GET: RequestHandler = async ({ url, locals, setHeaders, cookies }) 
 		for (const f of fc.features)
 			if (f.properties?.kind === 'space' && f.properties.floor != null) f.properties.storey = storeyFromFloor(f.properties.floor, ground);
 	}
-	setHeaders(visibilityCache(cookies));
-	return json(fc);
+	const t2 = performance.now();
+	const res = json(fc);
+	const took = (name: string, from: number, to: number) => `${name};dur=${(to - from).toFixed(1)}`;
+	setHeaders({ ...visibilityCache(cookies), 'server-timing': [took('shapes', t0, t1), took('heights', t1, t2), took('json', t2, performance.now())].join(', ') });
+	return res;
 };

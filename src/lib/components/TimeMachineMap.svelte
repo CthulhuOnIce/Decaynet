@@ -80,6 +80,13 @@
 	let failed = $state<string | null>(null);
 
 	const cache = new Map<string, unknown>();
+	/** how far the first load has got: read by Administration → Doctor (and any profiler) */
+	const reached = new Set<string>();
+	function mark(stage: 'engine' | 'style' | 'asked' | 'data' | 'idle') {
+		if (reached.has(stage)) return;
+		reached.add(stage);
+		performance.mark(`map:${stage}`);
+	}
 	let inflight: AbortController | undefined;
 	let debounce: ReturnType<typeof setTimeout> | undefined;
 	let lastSelected: string | null = null;
@@ -175,6 +182,7 @@
 		fetchedBox = paddedBounds();
 		q.set('bbox', fetchedBox.join(','));
 		loading = true;
+		mark('asked');
 		try {
 			const [snap, mom] = await Promise.all([
 				getJSON(`/api/snapshot?${q}`, ctrl.signal),
@@ -184,6 +192,8 @@
 			const fc = snap as GeoJSON.FeatureCollection;
 			lastFc = fc;
 			(map.getSource('snapshot') as GeoJSONSource).setData(shown(fc));
+			mark('data');
+			map.once('idle', () => mark('idle'));
 			// A neutral install has no configured view; frame its data instead of the whole world.
 			if (fitNext) {
 				fitNext = false;
@@ -255,6 +265,7 @@
 
 	onMount(async () => {
 		const maplibregl = (await import('maplibre-gl')).default;
+		mark('engine');
 		const view = mapView(page.data.settings);
 		fitNext = autoFit;
 		map = new maplibregl.Map({
@@ -295,8 +306,15 @@
 		map.addControl(new maplibregl.ScaleControl({ unit: page.data.settings?.units === 'imperial' ? 'imperial' : 'metric' }), 'bottom-right');
 		popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
 
+		// a picture that didn't come: counted by the Doctor (the map goes on without it)
+		map.on('error', (e) => {
+			const source = (e as { sourceId?: string }).sourceId;
+			if (source) performance.mark('map:failed', { detail: source });
+			else console.error(e.error);
+		});
 		map.on('load', () => {
 			if (!map) return;
+			mark('style');
 			map.addSource('snapshot', {
 				type: 'geojson',
 				data: { type: 'FeatureCollection', features: [] },

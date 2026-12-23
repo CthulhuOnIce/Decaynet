@@ -64,7 +64,7 @@ export function loadVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
 	return cached(vocabCache, (s) => (vocabCache = s), () => fetchVocabulary(supabase));
 }
 
-async function fetchVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
+export async function fetchVocabulary(supabase: SupabaseClient): Promise<Vocabulary> {
 	const [kinds, statuses, relationTypes, eventTypes, attributeKeys, articleStatuses, tagFacets, districtTypes] = await Promise.all([
 		supabase.from('entity_kinds').select('*').order('sort'),
 		supabase.from('lifecycle_statuses').select('*').order('sort'),
@@ -120,7 +120,7 @@ export function loadSettings(supabase: SupabaseClient): Promise<SiteSettings> {
 	return cached(settingsCache, (s) => (settingsCache = s), () => fetchSettings(supabase));
 }
 
-async function fetchSettings(supabase: SupabaseClient): Promise<SiteSettings> {
+export async function fetchSettings(supabase: SupabaseClient): Promise<SiteSettings> {
 	const { data, error: err } = await supabase.from('site_settings').select('*').single();
 	if (err) error(500, `Could not load site settings: ${err.message}`);
 	return data as SiteSettings;
