@@ -3,6 +3,7 @@
  * the grid's state in the URL (filters are advanced search's own parameters, so a search can
  * be opened in Records as it is).
  */
+import { readIds } from '$lib/pickedIds';
 import { readParams, type SearchParams } from '$lib/advancedSearch';
 import type { TagRow, Vocabulary } from '$lib/types';
 import { QueryError, forSql, isEmptyQuery, legacyToQuery, parseQuery, type Choices, type Group, type QField } from '$lib/query';
@@ -150,6 +151,8 @@ export interface GridParams {
 	search: SearchParams;
 	/** the query, in its readable form (?where=…); empty: the old filter parameters, if any */
 	where: string;
+	/** a list of pages was asked for, even if none in it could be read: then it's none, not all of them */
+	picked: boolean;
 	ids: string[];
 	inside: string;
 	cols: string[];
@@ -166,12 +169,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function readGrid(u: URLSearchParams): GridParams {
 	const search = readParams(u);
-	const ids = (u.get('ids') ?? '').split(',').filter((s) => UUID.test(s)).slice(0, 1000);
+	const ids = readIds(u.get('ids'));
 	const per = Number(u.get('per'));
 	const cols = (u.get('cols') ?? '').split(',').filter(Boolean);
 	return {
 		search,
 		where: (u.get('where') ?? '').trim(),
+		picked: u.has('ids'),
 		ids,
 		inside: UUID.test(u.get('inside') ?? '') ? (u.get('inside') as string) : '',
 		cols: cols.length ? cols : defaultColumns(search.kinds),
@@ -214,7 +218,7 @@ export function gridQuery(g: GridParams, at: string, tree: Group) {
 		match: g.search.match,
 		in: g.search.in,
 		where: isEmptyQuery(tree) ? undefined : forSql(tree),
-		ids: g.ids.length ? g.ids : undefined,
+		ids: g.ids.length ? g.ids : g.picked ? ['00000000-0000-0000-0000-000000000000'] : undefined,
 		inside: g.inside || undefined,
 		at,
 		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),

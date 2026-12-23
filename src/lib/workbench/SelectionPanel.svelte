@@ -5,6 +5,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import SourcePicker from '$lib/components/SourcePicker.svelte';
 	import { can } from '$lib/perms';
+	import { MAX_PICKED, writeIds } from '$lib/pickedIds';
 	import { yearToDate } from '$lib/time';
 	import type { BulkForm } from '$lib/workbench/bulk.svelte';
 	import type { Picked } from '$lib/workbench/mapTools';
@@ -85,12 +86,8 @@
 	{#if selected.length && can('manage_records')}
 		<a
 			class="btn ghost small-btn"
-			href={`/admin/records?ids=${selected
-				.filter((x) => !x.ghost)
-				.slice(0, 1000)
-				.map((x) => x.id)
-				.join(',')}&y=${year}&sort=west`}
-			title="Edit these pages together in Admin › Records, as of {year}">Open in Records</a
+			href={`/admin/records?ids=${writeIds(selected.map((x) => x.id))}&y=${year}&sort=west`}
+			title="Edit these pages together in Admin › Records, as of {year}">Open {selected.length > MAX_PICKED ? `the first ${MAX_PICKED} ` : ''}in Records</a
 		>
 	{/if}
 	{#if selected.length}<button class="ghost small-btn" onclick={() => ((selected = []), (bulk.result = null))}>Clear</button>{/if}

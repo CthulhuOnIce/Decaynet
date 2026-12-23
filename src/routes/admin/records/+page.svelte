@@ -205,7 +205,7 @@
 	// what isn't part of the query: picked pages, "inside", the search box
 	const extras = $derived.by(() => {
 		const out: { label: string; drop: (u: URLSearchParams) => void }[] = [];
-		if (grid.ids.length) out.push({ label: `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}`, drop: (u) => u.delete('ids') });
+		if (grid.picked) out.push({ label: `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}`, drop: (u) => u.delete('ids') });
 		if (grid.inside) out.push({ label: 'Inside a building', drop: (u) => u.delete('inside') });
 		if (grid.search.q) out.push({ label: `Search: “${grid.search.q}”`, drop: (u) => u.delete('q') });
 		if (grid.group) out.push({ label: `Grouped by ${groupLabel}`, drop: (u) => u.delete('group') });
@@ -222,12 +222,12 @@
 		if (path !== '/admin/records') return href;
 		const u = new URLSearchParams(query);
 		const now = page.url.searchParams;
-		for (const k of ['ids', 'inside']) if (now.get(k)) u.set(k, now.get(k)!);
+		for (const k of ['ids', 'inside']) if (now.has(k)) u.set(k, now.get(k)!);
 		if (now.get('y') && !u.get('y')) u.set('y', now.get('y')!);
 		u.delete('page');
 		return `${path}?${u}`;
 	}
-	const subsetNote = $derived(grid.ids.length ? `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}` : grid.inside ? 'the pages inside this building' : null);
+	const subsetNote = $derived(grid.picked ? `${grid.ids.length} picked page${grid.ids.length === 1 ? '' : 's'}` : grid.inside ? 'the pages inside this building' : null);
 	/** what a saved filter keeps: the conditions, columns, sort and grouping, not which pages were picked */
 	const savedQuery = $derived.by(() => {
 		const u = new URLSearchParams(page.url.search);

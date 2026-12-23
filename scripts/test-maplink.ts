@@ -2,6 +2,7 @@
 //   npm run test:maplink
 import assert from 'node:assert/strict';
 import { defaultLook, readLook, readView, writeMapLink, type MapLink } from '../src/lib/mapLink.ts';
+import { MAX_PICKED, readIds, writeIds } from '../src/lib/pickedIds.ts';
 
 let n = 0;
 const test = (name: string, f: () => void) => {
@@ -55,5 +56,15 @@ test('nonsense is ignored; other parameters are kept; a pin is not', () => {
 	const q = writeMapLink(map(), 'fade', new URLSearchParams('vitro=photo&pin=1&sel=old'));
 	assert.match(q, /vitro=photo/);
 	assert.doesNotMatch(q, /pin|sel/);
+});
+test('pages picked on the map: read back from a Records link, however many', () => {
+	const ids = Array.from({ length: 1200 }, () => crypto.randomUUID());
+	ids[0] = '00000000-0000-0000-0000-000000000000';
+	ids[1] = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+	for (const k of [0, 1, 50, 51, MAX_PICKED]) assert.deepEqual(readIds(new URLSearchParams(`ids=${writeIds(ids.slice(0, k))}`).get('ids')), ids.slice(0, k));
+	assert.equal(readIds(writeIds(ids)).length, MAX_PICKED);
+	assert.ok(writeIds(ids).length < 9000, 'short enough for an address');
+	assert.deepEqual(readIds(ids.slice(0, 900).join(',')), ids.slice(0, 900), 'older links');
+	assert.deepEqual(readIds('x,~'), []);
 });
 console.log(`${n} checks passed`);
