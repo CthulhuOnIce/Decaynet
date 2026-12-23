@@ -13,6 +13,7 @@
 	import type { EntitySnapshot, GeoAddressHit, Picked } from '$lib/types';
 	import { looksLikeAddress } from '$lib/address';
 	import { coordsLabel, nearestReading, parseCoords } from '$lib/coords';
+	import { readLook, readView, writeMapLink } from '$lib/mapLink';
 	import { TIME_WINDOW, type SearchResult } from '$lib/advancedSearch';
 	import { aerialForYear, aerialsFor, loadBase, saveBase, type BaseChoice } from '$lib/map/baselayers';
 	import AerialPicker from '$lib/components/map/AerialPicker.svelte';
@@ -22,29 +23,37 @@
 
 	let { data } = $props();
 
-	// ---- state, seeded from a shareable URL: /?y=1955&sel=<uuid>&c=<lon>,<lat>,<zoom>
+	// ---- state, seeded from a shareable URL (see mapLink.ts): /?y=1955&c=<lon>,<lat>,<zoom>&base=<layer>&sel=<uuid>
 	const params = page.url.searchParams;
 	let year = $state(
 		untrack(() => Math.max(data.minYear, Math.min(data.maxYear, Number(params.get('y')) || loadYear() || data.settings.default_year)))
 	);
-	let basemap = $state(untrack(() => data.settings.basemap_mode));
+	const siteStreets = untrack(() => data.settings.basemap_mode);
+	/** the look the page opened with: the link's, else this browser's own */
+	const opened = readLook(params, siteStreets, { threeD: load3D() });
+	/** a link that names its base layer is shown as sent, and doesn't replace the viewer's own choices */
+	const wholeLink = params.has('base');
+	let basemap = $state(opened.streets);
 	// an aerial photo over the streets (kept in this browser)
 	const aerials = $derived(aerialsFor(data.settings, data.baseLayers, env.PUBLIC_SUPABASE_URL ?? ''));
-	let base = $state<BaseChoice>({ streets: true, aerial: null, opacity: 1 });
+	let base = $state<BaseChoice>({ streets: true, aerial: opened.aerial, opacity: opened.opacity });
 	let baseLoaded = false;
 	onMount(() => {
-		base = loadBase('map', base);
+		if (!wholeLink) base = loadBase('map', base);
 		baseLoaded = true;
 	});
 	$effect(() => {
 		const b = $state.snapshot(base);
-		if (baseLoaded) saveBase('map', b);
+		const asSent = wholeLink && b.aerial === opened.aerial && b.opacity === opened.opacity;
+		if (baseLoaded && !asSent) saveBase('map', b);
 	});
 	/** district types switched off ('' = districts with no type) */
-	let hiddenDistrictTypes = $state<string[]>([]);
+	let hiddenDistrictTypes = $state<string[]>(opened.hiddenDistrictTypes);
 	/** buildings raised to their height that year (on unless turned off in this browser) */
-	let threeD = $state(load3D());
-	$effect(() => save3D(threeD));
+	let threeD = $state(opened.threeD);
+	$effect(() => {
+		if (!(wholeLink && threeD === opened.threeD)) save3D(threeD);
+	});
 	/** a placed photo open in the model (?vitro=<media page>) */
 	let vitroSlug = $state<string | null>(untrack(() => params.get('vitro')));
 	function closeVitro() {
@@ -54,17 +63,16 @@
 		replaceState(u, {});
 	}
 	/** what the map's colours mean: each place's condition, or its article's status (where the writing is) */
-	let colorBy = $state<ColorBy>('condition');
+	let colorBy = $state<ColorBy>(opened.colorBy);
 	let selected = $state<string | null>(params.get('sel'));
-	// ?c=lon,lat,zoom[,pitch,bearing]
-	const c = params.get('c')?.split(',').map(Number);
-	const urlView =
-		(c?.length === 3 || c?.length === 5) && c.every(Number.isFinite)
-			? { center: [c[0], c[1]] as [number, number], zoom: c[2] }
-			: undefined;
+	const urlView = readView(params);
 	// the tilt the map opens with: the link's, or where it was left; else tilted in 3D, flat in 2D
 	const startTilt = untrack(() =>
-		c?.length === 5 && urlView ? { pitch: c[3], bearing: c[4] } : (loadTilt() ?? { pitch: threeD ? 55 : 0, bearing: 0 })
+		urlView?.pitch !== undefined
+			? { pitch: urlView.pitch, bearing: urlView.bearing ?? 0 }
+			: wholeLink && urlView
+				? { pitch: 0, bearing: 0 } // flat, or it would have said
+				: (loadTilt() ?? { pitch: threeD ? 55 : 0, bearing: 0 })
 	);
 	// Without ?c=, resume wherever the map (or workbench) was last left, unless following a link to an entity
 	const startView = urlView ?? (params.get('sel') ? undefined : loadView());
@@ -92,12 +100,12 @@
 	const spatialKinds = $derived(data.vocab.kinds.filter((k) => !NON_SPATIAL.includes(k.id)));
 	// Initial visibility only; the user toggles from here
 	let kindsOn = $state<Record<string, boolean>>(
-		untrack(() => Object.fromEntries(data.vocab.kinds.filter((k) => !NON_SPATIAL.includes(k.id)).map((k) => [k.id, true])))
+		untrack(() => Object.fromEntries(data.vocab.kinds.filter((k) => !NON_SPATIAL.includes(k.id)).map((k) => [k.id, !opened.hiddenKinds.includes(k.id)])))
 	);
 	const kinds = $derived(Object.keys(kindsOn).filter((k) => kindsOn[k]));
-	let ghosts = $state(true);
+	let ghosts = $state(opened.ghosts);
 	let tag = $state<string>(params.get('tag') ?? '');
-	let showMoments = $state(true);
+	let showMoments = $state(opened.moments);
 	let panelOpen = $state(true);
 
 	// ---- selected entity, folded to the current year
@@ -245,29 +253,28 @@
 	// ---- keep the URL shareable
 	let urlTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
-		const y = year;
-		const s = selected;
-		const v = view;
-		const tg = tag;
-		saveYear(y);
-		if (v) saveView(v);
-		if (v?.pitch !== undefined) saveTilt({ pitch: v.pitch, bearing: v.bearing ?? 0 });
+		const link = {
+			year,
+			view,
+			selected,
+			tag,
+			aerial: base.aerial,
+			opacity: base.opacity,
+			streets: basemap,
+			threeD,
+			colorBy,
+			hiddenKinds: Object.keys(kindsOn).filter((k) => !kindsOn[k]),
+			hiddenDistrictTypes,
+			ghosts,
+			moments: showMoments
+		};
+		saveYear(year);
+		if (view) saveView(view);
+		if (view?.pitch !== undefined) saveTilt({ pitch: view.pitch, bearing: view.bearing ?? 0 });
 		untrack(() => {
 			clearTimeout(urlTimer);
 			urlTimer = setTimeout(() => {
-				const u = new URL(page.url);
-				u.searchParams.set('y', String(y));
-				if (s) u.searchParams.set('sel', s);
-				else u.searchParams.delete('sel');
-				u.searchParams.delete('pin');
-				if (v) {
-					const tilted = (v.pitch ?? 0) > 0.5 || Math.abs(v.bearing ?? 0) > 0.5;
-					const t = tilted ? `,${Math.round(v.pitch ?? 0)},${Math.round(v.bearing ?? 0)}` : '';
-					u.searchParams.set('c', `${v.center[0]},${v.center[1]},${v.zoom}${t}`);
-				}
-				if (tg) u.searchParams.set('tag', tg);
-				else u.searchParams.delete('tag');
-				replaceState(u, {});
+				replaceState(writeMapLink(link, siteStreets, page.url.searchParams), {});
 			}, 300);
 		});
 	});
