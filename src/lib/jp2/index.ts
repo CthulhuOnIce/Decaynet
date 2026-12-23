@@ -43,7 +43,8 @@ export function limits() {
 let worker: Worker | null = null;
 let seq = 0;
 
-export function decodeJpeg2000(file: Blob): Promise<DecodedImage> {
+/** `lim`: no bigger than this (JPEG 2000 holds halvings of itself, so a small copy is quick to decode) */
+export function decodeJpeg2000(file: Blob, lim = limits()): Promise<DecodedImage> {
 	worker ??= new Worker(new URL('./decode.worker.ts', import.meta.url), { type: 'module' });
 	const w = worker;
 	const id = ++seq;
@@ -74,6 +75,6 @@ export function decodeJpeg2000(file: Blob): Promise<DecodedImage> {
 		};
 		w.addEventListener('message', onMessage);
 		w.addEventListener('error', onError);
-		file.arrayBuffer().then((data) => w.postMessage({ id, data, ...limits() } satisfies DecodeRequest, [data]), reject);
+		file.arrayBuffer().then((data) => w.postMessage({ id, data, ...lim } satisfies DecodeRequest, [data]), reject);
 	});
 }

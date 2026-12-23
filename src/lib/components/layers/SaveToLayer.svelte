@@ -2,14 +2,18 @@
 	import { onMount } from 'svelte';
 	import { env } from '$env/dynamic/public';
 	import { browserClient } from '$lib/supabaseBrowser';
-	import { TileShipper, keepScan, sheetPlan, tileSheet, worldBox, type SheetToSave } from '$lib/layers/tiler';
+	import { planResave } from '$lib/layers/paths';
+	import { layerFile } from '$lib/layers/previews';
+	import { TileShipper, keepScan, sheetPlan, sheetTiles, tileSheet, worldBox, type SheetToSave } from '$lib/layers/tiler';
+	import type { Alignment, SavedAs } from '$lib/workbench/alignment';
 	import type { Quad } from '$lib/layers/tilemath';
 
 	/**
 	 * Save aligned sheets as a base layer kept on this server: each cut into map tiles in this
 	 * browser and uploaded. Into a new layer, or added to a saved one (a volume saved a few sheets
 	 * at a time). `mode` 'new' or 'add' is one or the other (the workbench's two windows); without it
-	 * there's a list to choose from (Administration › Base layers).
+	 * there's a list to choose from (Administration › Base layers). 'changes': sheets of `target`
+	 * that were moved or added since it was opened, saved back over it.
 	 */
 	let {
 		sheets,
@@ -17,20 +21,33 @@
 		year = '',
 		mode = undefined,
 		target = $bindable(''),
-		onmade = undefined
+		onmade = undefined,
+		onsaved = undefined,
+		ondone = undefined
 	}: {
 		sheets: SheetToSave[];
 		title?: string;
 		year?: string;
-		mode?: 'new' | 'add';
+		mode?: 'new' | 'add' | 'changes';
 		target?: string;
 		/** a new layer was made */
-		onmade?: (id: string) => void;
+		onmade?: (id: string, title: string) => void;
+		/** a sheet is saved, as this */
+		onsaved?: (name: string, as: SavedAs) => void;
+		/** all of them are (or as many as could be) */
+		ondone?: () => void;
 	} = $props();
 	const uid = $props.id();
 
 	type Stored = { id: string; title: string; from_year: number | null };
+	type Stored2 = { name: string; tiles: string[]; original_path: string | null; alignment: Alignment; max_zoom: number };
+	const place = (s: { alignment: Alignment }) => ({ corners: s.alignment.corners as Quad, width: s.alignment.width, height: s.alignment.height });
 	let layers = $state<Stored[]>([]);
+	/** sheets beside the saved ones drawn again, and how many tiles that came to */
+	let redrawn = $state(0);
+	let extra = $state(0);
+	/** sheets beside them with no scan kept to draw again from */
+	let stuck = $state<string[]>([]);
 	// what's typed, else what the sheets suggest
 	let typedTitle = $state<string | null>(null);
 	let typedYear = $state<string | null>(null);
@@ -58,7 +75,7 @@
 	const left = $derived.by(() => {
 		const secs = (now - started) / 1000;
 		if (!busy || secs < 20 || uploaded < 50) return '';
-		const rest = Math.max(0, plan.tiles - uploaded) / (uploaded / secs);
+		const rest = Math.max(0, plan.tiles + extra - uploaded) / (uploaded / secs);
 		return rest < 90 ? ' · under 2 minutes left' : ` · about ${Math.round(rest / 60)} minutes left`;
 	});
 	let error = $state<string | null>(null);
@@ -75,12 +92,12 @@
 		let top = 0;
 		let full = 0;
 		for (const s of sheets) {
-			const p = sheetPlan(s.alignment, s.alignment.full_width || s.alignment.width, cap);
+			const p = sheetPlan(s.alignment, s.alignment.full_width || s.alignment.width, cap, s.top);
 			tiles += p.tiles;
 			top = Math.max(top, p.maxZoom);
 			full = Math.max(full, p.nativeZoom);
 		}
-		const scans = sheets.reduce((n, s) => n + s.file.size, 0);
+		const scans = sheets.reduce((n, s) => n + (s.file?.size ?? 0), 0);
 		// a Sanborn tile comes to about 30 KB as WebP
 		return { tiles, top, full, bytes: tiles * 30e3 + (keepScans ? scans : 0) };
 	});
@@ -93,9 +110,13 @@
 	}
 
 	async function save() {
-		if (busy || !sheets.length) return;
+		// as they are now: what's being saved back leaves the list as it's saved
+		const list = [...sheets];
+		if (busy || !list.length) return;
 		error = null;
 		done = null;
+		stuck = [];
+		redrawn = extra = 0;
 		busy = true;
 		stop = new AbortController();
 		drawnCount = 0;
@@ -112,49 +133,79 @@
 				layer = (await api({ op: 'create', title: newTitle.trim(), from_year: Number(newYear) || null, category })).id as string;
 				layers = [...layers, { id: layer, title: newTitle.trim(), from_year: Number(newYear) || null }];
 				if (mode !== 'new') target = layer;
-				onmade?.(layer);
+				onmade?.(layer, newTitle.trim());
 			}
+			// what's there already, if anything: a sheet saved before is on tiles it shares with others,
+			// and those are drawn again without where it was (planResave)
+			let stored: Stored2[] = [];
+			if (target || mode === 'changes') {
+				msg = 'Looking at what is saved…';
+				const r = await fetch(`/api/layers?layer=${encodeURIComponent(layer)}&tiles=1`);
+				if (!r.ok) throw new Error('That layer is gone.');
+				stored = (await r.json()).sheets;
+			}
+			const todo = planResave(stored, list.map((s) => s.name));
+			const around: { sheet: SheetToSave; only?: Set<string> }[] = todo.redraw.map((r) => ({
+				sheet: { name: r.sheet.name, file: null, load: () => layerFile(base, r.sheet.original_path!), alignment: r.sheet.alignment, top: r.sheet.max_zoom },
+				only: r.tiles
+			}));
+			const run = [...around, ...list.map((sheet) => ({ sheet, only: undefined }))];
+			redrawn = around.length;
+			extra = around.reduce((n, r) => n + r.only!.size, 0);
+			const running = new Set(run.map((r) => r.sheet.name));
+			const still = stored.filter((s) => !running.has(s.name) && s.alignment?.width && s.alignment?.height).map(place);
 			// Drawing runs here, one sheet after another; the tiles go up in batches in the
 			// background (TileShipper), so the next sheet is drawn while the last one uploads.
 			const sh = (ship = new TileShipper(layer, () => (uploaded = sh.shipped)));
 			const memory = new Map<string, Blob>();
 			const drawn = new Set<string>();
-			const boxes = sheets.map((s) => worldBox(s.alignment));
-			for (const [i, s] of sheets.entries()) {
-				msg = `Sheet ${i + 1} of ${sheets.length}: ${s.name}`;
-				const prep = await api({ op: 'prepare', layer, name: s.name });
-				// the tiles only this sheet's last save had: gone (unless this save drew them already)
-				const stale = (prep.stale as string[]).filter((t) => !drawn.has(t));
-				if (stale.length) await api({ op: 'remove-tiles', layer, tiles: stale });
+			const boxes = run.map((r) => worldBox(r.sheet.alignment));
+			/** tiles nothing is on any more */
+			const clear = (keep: Set<string>) => {
+				const gone = [...todo.clean].filter((t) => !keep.has(t));
+				for (const t of gone) todo.clean.delete(t);
+				if (!gone.length) return;
+				sh.flush();
+				sh.then(async () => {
+					for (let i = 0; i < gone.length; i += 5000) await api({ op: 'remove-tiles', layer, tiles: gone.slice(i, i + 5000) });
+				});
+			};
+			for (const [i, { sheet: s, only }] of run.entries()) {
+				const nth = `Sheet ${i + 1} of ${run.length}${only ? ' (beside it)' : ''}`;
+				msg = `${nth}: ${s.name}`;
+				// the ones beside are done: where the saved ones were, and nothing will be, goes
+				if (i === around.length) clear(new Set([...drawn, ...list.flatMap((x) => sheetTiles(x.alignment, x.top ?? sheetPlan(x.alignment, x.alignment.full_width || x.alignment.width, cap).maxZoom))]));
 				const out = await tileSheet({
 					base,
 					layer,
 					sheet: s,
-					remote: new Set<string>(prep.existing as string[]),
+					only,
+					remote: todo.over,
 					memory,
 					later: boxes.slice(i + 1),
-					others: [
-						...((prep.neighbours ?? []) as { corners: Quad; width: number; height: number }[]),
-						...sheets.slice(0, i).map((x) => ({ corners: x.alignment.corners as Quad, width: x.alignment.width, height: x.alignment.height }))
-					],
+					others: [...still, ...run.slice(0, i).map((r) => place(r.sheet))],
 					ship: sh,
 					cap,
 					signal: stop.signal,
 					progress: (m, d, of) => {
-						msg = `Sheet ${i + 1} of ${sheets.length} · ${m}`;
-						frac = (i + (of ? d / of : 0)) / sheets.length;
+						msg = `${nth} · ${m}`;
+						frac = (i + (of ? d / of : 0)) / run.length;
 					}
 				});
 				for (const t of out.tiles) drawn.add(t);
 				drawnCount = drawn.size;
+				if (only) continue;
 				// once its tiles are up: its scan (if kept), and its record
 				sh.then(async () => {
-					const orig = keepScans ? await keepScan(layer, s) : { original_path: null, original_bytes: null };
-					await api({ op: 'sheet', layer, sheet: { ...out, ...orig }, enable: switchOn });
-					bytes += out.tile_bytes + (orig.original_bytes ?? 0);
+					const orig = s.kept ?? (keepScans ? await keepScan(layer, s) : { original_path: null, original_bytes: null });
+					await api({ op: 'sheet', layer, sheet: { ...out, ...orig }, enable: mode !== 'changes' && switchOn });
+					bytes += out.tile_bytes + (s.kept ? 0 : (orig.original_bytes ?? 0));
 					saved++;
+					onsaved?.(s.name, { layer, alignment: s.alignment, max_zoom: out.max_zoom, ...orig });
 				});
 			}
+			clear(drawn);
+			if (todo.stuck.length) stuck = todo.stuck;
 			msg = `Finishing the upload…`;
 			frac = 1;
 			await sh.done();
@@ -171,15 +222,16 @@
 			busy = false;
 			stop = null;
 			frac = 0;
+			if (saved) ondone?.();
 		}
 	}
 </script>
 
 <div class="save-layer">
-	{#if !sheets.length}
-		<p class="hint">Nothing to save yet: only sheets that are placed are saved.</p>
+	{#if !sheets.length && !busy && !done}
+		<p class="hint">{mode === 'changes' ? 'Nothing has changed since it was opened. Click a sheet on the map to adjust it.' : 'Nothing to save yet: only sheets that are placed are saved.'}</p>
 	{:else}
-		{#if mode !== 'new'}
+		{#if mode !== 'new' && mode !== 'changes'}
 		<div class="field">
 			<label for="{uid}-target">Into</label>
 			<select id="{uid}-target" bind:value={target} disabled={busy}>
@@ -208,6 +260,7 @@
 				</select>
 			</div>
 		{/if}
+		{#if mode !== 'changes'}
 		<div class="field">
 			<label for="{uid}-detail">Detail</label>
 			<select id="{uid}-detail" bind:value={cap} disabled={busy}>
@@ -218,22 +271,30 @@
 		</div>
 		<label class="check"><input type="checkbox" bind:checked={keepScans} disabled={busy} /> Keep the scans too (to open or re-align them later)</label>
 		<label class="check"><input type="checkbox" bind:checked={switchOn} disabled={busy} /> Offer it on the maps when it's saved</label>
+		{/if}
+		{#if mode === 'changes'}
+			{#if !busy && sheets.length}
+				<p class="hint">Draws {sheets.length === 1 ? 'this sheet' : `these ${sheets.length} sheets`} again where {sheets.length === 1 ? 'it is' : 'they are'} now, and the edges of the sheets beside {sheets.length === 1 ? 'it' : 'them'}. The rest of the layer isn't touched. Keep this tab open while it saves.</p>
+			{/if}
+		{:else}
 		<p class="hint">
 			{sheets.length} sheet{sheets.length === 1 ? '' : 's'} → about {plan.tiles.toLocaleString()} tiles, zoom 13 to {plan.top}; roughly {mb(plan.bytes)} on the server.
 			Where sheets overlap, whichever has more map there shows: blank margins give way to the neighbouring sheet. Cut-out insets are left see-through. Keep this tab open while it saves.
 		</p>
+		{/if}
 		{#if busy}
 			<progress max="1" value={frac}></progress>
 			<p class="hint" role="status">{msg}{#if drawnCount}{` · ${uploaded.toLocaleString()}`} of {drawnCount.toLocaleString()} drawn tiles uploaded{/if}{left}</p>
 			<button class="ghost" onclick={() => stop?.abort()}>Stop</button>
-		{:else}
-			<button class="primary" onclick={save}>Save as base layer</button>
+		{:else if sheets.length}
+			<button class="primary" onclick={save}>{mode === 'changes' ? 'Save changes' : 'Save as base layer'}</button>
 		{/if}
 		{#if error}<p class="notice error small" role="alert">{error}</p>{/if}
 		{#if done}
 			<p class="notice ok small" role="status">
-				Saved {done.sheets} sheet{done.sheets === 1 ? '' : 's'} ({mb(done.bytes)}).{mode === 'new' ? ' To add more sheets to it, use “Save to a base layer”.' : ''} <a href="/admin/layers">Base layers →</a>
+				Saved {done.sheets} sheet{done.sheets === 1 ? '' : 's'} ({mb(done.bytes)}).{mode === 'new' ? ' Adjust a sheet or add more, and save the changes to it from here on.' : ''}{redrawn ? ` ${redrawn} beside ${done.sheets === 1 ? 'it' : 'them'} drawn again.` : ''} <a href="/admin/layers">Base layers →</a>
 			</p>
+			{#if stuck.length}<p class="hint">Where it was may still show at the edge of {stuck.join(', ')}: no scan of {stuck.length === 1 ? 'that sheet was' : 'those was'} kept to draw again from.</p>{/if}
 		{/if}
 	{/if}
 </div>

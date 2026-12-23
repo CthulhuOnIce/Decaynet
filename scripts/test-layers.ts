@@ -1,8 +1,9 @@
 // Tests for base layers: looking a service up, and cutting a placed sheet into tiles. npm run test:layers
 import assert from 'node:assert/strict';
 import { inspectLayer, kindOf, safeUrl } from '../src/lib/server/layerInspect.ts';
-import { inheritedMarks, type Alignment } from '../src/lib/workbench/alignment.ts';
+import { inheritedMarks, readAlignment, sameAlignment, type Alignment } from '../src/lib/workbench/alignment.ts';
 import { aerialsFor, covers, layersCovering, type BaseLayerRow } from '../src/lib/map/baselayers.ts';
+import { planResave, previewPath } from '../src/lib/layers/paths.ts';
 import { affineFrom, apply, depthIn, detailScore, inRing, mergeByDetail, lonLat, nativeZoom, outlineOf, sheetAngle, sheetToWorld, tilesFor, turned, worldPx, worldToSheet, type Quad } from '../src/lib/layers/tilemath.ts';
 
 let n = 0;
@@ -383,6 +384,33 @@ await t('a set: its members\' years, area and zooms; offered once', () => {
 	const own = aerialsFor(null, [...rows, row({ id: 'own', source_type: 'set', tiles: [], members: ['vol1'], from_year: 1925, to_year: 1925 }), row({ id: 'empty', source_type: 'set', tiles: [], members: ['gone'] })]);
 	assert.equal(own.find((a) => a.id === 'own')!.from, 1925);
 	assert.ok(!own.some((a) => a.id === 'empty'));
+});
+
+// ---------------------------------------------------------------- saving a moved sheet back
+await t('a moved sheet: the tiles it was on are drawn clean, by the sheets beside it too', () => {
+	const at = (name: string, tiles: string[], kept = true) => ({ name, tiles, original_path: kept ? `l/originals/${name}` : null });
+	const p = planResave([at('a', ['1', '2', '3']), at('b', ['3', '4']), at('c', ['5'])], ['a']);
+	assert.deepEqual([...p.clean], ['1', '2', '3']);
+	assert.deepEqual(p.redraw.map((r) => [r.sheet.name, [...r.tiles]]), [['b', ['3']]]);
+	assert.deepEqual([...p.over], ['4', '5']);
+	// a sheet beside it that can't be drawn again keeps its tiles as they are
+	const q = planResave([at('a', ['1', '2', '3']), at('b', ['2', '3']), at('c', ['3'], false)], ['a']);
+	assert.deepEqual([...q.clean], ['1', '2']);
+	assert.deepEqual(q.stuck, ['c']);
+	assert.deepEqual(q.redraw.map((r) => [...r.tiles]), [['2']]);
+	assert.ok(q.over.has('3'));
+	assert.equal(planResave([], ['a']).redraw.length, 0);
+	assert.equal(previewPath('l/originals/a.jp2'), 'l/previews/a.jp2.webp');
+});
+await t('what counts as a change to a saved sheet', () => {
+	const a = readAlignment({ corners: [[-87, 41], [-86.99, 41], [-86.99, 40.99], [-87, 40.99]], width: 1000, height: 800, pins: [{ image: [10, 10], map: [-87, 41] }] })!;
+	const with_ = (o: Partial<Alignment>) => ({ ...a, ...o });
+	assert.ok(sameAlignment(a, a));
+	assert.ok(sameAlignment(with_({ width: 500, height: 400, pins: [{ image: [5, 5], map: [-87, 41] }] }), a), 'opened at half size');
+	assert.ok(sameAlignment(with_({ depicts: '1926' }), a), 'a year read off its name');
+	assert.ok(!sameAlignment(with_({ corners: [[-87.00001, 41], ...a.corners.slice(1)] as Alignment['corners'] }), a), 'a metre');
+	assert.ok(!sameAlignment(with_({ masks: [[[0, 0], [9, 0], [9, 9]]] }), a), 'a part cut out');
+	assert.ok(!sameAlignment(with_({ depicts: '1930' }), with_({ depicts: '1926' })));
 });
 
 console.log(process.exitCode ? 'layers: failed' : `layers: ${n} passed`);

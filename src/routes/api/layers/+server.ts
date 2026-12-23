@@ -1,22 +1,32 @@
 import { error, json } from '@sveltejs/kit';
 import { unzipSync } from 'fflate';
 import { invalidateSiteData, requirePermission } from '$lib/server/db';
+import { previewPath } from '$lib/layers/paths';
 import { newLayerId, removeFiles } from '$lib/server/layers';
 import type { RequestHandler } from './$types';
 
 /**
  * Saved books (workbench sheets tiled into a base layer). The tiles themselves go straight from
- * the browser to storage; this records them. GET ?layer=: its sheets, to open in the workbench.
+ * the browser to storage; this records them. GET ?layer=: its sheets, to open in the workbench;
+ * with &tiles=1, the tiles each is on too (a long list), to save changed ones over them.
  */
 export const GET: RequestHandler = async ({ url, locals }) => {
 	const layer = url.searchParams.get('layer') ?? '';
 	const sb = locals.supabase;
 	const { data: l } = await sb.from('base_layers').select('id, title, source_type, from_year, version').eq('id', layer).maybeSingle();
 	if (!l) error(404, 'No such layer.');
-	const { data } = await sb.from('base_layer_sheets').select('id, name, alignment, depicts, max_zoom, original_path, tiles').eq('layer_id', layer).order('created_at');
+	const { data } = await sb
+		.from('base_layer_sheets')
+		.select(`id, name, alignment, corners, depicts, max_zoom, original_path, original_bytes${url.searchParams.get('tiles') ? ', tiles' : ''}`)
+		.eq('layer_id', layer)
+		.order('created_at')
+		.returns<{ id: string; name: string; alignment: unknown; corners: unknown; depicts: string | null; max_zoom: number; original_path: string | null; original_bytes: number | null; tiles?: string[] }[]>();
+	// the scans' small copies there are (layers saved before there were any have none)
+	const { data: small } = await sb.storage.from('layers').list(`${layer}/previews`, { limit: 5000 });
+	const have = new Set((small ?? []).map((f) => `${layer}/previews/${f.name}`));
 	return json({
 		layer: l,
-		sheets: (data ?? []).map((s) => ({ id: s.id, name: s.name, alignment: s.alignment, depicts: s.depicts, max_zoom: s.max_zoom, original_path: s.original_path, tiles: s.tiles }))
+		sheets: (data ?? []).map((s) => ({ ...s, preview: s.original_path && have.has(previewPath(s.original_path)) ? previewPath(s.original_path) : null }))
 	});
 };
 
@@ -73,30 +83,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const layer = String(body.layer ?? '');
 	const { data: l } = await sb.from('base_layers').select('id, source_type, max_zoom, enabled').eq('id', layer).maybeSingle();
 	if (!l || l.source_type !== 'stored') error(404, 'That isn’t a saved book.');
-
-	// before a sheet is (re)drawn: the tiles the other sheets have drawn on, so this one is drawn
-	// over them; a sheet of the same name is replaced, and the tiles only it had are removed
-	if (body.op === 'prepare') {
-		const name = String(body.name ?? '');
-		// tiles this save has drawn already (they may not be recorded yet): never removed
-		const drawn = new Set(Array.isArray(body.keep) ? (body.keep as unknown[]).map(String) : []);
-		const { data } = await sb.from('base_layer_sheets').select('name, tiles, corners, alignment').eq('layer_id', layer);
-		const others = new Set<string>();
-		const neighbours: { corners: unknown; width: number; height: number }[] = [];
-		let old: string[] = [];
-		for (const s of (data ?? []) as { name: string; tiles: string[]; corners: unknown; alignment: { width?: number; height?: number } | null }[]) {
-			if (s.name === name) old = s.tiles ?? [];
-			else {
-				for (const t of s.tiles ?? []) others.add(t);
-				// where it is, so the browser can tell which sheet a spot is deeper inside
-				if (s.alignment?.width && s.alignment?.height) neighbours.push({ corners: s.corners, width: s.alignment.width, height: s.alignment.height });
-			}
-		}
-		// the tiles only its last save had: the browser removes them (op remove-tiles), less any it has
-		// drawn in this save already (they may be on their way up)
-		const stale = old.filter((t) => !others.has(t) && !drawn.has(t));
-		return json({ existing: [...others], stale, neighbours, replaced: old.length > 0 });
-	}
 
 	if (body.op === 'remove-tiles') {
 		const tiles = (Array.isArray(body.tiles) ? (body.tiles as unknown[]) : []).map(String).filter((t) => /^\d{1,2}\/\d+\/\d+$/.test(t));
@@ -172,7 +158,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// a tile another sheet also drew on stays (with this one's part still in it, until that one is saved again)
 		const others = new Set(list.filter((s) => s.id !== id).flatMap((s) => s.tiles ?? []));
 		const files = (gone.tiles ?? []).filter((t) => !others.has(t)).map((t) => `${layer}/${t}.webp`);
-		if (gone.original_path) files.push(gone.original_path);
+		if (gone.original_path) files.push(gone.original_path, previewPath(gone.original_path));
 		await removeFiles(sb, files);
 		const { error: err } = await sb.from('base_layer_sheets').delete().eq('id', id);
 		if (err) error(400, err.message);

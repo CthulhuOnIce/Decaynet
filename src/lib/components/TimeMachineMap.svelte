@@ -387,6 +387,7 @@
 			map.on('mousemove', (e) => {
 				// the tool's own cursor and marks
 				if (busy) return;
+				if (claims?.(e.originalEvent)) return void popup?.remove();
 				const hits = under(e.point);
 				const f = hits[0];
 				map!.getCanvas().style.cursor = f ? 'pointer' : '';

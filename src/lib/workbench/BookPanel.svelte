@@ -12,6 +12,7 @@
 		scanBusy,
 		bookBusy,
 		bookNote,
+		changed,
 		showBook = $bindable(),
 		bookImages = $bindable(),
 		onadd,
@@ -28,6 +29,8 @@
 		scanBusy: string | null;
 		bookBusy: string | null;
 		bookNote: string | null;
+		/** changed since they were opened from a saved layer */
+		changed: Set<number>;
 		showBook: boolean;
 		bookImages: boolean;
 		onadd: (e: Event) => void;
@@ -48,9 +51,9 @@
 					{#if s.id === current}
 						<strong class="sheet-name" title={s.name}>{s.name}</strong>
 					{:else}
-						<button class="link sheet-name" onclick={() => onopen(s.id)} title="Open {s.name} to align it" disabled={!!scanBusy}>{s.name}</button>
+						<button class="link sheet-name" onclick={() => onopen(s.id)} title="Open {s.name} to adjust it" disabled={!!scanBusy}>{s.name}</button>
 					{/if}
-					<span class="sheet-state" class:done={placed}>{s.id === current ? 'open' : placed ? '✓ placed' : 'to do'}</span>
+					<span class="sheet-state" class:done={placed}>{s.id === current ? 'open' : changed.has(s.id) ? 'changed' : placed ? '✓ placed' : 'to do'}</span>
 					{#if s.id !== current}<button class="ghost x" title="Take {s.name} out of the book" aria-label="Take {s.name} out of the book" onclick={() => onremove(s.id)}>✕</button>{/if}
 				</li>
 			{/each}
@@ -62,13 +65,16 @@
 	</label>
 	{#if bookNote}<p class="hint" role="status">{bookNote}</p>{/if}
 	<label class="check"><input type="checkbox" bind:checked={showBook} /> Show the placed sheets on the map</label>
-	<label class="check"><input type="checkbox" bind:checked={bookImages} /> Put the scans in the export too</label>
-	<button onclick={onexport} disabled={!!bookBusy || !book.length}>{bookBusy ?? 'Export the book (.zip)'}</button>
-	<p class="hint">
-		Each placed sheet gets a world file at the scan's full resolution and a <code>.prj</code> (Web Mercator, EPSG:3857), so QGIS or ArcGIS open the
-		scans in place; plus its alignment file, <code>book.json</code> and <code>index.geojson</code> (the sheets' outlines). Open the zip here again (with
-		the scans, if you left them out) to carry on.
-	</p>
+	<details class="fold">
+		<summary>Export the book</summary>
+		<label class="check"><input type="checkbox" bind:checked={bookImages} /> Put the scans in the export too</label>
+		<button onclick={onexport} disabled={!!bookBusy || !book.length}>{bookBusy ?? 'Export the book (.zip)'}</button>
+		<p class="hint">
+			Each placed sheet gets a world file at the scan's full resolution and a <code>.prj</code> (Web Mercator, EPSG:3857), so QGIS or ArcGIS open the
+			scans in place; plus its alignment file, <code>book.json</code> and <code>index.geojson</code> (the sheets' outlines). Open the zip here again (with
+			the scans, if you left them out) to carry on.
+		</p>
+	</details>
 </details>
 
 <style>
@@ -85,7 +91,8 @@
 	.book[open] summary {
 		margin-bottom: 8px;
 	}
-	.book > button,
+	.fold > button,
+	.fold > label,
 	.book > label {
 		margin: 4px 0;
 	}

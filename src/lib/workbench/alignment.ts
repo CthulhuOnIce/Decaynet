@@ -46,10 +46,14 @@ export type ScanSize = { width: number; height: number; fullWidth: number; fullH
 export type ScanGeo = { geo: Georef; size: ScanSize; crs: Crs | null; guessed: boolean; problem: string | null };
 
 /** One sheet of the book (a Sanborn volume, or any set of scans). */
+export type SavedAs = { layer: string; alignment: Alignment; max_zoom: number | null; original_path: string | null; original_bytes: number | null };
 export type Sheet = {
 	id: number;
 	name: string;
-	file: File;
+	/** the scan; null: it's on the server, and fetched when it's opened (saved.original_path) */
+	file: File | null;
+	/** how it is in the base layer it was opened from, or last saved to */
+	saved: SavedAs | null;
 	world: number[] | null;
 	prj: string | null;
 	/** an alignment file it came with, or where it was left when another sheet was opened */
@@ -196,4 +200,23 @@ export function bookName(fileNames: string[]) {
 	for (const n of names) while (p && !n.startsWith(p)) p = p.slice(0, -1);
 	p = p.replace(/[\s._-]+$/, '').replace(/[^\w.-]+/g, '-');
 	return names.length > 1 && p.length >= 3 ? `${p}-book` : names.length === 1 && p ? p : 'decaynet-book';
+}
+
+/**
+ * Whether two alignments put a sheet in the same place, cut the same way: what decides if it has to be
+ * saved again. Half a millionth of a degree (5 cm) and half a pixel are nothing: reopening a sheet at another
+ * size, or fitting its pins again, comes out that close.
+ */
+export function sameAlignment(a: Alignment, b: Alignment): boolean {
+	const close = (p: XY[], q: XY[], by: number, kp = 1, kq = 1) => p.length === q.length && p.every((v, i) => Math.abs(v[0] / kp - q[i][0] / kq) <= by && Math.abs(v[1] / kp - q[i][1] / kq) <= by);
+	if (!close(a.corners as XY[], b.corners as XY[], 5e-7)) return false;
+	const [wa, wb] = [a.width || 1, b.width || 1];
+	const px = 0.5 / Math.min(wa, wb);
+	const ma = a.masks ?? [];
+	const mb = b.masks ?? [];
+	if (ma.length !== mb.length || !ma.every((m, i) => close(m, mb[i], px, wa, wb))) return false;
+	if (a.pins.length !== b.pins.length) return false;
+	if (!a.pins.every((p, i) => close([p.map], [b.pins[i].map], 5e-7) && close([p.image], [b.pins[i].image], px, wa, wb))) return false;
+	// (a year read off its name, on a sheet saved with none, isn't a change)
+	return !b.depicts || a.depicts === b.depicts;
 }

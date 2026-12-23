@@ -8,7 +8,7 @@ import { WORLD_EXT, stemOf, type Alignment } from './alignment';
 
 export type BookEntry = {
 	name: string;
-	file: File;
+	scan: () => Promise<Blob>;
 	/** where it is now (null: never opened) */
 	alignment: Alignment | null;
 	aligned: boolean;
@@ -75,7 +75,7 @@ export async function packBook(entries: BookEntry[], withImages: boolean, progre
 		if (withImages || s.isSub) {
 			progress(`Packing ${s.name} (${i + 1} of ${entries.length})…`);
 			// JPEG 2000, JPEG and PNG are compressed already
-			put(s.name, new Uint8Array(await s.file.arrayBuffer()), !/^(jp2|j2k|jpe?g|png|webp|gif)$/.test(ext));
+			put(s.name, new Uint8Array(await (await s.scan()).arrayBuffer()), !/^(jp2|j2k|jpe?g|png|webp|gif)$/.test(ext));
 		}
 	}
 	put('book.json', enc.encode(JSON.stringify({ decaynet_book: 1, made: new Date().toISOString().slice(0, 10), crs: 'EPSG:3857', sheets: listed }, null, 2)));

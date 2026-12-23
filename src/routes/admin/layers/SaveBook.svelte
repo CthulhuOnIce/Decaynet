@@ -46,7 +46,7 @@
 	<summary><h2>Save a workbench book as a layer</h2></summary>
 	<p class="muted small">
 		Pick a book exported from the workbench (its zip, with the scans), or the scans with their alignment files. Its placed sheets are cut into map tiles here
-		in your browser and kept on this server, so the map can show them like any aerial. You can also do this straight from the workbench: <strong>Base map › Save</strong>.
+		in your browser and kept on this server, so the map can show them like any aerial. You can also do this straight from the workbench: <strong>Save as new base layer</strong>.
 	</p>
 	<input type="file" multiple accept=".zip,application/zip,.json,image/*,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={pick} disabled={reading} aria-label="Book to save" />
 	{#if reading}<p class="hint" role="status">Reading…</p>{/if}

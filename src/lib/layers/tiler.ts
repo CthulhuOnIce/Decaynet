@@ -12,9 +12,25 @@ import { decodeJpeg2000, isJpeg2000 } from '$lib/jp2';
 import type { Alignment } from '$lib/workbench/alignment';
 import { blankOut } from '$lib/workbench/canvas';
 import type { EncodeReply, EncodeRequest } from './encode.worker';
+import { keepPreview, smallCopy } from './previews';
 import { MIN_ZOOM, TILE, depthIn, lonLat, mergeByDetail, nativeZoom, outlineOf, tilesFor, triangles, worldPx, type Quad, type XY } from './tilemath';
 
-export type SheetToSave = { name: string; file: Blob; alignment: Alignment };
+export type SheetToSave = {
+	name: string;
+	/** the scan, or (one that's on the server) null and how to get it */
+	file: Blob | null;
+	load?: () => Promise<Blob>;
+	alignment: Alignment;
+	/** the zoom it was saved to before, to save it to again */
+	top?: number;
+	/** its scan is kept already */
+	kept?: { original_path: string; original_bytes: number | null };
+};
+const scanOf = async (s: SheetToSave): Promise<Blob> => {
+	const f = s.file ?? (await s.load?.());
+	if (!f) throw new Error(`There's no scan of ${s.name} to draw from.`);
+	return f;
+};
 export type SavedSheet = {
 	name: string;
 	outline: [number, number][];
@@ -136,13 +152,20 @@ async function encodeTile(c: HTMLCanvasElement, g: CanvasRenderingContext2D): Pr
 export const tileUrl = (base: string, layer: string, key: string) => `${base.replace(/\/$/, '')}/storage/v1/object/public/layers/${layer}/${key}.webp`;
 
 /** how many tiles a sheet makes, and the zoom it goes to (to show before saving) */
-export function sheetPlan(a: Alignment, fullWidth: number, cap = 0) {
+export function sheetPlan(a: Alignment, fullWidth: number, cap = 0, upTo?: number) {
 	const q = a.corners as Quad;
 	const top = nativeZoom(q, fullWidth);
-	const max = Math.max(MIN_ZOOM, top - cap);
+	const max = upTo ?? Math.max(MIN_ZOOM, top - cap);
 	let n = 0;
 	for (let z = MIN_ZOOM; z <= max; z++) n += tilesFor(q, a.width, a.height, z).length;
 	return { maxZoom: max, nativeZoom: top, tiles: n };
+}
+
+/** every tile a sheet is on, down to zoom 13 */
+export function sheetTiles(a: Alignment, top: number): string[] {
+	const out: string[] = [];
+	for (let z = MIN_ZOOM; z <= top; z++) for (const [x, y] of tilesFor(a.corners as Quad, a.width, a.height, z)) out.push(`${z}/${x}/${y}`);
+	return out;
 }
 
 /** run at most n at once */
@@ -271,6 +294,8 @@ export async function tileSheet(o: {
 	others: { corners: Quad; width: number; height: number }[];
 	ship: TileShipper;
 	cap?: number;
+	/** only these tiles */
+	only?: Set<string>;
 	progress?: Progress;
 	signal?: AbortSignal;
 }): Promise<Omit<SavedSheet, 'original_path' | 'original_bytes'>> {
@@ -278,13 +303,13 @@ export async function tileSheet(o: {
 	const a = sheet.alignment;
 	const say = o.progress ?? (() => {});
 	say(`Reading ${sheet.name}…`, 0, 1);
-	const bmp = await decodeScan(sheet.file);
+	const bmp = await decodeScan(await scanOf(sheet));
 	const src = prepared(bmp, a);
 	bmp.close();
 	const q = a.corners as Quad;
 	const W = src.width;
 	const H = src.height;
-	const top = Math.max(MIN_ZOOM, nativeZoom(q, W) - (o.cap ?? 0));
+	const top = sheet.top ?? Math.max(MIN_ZOOM, nativeZoom(q, W) - (o.cap ?? 0));
 	// the scan's own zoom, unrounded: how many halvings each zoom below it can use
 	const native = Math.log2(W / Math.hypot(...((): [number, number] => {
 		const t = triangles(q, W, H, 0)[0].world;
@@ -293,7 +318,7 @@ export async function tileSheet(o: {
 	const levels = pyramid(src, Math.max(0, Math.floor(native - MIN_ZOOM)));
 
 	const jobs: { z: number; x: number; y: number }[] = [];
-	for (let z = top; z >= MIN_ZOOM; z--) for (const [x, y] of tilesFor(q, W, H, z)) jobs.push({ z, x, y });
+	for (let z = top; z >= MIN_ZOOM; z--) for (const [x, y] of tilesFor(q, W, H, z)) if (!o.only || o.only.has(`${z}/${x}/${y}`)) jobs.push({ z, x, y });
 	const written: string[] = [];
 	let bytes = 0;
 	let done = 0;
@@ -402,9 +427,13 @@ export async function tileSheet(o: {
 /** Keep a sheet's scan as it came, beside its tiles (to open it in the workbench again). */
 export async function keepScan(layer: string, sheet: SheetToSave) {
 	const path = `${layer}/originals/${sheet.name.replace(/[^\w.\- ]+/g, '_')}`;
-	const up = await browserClient().storage.from('layers').upload(path, sheet.file, { upsert: true, contentType: sheet.file.type || 'application/octet-stream' });
+	const file = await scanOf(sheet);
+	const up = await browserClient().storage.from('layers').upload(path, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
 	if (up.error) throw new Error(`The tiles are saved, but the scan of ${sheet.name} couldn't be kept: ${up.error.message}`);
-	return { original_path: path, original_bytes: sheet.file.size };
+	// and a small copy, for opening the whole layer to work on
+	const small = await smallCopy(file).catch(() => null);
+	if (small) await keepPreview(path, small);
+	return { original_path: path, original_bytes: file.size };
 }
 
 function invert([a, b, c, d, e, f]: [number, number, number, number, number, number]): [number, number, number, number, number, number] {

@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { FormError, str } from '$lib/server/forms';
 import { slugify } from '$lib/server/forms';
+import { previewPath } from '$lib/layers/paths';
 import type { BaseLayerRow } from '$lib/map/baselayers';
 
 const SOURCE_TYPES = ['xyz', 'wms', 'wmts', 'arcgis', 'tilejson', 'allmaps', 'mapwarper', 'stored'] as const;
@@ -84,7 +85,7 @@ export async function storedFiles(sb: SupabaseClient, layerId: string, sheetIds?
 	const files = new Set<string>();
 	for (const s of (data ?? []) as { tiles: string[]; original_path: string | null }[]) {
 		for (const t of s.tiles ?? []) files.add(`${layerId}/${t}.webp`);
-		if (s.original_path) files.add(s.original_path);
+		if (s.original_path) files.add(s.original_path).add(previewPath(s.original_path));
 	}
 	// batches of tiles a save left unpacked (stopped, or the tab closed)
 	if (!sheetIds) {

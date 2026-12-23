@@ -195,8 +195,8 @@ export interface DecodedTiff {
 }
 
 /** A TIFF / GeoTIFF as an image this browser can draw (reduced if it's bigger than that), with its georeferencing. */
-export async function decodeTiff(file: Blob): Promise<DecodedTiff> {
-	const r = await ask<Extract<ScanReply, { op: 'tiff' }>>({ op: 'tiff', file, ...limits() });
+export async function decodeTiff(file: Blob, lim = limits()): Promise<DecodedTiff> {
+	const r = await ask<Extract<ScanReply, { op: 'tiff' }>>({ op: 'tiff', file, ...lim });
 	let blob = r.blob;
 	if (!blob && r.rgba) {
 		const c = document.createElement('canvas');

@@ -4,6 +4,7 @@
 	// map; each step is a window of its own (docs/ui.md), and what a click does is the tool palette's
 	// (s.tool). Loaded when an editor first uses it.
 	import { env } from '$env/dynamic/public';
+	import { invalidateAll } from '$app/navigation';
 	import './workbench.css';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { GeoJSONSource, ImageSource, LineLayerSpecification, Map as MLMap, Marker } from 'maplibre-gl';
@@ -70,10 +71,16 @@
 		type ScaleBar,
 		type ScanGeo,
 		type ScanSize,
-		type Sheet
+		type Sheet,
+		isRect,
+		sameAlignment,
+		type SavedAs
 	} from '$lib/workbench/alignment';
 	import { blankOut, loadImage, pngOf, thumbnail, tracePath } from '$lib/workbench/canvas';
 	import { packBook } from '$lib/workbench/bookExport';
+	import { browserClient } from '$lib/supabaseBrowser';
+	import { keepPreview, layerFile, smallCopy } from '$lib/layers/previews';
+	import type { SheetToSave } from '$lib/layers/tiler';
 	import SaveToLayer from '$lib/components/layers/SaveToLayer.svelte';
 	import { outlineOf, sheetAngle, turned, worldToSheet, type Quad } from '$lib/layers/tilemath';
 	import { BulkForm } from '$lib/workbench/bulk.svelte';
@@ -361,7 +368,7 @@
 			const s = book.find((x) => x.id === r.id);
 			if (!s) continue;
 			const a = s.id === current ? alignmentNow() : s.alignment;
-			if (!a || (s.id !== current && !bookOnMap.has(s.id))) continue;
+			if (!a || (s.id !== current && !showBook)) continue;
 			const p = worldToSheet(ll, a.corners as Quad, a.width, a.height);
 			if (!p) continue;
 			if (a.masks?.some((m) => inRing(p, m))) continue;
@@ -375,9 +382,20 @@
 	let pressSheet = $state<{ id: number; name: string; x: number; y: number } | null>(null);
 	let lastPointer: { x: number; y: number } | null = null;
 	const canPick = () => !vitroOpen && book.length > 1;
+	/** a plain click with the hand opens a sheet too, while sheets are what's being worked on */
+	const plainPick = () => !vitroOpen && s.tool === 'pan' && showBook && book.length > (scan ? 1 : 0) && (aligning || (!scan && desk.isOpen('wb-sheets')));
+	/** the sheet a click there opens: not the open one, nor (unless Ctrl is held) one that's over it there */
+	function sheetToPick(pt: { x: number; y: number }, held: boolean): Sheet | null {
+		if (!map || !(held ? canPick() : plainPick())) return null;
+		const ll = map.unproject([pt.x, pt.y]).toArray() as [number, number];
+		if (!held && scan && worldToSheet(ll, scan.corners as Quad, scan.width, scan.height)) return null;
+		const at = sheetAt(ll);
+		return at && at.id !== current ? at : null;
+	}
 	function hoverAt(pt: { x: number; y: number } | null, held: boolean) {
-		const s = held && pt && map && canPick() ? sheetAt(map.unproject([pt.x, pt.y]).toArray() as [number, number]) : null;
-		hoverSheet = s && s.id !== current ? { id: s.id, name: s.name, x: pt!.x, y: pt!.y } : null;
+		const s = pt && sheetToPick(pt, held);
+		if (!s && !hoverSheet) return;
+		hoverSheet = s ? { id: s.id, name: s.name, x: pt!.x, y: pt!.y } : null;
 		const src = map?.getSource('sheet-hover') as GeoJSONSource | undefined;
 		if (!src) return;
 		const a = hoverSheet ? book.find((b) => b.id === hoverSheet!.id)?.alignment : null;
@@ -462,34 +480,147 @@
 
 	/** A saved base layer's sheets (/workbench?layer=…): its kept scans, with their alignments, as a book. */
 	let savedLayer = $state('');
+	/** the saved base layer these sheets were opened from, or saved to: changes can be saved back to it */
+	let origin = $state<{ id: string; title: string } | null>(null);
+	/** the small copies still being fetched or made, to say so */
+	let previewing = $state<{ done: number; of: number } | null>(null);
+	/** A scan, fetched if it's still on the server. */
+	async function scanFile(sheet: Sheet): Promise<File> {
+		if (sheet.file) return sheet.file;
+		if (!sheet.saved?.original_path) throw new Error('its scan wasn\'t kept');
+		return new File([await layerFile(env.PUBLIC_SUPABASE_URL ?? '', sheet.saved.original_path)], sheet.name);
+	}
+	/**
+	 * All its sheets go on the map at once as small copies, where they were placed: click one to open it
+	 * at full size and adjust it. The scans themselves are only fetched as they're opened.
+	 */
 	async function openSavedLayer(id: string) {
+		if (book.length && !closeBook()) return;
 		scanError = null;
 		scanBusy = 'Fetching the saved sheets…';
 		try {
 			const r = await fetch(`/api/layers?layer=${encodeURIComponent(id)}`);
 			if (!r.ok) throw new Error('That layer is gone.');
-			const j = (await r.json()) as { layer: { title: string; from_year: number | null }; sheets: { name: string; alignment: Record<string, unknown> | null; original_path: string | null }[] };
-			const kept = j.sheets.filter((s) => s.original_path);
+			const j = (await r.json()) as {
+				layer: { title: string; from_year: number | null };
+				sheets: { name: string; alignment: Record<string, unknown> | null; max_zoom: number; original_path: string | null; original_bytes: number | null; preview: string | null }[];
+			};
+			const kept = j.sheets.filter((s) => s.original_path && readAlignment(s.alignment));
 			if (!kept.length) throw new Error(`“${j.layer.title}” has no kept scans to open (they weren't kept when it was saved).`);
-			const files: File[] = [];
-			for (const [i, s] of kept.entries()) {
-				scanBusy = `Fetching ${s.name} (${i + 1} of ${kept.length})…`;
-				const b = await fetch(`${(env.PUBLIC_SUPABASE_URL ?? '').replace(/\/$/, '')}/storage/v1/object/public/layers/${s.original_path!.split('/').map(encodeURIComponent).join('/')}`);
-				if (!b.ok) throw new Error(`${s.name} couldn't be fetched.`);
-				files.push(new File([await b.blob()], s.name));
-			}
-			const bookJson = { decaynet_book: 1, sheets: kept.map((s) => ({ ...(s.alignment ?? {}), file: s.name })) };
-			files.push(new File([JSON.stringify(bookJson)], 'book.json', { type: 'application/json' }));
+			const small = new Map<number, string>();
+			const added = kept.map((k): Sheet => {
+				const alignment = readAlignment(k.alignment)!;
+				const raw = k.alignment!;
+				const sheet: Sheet = {
+					id: ++sheetSeq,
+					name: k.name,
+					file: null,
+					saved: { layer: id, alignment, max_zoom: k.max_zoom, original_path: k.original_path, original_bytes: k.original_bytes },
+					world: null,
+					prj: null,
+					alignment,
+					geo: null,
+					thumb: null,
+					aligned: true,
+					parent: null,
+					crop: isRect(raw.crop) ? raw.crop : null,
+					cropOutline: isOutline(raw.crop_outline) ? raw.crop_outline : null
+				};
+				if (k.preview) small.set(sheet.id, k.preview);
+				return sheet;
+			});
+			for (const [i, k] of kept.entries()) if (typeof k.alignment!.crop_of === 'string') added[i].parent = added.find((b) => b.name === k.alignment!.crop_of)?.id ?? null;
+			book.push(...added);
+			addLayerKeys(added.map((a) => sheetKey(a.id)));
 			savedLayer = id;
-			if (j.layer.from_year) depictsYear = String(j.layer.from_year);
-			scanBusy = null;
-			await openFiles(files);
+			origin = { id, title: j.layer.title };
+			if (j.layer.from_year) {
+				depictsYear = String(j.layer.from_year);
+				setYear(j.layer.from_year);
+			}
+			const xs = added.flatMap((a) => a.alignment!.corners.map((c) => c[0]));
+			const ys = added.flatMap((a) => a.alignment!.corners.map((c) => c[1]));
+			s.work('wb-sheets');
+			await tick();
+			map?.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: clearOf('wb-sheets'), duration: 0 });
+			const missing = j.sheets.length - kept.length;
+			bookNote = missing ? `${missing} more sheet${missing === 1 ? ' has' : 's have'} no scan kept, so ${missing === 1 ? "it isn't" : "they aren't"} here.` : null;
+			// only one: that's the one to work on
+			if (added.length === 1) {
+				scanBusy = null;
+				await openSheet(added[0].id);
+			} else void previewPlaced(added, small);
 		} catch (err) {
 			scanError = `Couldn't open the saved layer: ${(err as Error).message}`;
 		} finally {
 			scanBusy = null;
 		}
 	}
+	/** The room to leave round what's brought into view, so a window isn't over it: a phone's covers the
+	 *  bottom (with the tools above it), a computer's usually one side. */
+	function clearOf(id: string) {
+		const pad = { top: 40, bottom: 40, left: 40, right: 40 };
+		const win = focus ? null : document.getElementById(`win-${id}`)?.getBoundingClientRect();
+		if (!win) return pad;
+		const at = mapEl.getBoundingClientRect();
+		if (narrow) {
+			const under = at.bottom - win.top + 70;
+			if (under < at.height - 120) pad.bottom = under;
+		} else if (win.right - at.left < at.width / 2) pad.left = win.right - at.left + 20;
+		else if (at.right - win.left < at.width / 2) pad.right = at.right - win.left + 20;
+		return pad;
+	}
+	/** Take every sheet off the map. False: they were kept after all. */
+	function closeBook(): boolean {
+		const lost = origin ? changes.length : alignedCount;
+		if (lost && !confirm(origin ? `Close “${origin.title}”? ${lost} changed sheet${lost === 1 ? " isn't" : "s aren't"} saved.` : `Take the ${book.length} sheets off the map? Their alignment is lost unless you saved it.`)) return false;
+		closeScan();
+		for (const b of book) if (b.thumb) URL.revokeObjectURL(b.thumb);
+		book = [];
+		hiddenSheets = [];
+		origin = null;
+		savedLayer = '';
+		bookNote = null;
+		desk.close('wb-align');
+		return true;
+	}
+
+	// ---- saving changes back to the layer the sheets came from
+	const asSaved = (b: Sheet, a: Alignment): Alignment => ({ ...a, file: b.name, ...cropFields(b, book) });
+	/** the sheets moved, cut or added since */
+	const changes = $derived.by((): (SheetToSave & { id: number })[] => {
+		if (!origin) return [];
+		return book.flatMap((b) => {
+			const open = b.id === current;
+			const a = open ? alignmentNow() : b.alignment;
+			// (one saved in another layer is all new to this one)
+			const at = b.saved?.layer === origin!.id ? b.saved : null;
+			if (!a || !(open ? scanAligned : b.aligned) || (at && sameAlignment(a, at.alignment))) return [];
+			const kept = at?.original_path ? { original_path: at.original_path, original_bytes: at.original_bytes } : undefined;
+			return [{ id: b.id, name: b.name, file: b.file, load: () => scanFile(b), alignment: asSaved(b, a), top: at?.max_zoom ?? undefined, kept }];
+		});
+	});
+	const changedIds = $derived(new Set(changes.map((c) => c.id)));
+	/** a sheet is on the server, as this: that's what it's compared with from here on */
+	function sheetSaved(name: string, as: SavedAs) {
+		const b = book.find((x) => x.name === name);
+		if (b && origin?.id === as.layer) b.saved = as;
+	}
+	/** a layer the sheets were saved to as a whole becomes the one their changes go to */
+	function savedTo(layer: string, title: string) {
+		origin = { id: layer, title };
+	}
+	// the saved layers there are to open
+	let savedLayers = $state<{ id: string; title: string; from_year: number | null }[] | null>(null);
+	$effect(() => {
+		if (!desk.isOpen('wb-sheets') || book.length || !can('manage_layers')) return;
+		void browserClient()
+			.from('base_layers')
+			.select('id, title, from_year')
+			.eq('source_type', 'stored')
+			.order('sort')
+			.then(({ data }) => (savedLayers = data));
+	});
 
 	async function openFiles(picked: File[]) {
 		if (!picked.length || !map) return;
@@ -503,6 +634,7 @@
 				id: ++sheetSeq,
 				name: s.image.name,
 				file: s.image,
+				saved: null,
 				world: s.world,
 				prj: s.prj,
 				alignment: readAlignment(s.alignment),
@@ -522,7 +654,7 @@
 				if (typeof of === 'string') fresh[i].parent = book.find((b) => b.name === of)?.id ?? null;
 			}
 			addLayerKeys(fresh.map((a) => sheetKey(a.id)));
-			previewPlaced(fresh);
+			void previewPlaced(fresh);
 			const notes = [note, fresh.length < added.length ? `${added.length - fresh.length} already in the book.` : null].filter(Boolean).join(' ') || null;
 			if (!scan && fresh.length) await openSheet(fresh[0].id, notes);
 			else bookNote = [fresh.length ? `${fresh.length} sheet${fresh.length === 1 ? '' : 's'} added to the book.` : null, notes].filter(Boolean).join(' ');
@@ -535,16 +667,19 @@
 	 * Make a sheet of the book the one on the map: decoded, and placed where it was left, or by its
 	 * alignment file, or by its georeferencing, or in the middle of the view.
 	 */
+	let opening = false;
 	async function openSheet(id: number, note: string | null = null) {
 		const sheet = book.find((s) => s.id === id);
-		if (!sheet || !map || id === current) return;
+		if (!sheet || !map || id === current || opening) return;
+		opening = true;
 		if (scan) await stashSheet();
 		scanError = null;
 		scanNote = null;
 		scanGeo = null;
 		crsPaste = false;
-		const file = sheet.file;
 		try {
+			if (!sheet.file) scanBusy = `Fetching ${sheet.name}…`;
+			const file = await scanFile(sheet).finally(() => (scanBusy = null));
 			const notes: string[] = note ? [note] : [];
 			let image: Blob = file;
 			let full: { fullWidth: number; fullHeight: number } | null = null;
@@ -630,29 +765,52 @@
 				}
 			}
 		} catch (err) {
-			scanError = `Couldn't open ${file.name}: ${(err as Error).message}`;
+			scanError = `Couldn't open ${sheet.name}: ${(err as Error).message}`;
 			// a sheet that can't be read is no use in the book
 			if (!sheet.alignment && !sheet.thumb) book = book.filter((s) => s.id !== id);
+		} finally {
+			opening = false;
 		}
 	}
 
 	/**
-	 * Sheets that come placed (a book opened again) show on the map before they're opened: the
-	 * ones the browser reads itself (PNG, JPEG…) at once, one after another. JPEG 2000 and TIFF
-	 * take seconds each to decode, so those show once they've been opened.
+	 * Sheets that come placed (a saved layer, a book opened again) show on the map before they're
+	 * opened, as small copies. `small`: the ones there are on the server. The rest are made here from
+	 * the scans, a few at a time, and kept on the server for the next time if that's where the scan is.
 	 */
-	async function previewPlaced(sheets: Sheet[]) {
-		for (const s of sheets) {
-			if (!s.alignment?.aligned || s.thumb || !/\.(png|jpe?g|webp|gif)$/i.test(s.name)) continue;
-			try {
-				const t = await thumbnail(s.file, s.alignment.masks ?? [], s.alignment.width);
-				const live = book.find((x) => x.id === s.id);
-				if (live && !live.thumb && live.id !== current) live.thumb = t;
-				else URL.revokeObjectURL(t);
-			} catch {
-				// not readable here: it shows once opened
+	async function previewPlaced(sheets: Sheet[], small = new Map<number, string>()) {
+		const todo = sheets.filter((x) => x.alignment?.aligned && !x.thumb);
+		if (!todo.length) return;
+		const base = env.PUBLIC_SUPABASE_URL ?? '';
+		const run = (previewing = { done: 0, of: todo.length });
+		let next = 0;
+		const work = async () => {
+			while (next < todo.length) {
+				const { id } = todo[next++];
+				// (out of the book meanwhile, or open already)
+				const x = book.find((b) => b.id === id);
+				try {
+					if (!x || x.thumb || x.id === current) continue;
+					const at = small.get(id);
+					let copy = at ? await layerFile(base, at).catch(() => null) : null;
+					if (!copy) {
+						copy = await smallCopy(await scanFile(x));
+						if (x.saved?.original_path && can('manage_layers')) void keepPreview(x.saved.original_path, copy);
+					}
+					const t = await thumbnail(copy, x.alignment!.masks ?? [], x.alignment!.width);
+					const live = book.find((b) => b.id === id);
+					if (live && !live.thumb && live.id !== current) live.thumb = t;
+					else URL.revokeObjectURL(t);
+				} catch {
+					// not readable here: its outline shows, and why is said when it's opened
+				} finally {
+					run.done++;
+					if (previewing) previewing = { ...run };
+				}
 			}
-		}
+		};
+		await Promise.all(Array.from({ length: small.size ? 6 : 2 }, work));
+		previewing = null;
 	}
 
 	/** Put the open sheet back in the book: where it is now, and a small copy to show on the map. */
@@ -721,6 +879,16 @@
 		applyOrder();
 	}
 
+	/** The placed sheets whose pictures aren't here yet, as outlines. */
+	function drawOutlines() {
+		if (!map || !ready) return;
+		const bare = showBook && !vitroOpen ? book.filter((b) => !b.thumb && b.aligned && b.alignment && b.id !== current && !hiddenSheets.includes(b.id)) : [];
+		(map.getSource('book-lines') as GeoJSONSource | undefined)?.setData({
+			type: 'FeatureCollection',
+			features: bare.map((b) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [outlineOf(b.alignment!.corners as Quad, b.alignment!.width, b.alignment!.height)] } }))
+		});
+	}
+
 	/** The open sheet's alignment, as saved in alignment files and the book's export. */
 	function alignmentNow(): Alignment | null {
 		if (!scan) return null;
@@ -767,7 +935,7 @@
 		if (fly) {
 			const xs = a.corners.map((c) => c[0]);
 			const ys = a.corners.map((c) => c[1]);
-			map?.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 40, duration: 0 });
+			map?.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: clearOf('wb-align'), duration: 0 });
 		}
 	}
 
@@ -779,7 +947,7 @@
 			const blob = await packBook(
 				book.map((s) => ({
 					name: s.name,
-					file: s.file,
+					scan: () => scanFile(s),
 					alignment: s.id === current ? alignmentNow() : s.alignment,
 					aligned: s.id === current ? scanAligned : s.aligned,
 					world: s.world,
@@ -890,6 +1058,7 @@
 				id: ++sheetSeq,
 				name,
 				file: new File([blob], name, { type: 'image/png' }),
+				saved: null,
 				world: null,
 				prj: null,
 				alignment: null,
@@ -970,7 +1139,7 @@
 		const rows = new Map<string, LayerRow>([['shapes', { key: 'shapes', label: 'Existing shapes', kind: 'shapes' }]]);
 		if (tileUrl) rows.set('tiles', { key: 'tiles', label: 'Tile layer', kind: 'tiles' });
 		for (const s of book)
-			if (s.id === current || (s.thumb && s.alignment && s.aligned)) rows.set(sheetKey(s.id), { key: sheetKey(s.id), label: s.name, kind: s.id === current ? 'open' : 'sheet', id: s.id });
+			if (s.id === current || (s.alignment && s.aligned)) rows.set(sheetKey(s.id), { key: sheetKey(s.id), label: s.name, kind: s.id === current ? 'open' : 'sheet', id: s.id });
 		const keys = [...layerOrder.filter((k) => rows.has(k)), ...[...rows.keys()].filter((k) => !layerOrder.includes(k))];
 		return keys.map((k) => rows.get(k)!);
 	});
@@ -2020,6 +2189,8 @@
 		mapEl.addEventListener('pointerup', unpress, on);
 		mapEl.addEventListener('pointercancel', unpress, on);
 		addToolLayers(mm);
+		mm.addSource('book-lines', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+		mm.addLayer({ id: 'book-lines', type: 'line', source: 'book-lines', paint: { 'line-color': '#e8dcc0', 'line-width': 1, 'line-opacity': 0.6 } });
 		mm.addSource('sheet-hover', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
 		mm.addLayer({ id: 'sheet-hover', type: 'line', source: 'sheet-hover', paint: { 'line-color': '#5fd0c4', 'line-width': 3, 'line-dasharray': [2, 1] } });
 		mm.on('mousemove', (e) => {
@@ -2028,7 +2199,11 @@
 		});
 		mm.on('mouseout', () => hoverAt(null, false));
 		// clicks that are the workbench's whatever the tool: Shift adds to the selection, Ctrl opens a sheet
-		s.claims = (e) => e.shiftKey || ((e.ctrlKey || e.metaKey) && canPick());
+		s.claims = (e) => {
+			if (e.shiftKey || ((e.ctrlKey || e.metaKey) && canPick())) return true;
+			const r = mapEl.getBoundingClientRect();
+			return !!sheetToPick({ x: e.clientX - r.x, y: e.clientY - r.y }, false);
+		};
 		mm.on('click', (e) => {
 			pressSheet = null;
 			// Ctrl-click (⌘-click) a placed sheet: open it
@@ -2039,6 +2214,8 @@
 			}
 			// clicking a handle isn't a click on the map
 			if ((e.originalEvent.target as HTMLElement | null)?.closest('.maplibregl-marker')) return;
+			const sh = e.originalEvent.shiftKey ? null : sheetToPick(e.point, false);
+			if (sh) return pickSheet(sh.id);
 			// Shift-click (or the Select tool) picks buildings for bulk edits
 			if (e.originalEvent.shiftKey || selecting) return pickAt(e.point.x, e.point.y);
 			const pin = s.tool === 'pin' && pinning;
@@ -2166,6 +2343,7 @@
 	$effect(() => {
 		void [ready, showBook, current, vitroOpen, hiddenSheets.join(), book.map((s) => `${s.id}:${s.thumb}:${s.aligned}:${s.alignment?.corners.flat().join()}`).join('|')];
 		untrack(drawBook);
+		untrack(drawOutlines);
 	});
 	// the streets a lookup found
 	$effect(() => {
@@ -2187,7 +2365,7 @@
 			? book.flatMap((s) => {
 					const a = s.id === current ? alignmentNow() : s.alignment;
 					const placed = s.id === current ? scanAligned : s.aligned;
-					return a && placed ? [{ name: s.name, file: s.file, alignment: { ...a, file: s.name, ...cropFields(s, book) } }] : [];
+					return a && placed ? [{ name: s.name, file: s.file, load: () => scanFile(s), alignment: asSaved(s, a) }] : [];
 				})
 			: []
 	);
@@ -2300,6 +2478,10 @@
 		e.stopPropagation();
 	}
 
+	/** 'Save to a base layer' with a layer open: into another one instead */
+	let elsewhere = $state(false);
+	// the maps list it, and fetch its new tiles
+	const layerSaved = () => void invalidateAll();
 	/** which window's save the message is about */
 	let savedFrom = $state<'new' | 'existing' | 'import' | 'redraw'>('new');
 	function after(from: typeof savedFrom) {
@@ -2431,10 +2613,25 @@
 		<div class="wb">
 			{#if scanError}<p class="notice error small" role="alert">{scanError}</p>{/if}
 			{#if scanBusy}<p class="notice small" role="status">{scanBusy} Big sheets take a few seconds.</p>{/if}
+			{#if origin}
+				<div class="scan-card origin">
+					<strong class="scan-name">{origin.title}</strong>
+					{#if previewing}<p class="hint" role="status">Putting its sheets on the map: {previewing.done} of {previewing.of}</p>{/if}
+					{#if !scan}<p class="hint">Click a sheet on the map, or in the list, to open and adjust it.</p>{/if}
+					<div class="row next">
+						{#if can('manage_layers')}
+							<button class:primary={changes.length > 0} disabled={!changes.length} onclick={() => ((elsewhere = false), s.work('wb-layer-add'))}>
+								{changes.length ? `Save ${changes.length} changed sheet${changes.length === 1 ? '' : 's'}…` : 'No changes to save'}
+							</button>
+						{/if}
+						<button class="ghost" onclick={closeBook}>Close</button>
+					</div>
+				</div>
+			{/if}
 			{#if scan || tileUrl}
 				<div class="scan-card">
 					<strong class="scan-name">{scan ? scan.name : 'Tile layer'}</strong>
-					<span class="hint">In this browser only, until you save it as a base layer.</span>
+					{#if !origin}<span class="hint">In this browser only, until you save it as a base layer.</span>{/if}
 					{#if scan && scanNote}<p class="hint">{scanNote}</p>{/if}
 					{#if scan && scanGeo}<GeoPlace geo={scanGeo} pasting={crsPaste} bind:text={crsText} onchoose={chooseCrs} onpaste={pasteCrs} />{/if}
 					<div class="row next">
@@ -2443,7 +2640,7 @@
 							<button onclick={() => s.work('wb-cut')} title="Cut out a block shown somewhere else, as a sheet of its own">Cut out…</button>
 						{/if}
 						<button onclick={() => s.work('wb-order')} title="How strongly it shows, swiping, and what's over what">Layer order…</button>
-						{#if scan && can('manage_layers')}<button class:primary={scanAligned} onclick={() => s.work('wb-layer-new')}>Save…</button>{/if}
+						{#if scan && !origin && can('manage_layers')}<button class:primary={scanAligned} onclick={() => s.work('wb-layer-new')}>Save…</button>{/if}
 						{#if scan && book.length > 1}
 							<button class="ghost" onclick={nextSheet} title="Keep this one where it is and open the next sheet">{nextUp ? 'Next sheet →' : 'Next sheet'}</button>
 						{/if}
@@ -2454,13 +2651,20 @@
 						<input id="dy" bind:value={depictsYear} placeholder="1925" inputmode="numeric" oninput={() => /^\d{4}$/.test(depictsYear) && setYear(Number(depictsYear))} />
 					</div>
 				</div>
-			{:else}
+			{:else if !book.length}
 				<p>
 					Open a scanned map (a Sanborn sheet, a plat, an aerial), line it up, then draw from it or save it as a base layer for everyone. Pick several for a
 					whole volume.
 				</p>
 				<label class="lbl" for="scan-file">Scans</label>
 				<input id="scan-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,{JPEG2000_ACCEPT},{GEO_ACCEPT}" onchange={openScan} disabled={!!scanBusy} />
+				{#if savedLayers?.length}
+					<label class="lbl" for="saved-layer">Or adjust a saved base layer</label>
+					<select id="saved-layer" disabled={!!scanBusy} onchange={(e) => e.currentTarget.value && openSavedLayer(e.currentTarget.value)}>
+						<option value="">Choose one…</option>
+						{#each savedLayers as l (l.id)}<option value={l.id}>{l.title}{l.from_year ? ` (${l.from_year})` : ''}</option>{/each}
+					</select>
+				{/if}
 				<details class="fold">
 					<summary>Which files work</summary>
 					<p class="hint">PNG, JPEG, WebP, GIF, and JPEG 2000 (<code>.jp2</code>, as the Library of Congress serves its Sanborn sheets), or a zip of them.</p>
@@ -2479,7 +2683,7 @@
 				</details>
 			{/if}
 			{#if book.length}
-				<BookPanel {book} {current} {scanAligned} {alignedCount} {scanBusy} {bookBusy} {bookNote} bind:showBook bind:bookImages onadd={openScan} onopen={openSheet} onremove={removeSheet} onexport={exportBook} />
+				<BookPanel {book} {current} {scanAligned} {alignedCount} {scanBusy} {bookBusy} {bookNote} changed={changedIds} bind:showBook bind:bookImages onadd={openScan} onopen={openSheet} onremove={removeSheet} onexport={exportBook} />
 			{/if}
 			{#if scan}
 				<details class="fold">
@@ -2557,7 +2761,10 @@
 			</PinAlign>
 				{/if}
 				<div class="row">
-					<button class="primary" onclick={finishAligning}>Done</button>
+					{#if origin && changes.length && can('manage_layers')}
+						<button class="primary" onclick={() => ((elsewhere = false), s.work('wb-layer-add'))}>Save changes…</button>
+						<button onclick={finishAligning}>Done</button>
+					{:else}<button class="primary" onclick={finishAligning}>Done</button>{/if}
 					{#if nextUp}<button onclick={nextSheet}>Next sheet →</button>{/if}
 				</div>
 			{/if}
@@ -2627,13 +2834,22 @@
 		<Window id="wb-layer-new">
 			<div class="wb">
 				{@render placed()}
-				<SaveToLayer mode="new" sheets={bookSheetsToSave} title={bookTitle} year={depictsYear} onmade={(id) => (savedLayer = id)} />
+				<SaveToLayer mode="new" sheets={bookSheetsToSave} title={bookTitle} year={depictsYear} onmade={savedTo} onsaved={sheetSaved} ondone={layerSaved} />
 			</div>
 		</Window>
-		<Window id="wb-layer-add">
+		<Window id="wb-layer-add" title={origin && !elsewhere ? `Save changes to ${origin.title}` : 'Save to a base layer'}>
 			<div class="wb">
-				{@render placed()}
-				<SaveToLayer mode="add" bind:target={savedLayer} sheets={bookSheetsToSave} />
+				{#if origin && !elsewhere}
+					{#if changes.length}
+						<ul class="changes">{#each changes as c (c.id)}<li><button class="link" onclick={() => openSheet(c.id)}>{c.name}</button> <span class="muted small">{c.kept ? 'changed' : 'new'}</span></li>{/each}</ul>
+					{/if}
+					<SaveToLayer mode="changes" target={origin.id} sheets={changes} onsaved={sheetSaved} ondone={layerSaved} />
+					<button class="link small" onclick={() => (elsewhere = true)}>Save all of it to another layer…</button>
+				{:else}
+					{@render placed()}
+					<SaveToLayer mode="add" bind:target={savedLayer} sheets={bookSheetsToSave} ondone={layerSaved} />
+					{#if origin}<button class="link small" onclick={() => (elsewhere = false)}>← Save changes to {origin.title}</button>{/if}
+				{/if}
 			</div>
 		</Window>
 	{/if}
@@ -2759,6 +2975,11 @@
 			</span>
 			{#if pins.length}<button onclick={() => removePin(pins[pins.length - 1].id)}>Undo</button>{/if}
 			<button onclick={finishAligning}>Done</button>
+		</div>
+	{:else if origin && changes.length && can('manage_layers') && !desk.isTop('wb-layer-add')}
+		<div class="doing">
+			<span aria-live="polite">{changes.length} sheet{changes.length === 1 ? '' : 's'} changed</span>
+			<button class="primary" onclick={() => ((elsewhere = false), s.work('wb-layer-add'))}>Save changes…</button>
 		</div>
 	{/if}
 {/snippet}
@@ -3042,6 +3263,17 @@
 	}
 	.scan-name {
 		overflow-wrap: anywhere;
+	}
+	.origin {
+		padding-bottom: 10px;
+		border-bottom: 1px solid var(--line);
+	}
+	.changes {
+		margin: 0 0 10px;
+		padding: 0;
+		list-style: none;
+		max-height: 9em;
+		overflow-y: auto;
 	}
 	.next {
 		gap: 6px;
