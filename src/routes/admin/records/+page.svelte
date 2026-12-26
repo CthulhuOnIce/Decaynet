@@ -20,6 +20,9 @@
 		PER_PAGE,
 		PRESET_VIEWS,
 		SORTS,
+		columnNumber,
+		numberSort,
+		numberSorts,
 		allColumns,
 		cellConds,
 		GROUPABLE,
@@ -152,6 +155,8 @@
 			items.push({ label: 'Show matching', hint: shownVal ? `${col.label}: ${shownVal}` : `no ${col.label.toLowerCase()}`, run: async () => addAndRun(await withSlugs(cc.match, cc.slugs)) });
 			items.push({ label: 'Filter out', run: async () => addAndRun(await withSlugs(cc.out, cc.slugs)) });
 			if (cc.before) items.push({ label: `Show before ${cc.before.value}`, run: () => addAndRun(cc.before!) });
+			if (cc.over) items.push({ label: `Show over ${Number(cc.over.value).toLocaleString()}`, run: () => addAndRun(cc.over!) });
+			if (cc.under) items.push({ label: `Show under ${Number(cc.under.value).toLocaleString()}`, run: () => addAndRun(cc.under!) });
 			if (cc.after) items.push({ label: `Show after ${cc.after.value}`, run: () => addAndRun(cc.after!) });
 		}
 		if (editable(col)) items.push('sep', { label: 'Edit', run: () => openEditor(i, j) });
@@ -160,6 +165,22 @@
 		openMenu(x, y, `${r.name} · ${col.label}`, items);
 	}
 	const SORT_OF: Record<string, string> = { name: 'name', address: 'address', lifespan: 'start' };
+	// by a number: any fact, the footprint… (which one, and which way)
+	const byNumber = $derived(numberSort(grid.sort));
+	const numbers = $derived.by(() => {
+		const list = numberSorts(vocab);
+		if (!byNumber || list.some((n) => n.id === byNumber.id)) return list;
+		// the numbers written in a text fact, from its column's menu
+		const col = columns.find((c) => columnNumber(c.id) === byNumber.id);
+		return [...list, { id: byNumber.id, label: `${col?.label ?? byNumber.id} (the number in it)` }];
+	});
+	/** said beside the page's name when no column shows it */
+	const sortedBy = $derived(byNumber && !shown.some((c) => columnNumber(c.id) === byNumber.id) ? numbers.find((n) => n.id === byNumber.id)?.label : null);
+	/** a column that can be sorted by number: a text one, only if there's a number in it here */
+	const numberOf = (col: Column) => {
+		const id = columnNumber(col.id);
+		return id && (col.type === 'info' || col.input === 'number' || rows.some((r) => (r.cells[col.id] ?? []).some((f) => /\d/.test(f.label)))) ? id : null;
+	};
 	function colMenu(col: Column | null, x: number, y: number) {
 		const items: MenuItem[] = [];
 		if (!col) {
@@ -170,6 +191,8 @@
 			return openMenu(x, y, 'Page', items);
 		}
 		if (SORT_OF[col.id]) items.push({ label: `Sort by ${col.label.toLowerCase()}`, run: () => setParam('sort', SORT_OF[col.id]) });
+		const n = numberOf(col);
+		if (n) items.push({ label: 'Sort: highest first', run: () => setParam('sort', `${n}:desc`) }, { label: 'Sort: lowest first', run: () => setParam('sort', `${n}:asc`) });
 		if (GROUPABLE(col.id)) items.push(grid.group === col.id ? { label: 'Ungroup', run: () => setParam('group', null) } : { label: `Group by ${col.label.toLowerCase()}`, run: () => setParam('group', col.id) });
 		const fid = columnField(col.id);
 		const f = fid ? fields.find((x) => x.id === fid) : null;
@@ -778,6 +801,7 @@
 		if (c.id === 'parent') return r.parent?.name ?? '';
 		if (c.id === 'spaces') return r.spaces ? String(r.spaces) : '';
 		if (c.id === 'shape') return r.shape ? 'yes' : '';
+		if (c.id === 'area') return r.area == null ? '' : String(r.area);
 		if (c.id === 'summary') return r.summary ?? '';
 		if (c.id === 'image') return r.media ? (r.media.path || r.media.url ? 'yes' : '') : '';
 		if (c.id === 'media_type') return r.media?.type ?? '';
@@ -950,10 +974,14 @@
 	</div>
 	<span class="grow"></span>
 	<label class="inline small">Sort
-		<select value={grid.sort} onchange={(e) => setParam('sort', (e.currentTarget as HTMLSelectElement).value)}>
+		<select value={byNumber?.id ?? grid.sort} onchange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; setParam('sort', SORTS.some((s) => s.id === v) ? v : `${v}:${byNumber?.dir ?? 'desc'}`); }}>
 			{#each SORTS as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
+			<optgroup label="By a number">
+				{#each numbers as n (n.id)}<option value={n.id}>{n.label}</option>{/each}
+			</optgroup>
 		</select>
 	</label>
+	{#if byNumber}<button type="button" class="ghost" onclick={() => setParam('sort', `${byNumber.id}:${byNumber.dir === 'desc' ? 'asc' : 'desc'}`)} title="Turn the order round">{byNumber.dir === 'desc' ? '↓ Highest first' : '↑ Lowest first'}</button>{/if}
 	<details class="cols views" bind:open={viewsOpen} ontoggle={(e) => alignMenu(e.currentTarget)}>
 		<summary class="btn ghost">Saved filters</summary>
 		<div class="col-menu view-menu">
@@ -1125,7 +1153,7 @@
 					<td class="tick"><input type="checkbox" checked={sel.has(r.id)} onclick={(e) => toggleRow(i, e)} aria-label="Select {r.name}" /></td>
 					<td class="pagecol" style="padding-left: {8 + r.depth * 16}px">
 						<a href="/e/{r.slug}" target="_blank" rel="noopener">{r.name}</a>
-						<span class="meta">{r.kind}{r.side ? ` · ${r.side} side` : ''}{r.private ? ' · private' : ''}{r.there ? '' : ` · not there in ${year}`}</span>
+						<span class="meta">{r.kind}{r.side ? ` · ${r.side} side` : ''}{r.private ? ' · private' : ''}{r.there ? '' : ` · not there in ${year}`}{sortedBy ? ` · ${sortedBy}: ${r.num == null ? 'none' : Number(r.num).toLocaleString()}` : ''}</span>
 					</td>
 					{#each shown as c, j (c.id)}
 						{@const facts = r.cells[c.id] ?? []}
@@ -1159,6 +1187,7 @@
 									{#each r.banners as b (b.id)}<span class="bn tone-{b.tone}" title={b.note ?? ''}>{b.icon ?? ''} {b.label}{b.note ? ' …' : ''}</span>{/each}
 								{:else if c.id === 'parent' && r.parent}<a href="/e/{r.parent.slug}" target="_blank" rel="noopener">{r.parent.name}</a>
 								{:else if c.id === 'spaces' && r.spaces}<a href="?inside={r.id}&sort=tree&cols={encodeURIComponent(grid.cols.join(','))}">{r.spaces}</a>
+								{:else if c.id === 'area' && r.area != null}<span class="plain">{r.area.toLocaleString()}</span>
 								{:else if t}<span class="plain">{t}</span>
 								{:else}<span class="empty">—</span>{/if}
 							{/if}

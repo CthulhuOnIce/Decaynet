@@ -247,6 +247,11 @@ export function parseQuery(src: string, cx: ParseContext): Group {
 			while (peek() && peek().k === 'word' && !KEYWORDS.has(lc(peek().v)) && lc(peek().v) !== 'where') {
 				words.push(peek().v);
 				p++;
+				// 5,000: a number's own commas, not a list's
+				while (f.type === 'number' && words.length === 1 && peek()?.v === ',' && /^\d+$/.test(words[0]) && peek(1)?.k === 'word' && /^\d{3}$/.test(peek(1).v) && peek(1).at === peek().at + 1) {
+					words[0] += peek(1).v;
+					p += 2;
+				}
 			}
 			if (!words.length) throw new QueryError(`${f.label}: a value is missing.`, at());
 			raw = words.join(' ');
@@ -256,7 +261,9 @@ export function parseQuery(src: string, cx: ParseContext): Group {
 
 	function resolve(f: QField, raw: string, pos: number): string | number | boolean {
 		if (f.type === 'number') {
-			const n = Number(raw.replace(/,/g, ''));
+			// ("5000 sq ft" is how people write it)
+			const bare = f.unit === 'sq ft' ? raw.replace(/\s*(sq\.? ?ft\.?|square f(ee|oo)t|sqft|ft²)$/i, '') : raw;
+			const n = bare.trim() ? Number(bare.replace(/,/g, '')) : NaN;
 			if (!Number.isFinite(n)) throw new QueryError(`${f.label}: “${raw}” isn’t a number.`, pos);
 			return n;
 		}

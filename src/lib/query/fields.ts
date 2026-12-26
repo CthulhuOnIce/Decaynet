@@ -159,6 +159,7 @@ const BASE: QField[] = [
 	{ id: 'house_number', name: 'house_number', label: 'House number', group: 'History', type: 'number', history: true },
 	{ id: 'tags', name: 'tags', label: 'Tags', group: 'History', type: 'multi', choices: 'tags', history: true, hint: 'a tag includes its sub-tags' },
 	{ id: 'shape', name: 'shape', label: 'Shape on the map', group: 'History', type: 'multi', history: true },
+	{ id: 'footprint_area', name: 'footprint_area', label: 'Footprint area (sq ft)', group: 'History', type: 'number', history: true, unit: 'sq ft', hint: 'the ground its shape on the map covers' },
 	{ id: 'links', name: 'links', label: 'Links (any kind)', group: 'Links', type: 'multi', choices: 'pages', history: true, walk: true, hint: 'any page it links to, or that links to it' },
 	{ id: 'existed', name: 'existed', label: 'Existed', group: 'Page', type: 'date', hint: 'its lifespan overlaps' },
 	{ id: 'start', name: 'start', label: 'Start date', group: 'Page', type: 'date', hint: 'built, founded, born' },

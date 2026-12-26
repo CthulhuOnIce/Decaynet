@@ -91,6 +91,15 @@ t('text by length, and comparisons written as words', () => {
 	assert.throws(() => parseQuery('article < lots', cx), /how many words/);
 	assert.throws(() => parseQuery('kind < 3', cx), QueryError);
 });
+t('footprint area is a number', () => {
+	round('kind is building AND footprint_area > 5000');
+	round('footprint_area (1950) between 1000 and 2000');
+	round('footprint_area >= 5,000 sq ft', 'footprint_area >= 5000');
+	round('footprint_area is at most 900 square feet', 'footprint_area <= 900');
+	round('footprint_area (any time) is empty');
+	assert.throws(() => parseQuery('footprint_area > big', cx), /isn’t a number/);
+	assert.throws(() => parseQuery('footprint_area > "sq ft"', cx), /isn’t a number/);
+});
 t('errors say where', () => {
 	assert.throws(() => parseQuery('kind is castle', cx), (e) => e instanceof QueryError && /no “castle”/.test(e.message));
 	assert.throws(() => parseQuery('colour is red', cx), (e) => e instanceof QueryError && e.at === 0);

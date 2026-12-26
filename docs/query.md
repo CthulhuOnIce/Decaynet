@@ -61,6 +61,7 @@ out in Records leave the When blank, so they match what the grid shows.
 | `house_number` | number | yes | |
 | `tags` | tags | yes | a tag includes its sub-tags; values are tag slugs |
 | `shape` | | yes | only *is empty* / *is not empty* |
+| `footprint_area` | number | yes | square feet its shape on the map covers; empty for a street's line or a pin. `footprint_area > 5,000 sq ft` works too |
 | `existed` | date | | its lifespan overlaps |
 | `start`, `end` | date | | built / founded / born, and demolished / closed / died |
 | `confidence` | one of confirmed, probable, approximate, speculative, disputed | | of the lifespan |

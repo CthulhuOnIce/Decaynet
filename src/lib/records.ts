@@ -85,6 +85,7 @@ export const PAGE_COLUMNS: Column[] = [
 	{ id: 'parent', label: 'Inside', type: 'info', input: 'none' },
 	{ id: 'spaces', label: 'Spaces', type: 'info', input: 'none' },
 	{ id: 'shape', label: 'Shape then', type: 'info', input: 'none', short: 'Shape' },
+	{ id: 'area', label: 'Footprint area then (sq ft)', type: 'info', input: 'none', short: 'Footprint (sq ft)' },
 	{ id: 'summary', label: 'Summary', type: 'page', input: 'text' },
 	{ id: 'banners', label: 'Banners', type: 'info', input: 'none' },
 	// media pages
@@ -145,6 +146,32 @@ export const SORTS = [
 	{ id: 'relevance', label: 'Best match' }
 ] as const;
 
+/** Sorting by a number is `<which>:desc` or `:asc`: footprint_area, spaces, fact:floors… */
+const NUMBER_SORT = /^(footprint_area|house_number|article_words|spaces|citations|uncited|fact:[\w-]+):(asc|desc)$/;
+export function numberSort(sort: string): { id: string; dir: 'asc' | 'desc' } | null {
+	const m = sort.match(NUMBER_SORT);
+	return m ? { id: m[1], dir: m[2] as 'asc' | 'desc' } : null;
+}
+/** The numbers a page can have: its own, and every fact that's one. */
+export function numberSorts(v: Vocabulary): { id: string; label: string }[] {
+	return [
+		{ id: 'footprint_area', label: 'Footprint area (sq ft)' },
+		...v.attributeKeys
+			.filter((k) => k.value_type === 'number' || k.value_type === 'year')
+			.map((k) => ({ id: `fact:${k.id}`, label: cap(k.label) + (k.unit ? ` (${k.unit})` : '') })),
+		{ id: 'house_number', label: 'House number' },
+		{ id: 'spaces', label: 'Spaces' },
+		{ id: 'article_words', label: 'Article length (words)' },
+		{ id: 'citations', label: 'Cited records' },
+		{ id: 'uncited', label: 'Uncited records' }
+	];
+}
+/** The number a column holds, to sort by (a text fact's is the first one written in it). */
+export function columnNumber(colId: string): string | null {
+	if (colId.startsWith('attr:')) return `fact:${colId.slice(5)}`;
+	return colId === 'area' ? 'footprint_area' : colId === 'spaces' ? 'spaces' : null;
+}
+
 export const PER_PAGE = [100, 250, 500];
 
 export interface GridParams {
@@ -179,7 +206,7 @@ export function readGrid(u: URLSearchParams): GridParams {
 		ids,
 		inside: UUID.test(u.get('inside') ?? '') ? (u.get('inside') as string) : '',
 		cols: cols.length ? cols : defaultColumns(search.kinds),
-		sort: SORTS.some((s) => s.id === u.get('sort')) ? (u.get('sort') as string) : 'name',
+		sort: SORTS.some((s) => s.id === u.get('sort')) || numberSort(u.get('sort') ?? '') ? (u.get('sort') as string) : 'name',
 		page: Math.max(1, Number(u.get('page')) || 1),
 		per: PER_PAGE.includes(per) ? per : 100,
 		year: /^\d{3,4}$/.test(u.get('y') ?? '') ? (u.get('y') as string) : '',
@@ -221,7 +248,7 @@ export function gridQuery(g: GridParams, at: string, tree: Group) {
 		ids: g.ids.length ? g.ids : g.picked ? ['00000000-0000-0000-0000-000000000000'] : undefined,
 		inside: g.inside || undefined,
 		at,
-		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),
+		fields: g.cols.filter((c) => !['lifespan', 'parent', 'spaces', 'shape', 'area', 'summary', 'banners', 'image', 'media_type', 'creator', 'rights'].includes(c)),
 		sort: g.sort,
 		group: g.group || undefined,
 		limit: g.per,
@@ -264,6 +291,10 @@ export interface GridRow {
 	depth: number;
 	side: string | null;
 	shape: boolean;
+	/** the number the grid is sorted by, if it is */
+	num?: number | null;
+	/** what its shape covers, in square feet (none for lines and points, or before migration 0090) */
+	area?: number | null;
 	/** the banners on the page (none before migration 0058) */
 	banners?: { id: string; template: string | null; label: string; icon: string | null; tone: string; note: string | null }[];
 	/** a media page's file and details (none before migration 0059) */
@@ -414,6 +445,7 @@ const rq = (where: string, extra = '') => `/admin/records?where=${encodeURICompo
 /** Ready-made filters, written as queries (open one, then change it in the builder). */
 export const PRESET_VIEWS = [
 	{ name: 'Buildings with no shape', href: rq('kind is building AND shape (any time) is empty', 'sort=address') },
+	{ name: 'Largest buildings', href: rq('kind is building AND footprint_area is not empty', 'sort=footprint_area:desc&cols=name,area,status,address,tag') },
 	{ name: 'Buildings with no spaces yet', href: rq('kind is building AND parts (any time) is empty', 'sort=address') },
 	{ name: 'Buildings with no condition', href: rq('kind is building AND condition (any time) is empty') },
 	{ name: 'Vacant or abandoned in the year you’re working in', href: rq('condition is one of vacant, abandoned', 'group=status') },
@@ -449,6 +481,7 @@ export function columnField(colId: string): string | null {
 		parent: 'rel:part_of:out',
 		spaces: 'rel:part_of:in',
 		shape: 'shape',
+		area: 'footprint_area',
 		summary: 'summary',
 		banners: 'banners',
 		media_type: 'media_type',
@@ -459,14 +492,14 @@ export function columnField(colId: string): string | null {
 }
 
 /** Columns Records can group by (and kind and article status, which aren't columns). */
-export const GROUPABLE = (colId: string) => !['spaces', 'shape', 'summary', 'image'].includes(colId);
+export const GROUPABLE = (colId: string) => !['spaces', 'shape', 'area', 'summary', 'image'].includes(colId);
 
 type C = import('$lib/query').Cond;
 /**
  * What a cell's menu offers: show the pages with the same value then, leave them out, and for
- * dates, show the ones before or after. Links name pages by slug: `slugs` are the ids to look up.
+ * dates and numbers, show the ones before or after, under or over. Links name pages by slug: `slugs` are the ids to look up.
  */
-export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => string | undefined): { match: C; out: C; before?: C; after?: C; slugs?: string[] } | null {
+export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => string | undefined): { match: C; out: C; before?: C; after?: C; under?: C; over?: C; slugs?: string[] } | null {
 	const field = columnField(col.id);
 	if (!field) return null;
 	const facts = r.cells[col.id] ?? [];
@@ -474,6 +507,7 @@ export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => stri
 	const pair = (vals: (string | number)[], one: string, many: string, notOne: string, notMany: string) =>
 		!vals.length ? { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) } : vals.length === 1 ? { match: c({ op: one, value: vals[0] }), out: c({ op: notOne, value: vals[0] }) } : { match: c({ op: many, value: vals }), out: c({ op: notMany, value: vals }) };
 	const has = (vals: (string | number)[]) => (!vals.length ? { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) } : { match: c({ op: 'has', value: vals }), out: c({ op: 'has_none', value: vals }) });
+	const num = (n: number) => ({ match: c({ op: 'eq', value: n }), out: c({ op: 'ne', value: n }), under: c({ op: 'lt', value: n }), over: c({ op: 'gt', value: n }) });
 	switch (col.id) {
 		case 'name':
 			return pair(facts.length ? facts.map((f) => String(f.v)) : [r.name_then], 'eq', 'in', 'ne', 'not_in');
@@ -494,6 +528,8 @@ export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => stri
 			return { match: c({ op: 'count', cmp: 'eq', value: r.spaces }), out: { t: 'c', field, op: 'count', cmp: 'eq', value: r.spaces, not: true } };
 		case 'shape':
 			return r.shape ? { match: c({ op: 'not_empty' }), out: c({ op: 'empty' }) } : { match: c({ op: 'empty' }), out: c({ op: 'not_empty' }) };
+		case 'area':
+			return r.area == null ? pair([], 'eq', 'eq', 'ne', 'ne') : num(Number(r.area));
 		case 'banners':
 			return has((r.banners ?? []).map((b) => b.template ?? 'custom'));
 		case 'media_type':
@@ -507,7 +543,7 @@ export function cellConds(r: GridRow, col: Column, tagSlug: (id: string) => stri
 	}
 	if (col.id.startsWith('attr:')) {
 		const vals = facts.map((f) => (typeof f.v === 'number' ? f.v : String(f.v)));
-		if (col.input === 'number' && vals.length) return { match: c({ op: 'eq', value: Number(vals[0]) }), out: c({ op: 'ne', value: Number(vals[0]) }) };
+		if (col.input === 'number' && vals.length) return num(Number(vals[0]));
 		return pair(vals, 'eq', 'in', 'ne', 'not_in');
 	}
 	if (col.id.startsWith('rel:')) {
